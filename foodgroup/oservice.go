@@ -867,7 +867,7 @@ func (s OServiceService) ClientOnline(ctx context.Context, service uint16, inBod
 // sending presence if the client ID is "ICQBasic". Presence is finally sent
 // on a subsequent call to FeedbagUse.
 func isICQBasic(instance *state.SessionInstance) bool {
-	return instance.ClientID() == "ICQBasic"
+	return instance.ClientInfo().ID == "ICQBasic"
 }
 
 // sendOfflineMessageNotification sends an IM notifying the user of their

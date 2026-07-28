@@ -318,7 +318,7 @@ func getSessionHandler(w http.ResponseWriter, r *http.Request, sessionRetriever 
 				IsAway:      inst.Away(),
 				AwayMessage: awayMsg,
 				IsInvisible: inst.Invisible(),
-				ClientID:    inst.ClientID(),
+				ClientID:    inst.ClientInfo().ID,
 			}
 			ra := inst.RemoteAddr()
 			if ra != nil {
