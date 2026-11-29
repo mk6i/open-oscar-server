@@ -160,6 +160,15 @@ func TestV1Handler_Handle_delegatesToV2(t *testing.T) {
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 			}, nil),
 		},
+		{
+			name:    "header UIN mismatch dropped by V2 handler",
+			session: sess,
+			pkt: func() []byte {
+				pkt := defaultV2Pkt(ICQLegacyCmdKeepAlive, nil)
+				pkt.UIN = 777005
+				return buildV2ClientPacket(pkt)
+			}(),
+		},
 	})
 }
 

@@ -17,7 +17,7 @@ type LegacySessionManager struct {
 	addrIndex        map[string]*LegacySession    // Indexed by UDP address string
 	sessionMgr       SessionRegistry              // Unified session manager
 	bridge           *LegacyMessageBridge         // OSCAR->legacy bridge for message pump
-	onSessionExpired func(session *LegacySession) // Called before removing expired sessions
+	onSessionExpired func(session *LegacySession) // Called for expired or displaced sessions
 	config           config.ICQLegacyConfig
 	logger           *slog.Logger
 	mu               sync.RWMutex
@@ -45,8 +45,9 @@ func (m *LegacySessionManager) SetBridge(bridge *LegacyMessageBridge) {
 	m.bridge = bridge
 }
 
-// SetOnSessionExpired sets a callback invoked before an expired session is
-// removed. The callback should notify contacts and OSCAR clients that the
+// SetOnSessionExpired sets a callback invoked before an expired online session
+// is removed, and after an online session is replaced by another login from
+// its address. Pending sessions never came online, so they are not reported. The callback should notify contacts and OSCAR clients that the
 // user went offline — mirroring what handleLogoff does for graceful logouts.
 func (m *LegacySessionManager) SetOnSessionExpired(fn func(session *LegacySession)) {
 	m.onSessionExpired = fn
@@ -59,8 +60,6 @@ func (m *LegacySessionManager) CreateSession(uin uint32, addr *net.UDPAddr, vers
 	}
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	// Check if session already exists
 	if existing, ok := m.sessions[uin]; ok {
 		// Remove old session
@@ -71,7 +70,8 @@ func (m *LegacySessionManager) CreateSession(uin uint32, addr *net.UDPAddr, vers
 	m.activateSessionLocked(session)
 
 	m.sessions[uin] = session
-	m.addrIndex[addr.String()] = session
+	displaced := m.claimAddrLocked(session)
+	m.mu.Unlock()
 
 	m.logger.Info("created legacy session",
 		"uin", uin,
@@ -79,6 +79,7 @@ func (m *LegacySessionManager) CreateSession(uin uint32, addr *net.UDPAddr, vers
 		"version", version,
 		"session_id", session.SessionID,
 	)
+	m.notifyDisplaced(displaced)
 
 	return session, nil
 }
@@ -86,15 +87,14 @@ func (m *LegacySessionManager) CreateSession(uin uint32, addr *net.UDPAddr, vers
 // CreatePendingSession creates a legacy session before the OSCAR session exists.
 func (m *LegacySessionManager) CreatePendingSession(uin uint32, addr *net.UDPAddr, version uint16) (*LegacySession, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if existing, ok := m.sessions[uin]; ok {
 		m.removeSessionLocked(existing)
 	}
 
 	session := newLegacySession(uin, addr, version, nil)
 	m.sessions[uin] = session
-	m.addrIndex[addr.String()] = session
+	displaced := m.claimAddrLocked(session)
+	m.mu.Unlock()
 
 	m.logger.Info("created pending legacy session",
 		"uin", uin,
@@ -102,6 +102,7 @@ func (m *LegacySessionManager) CreatePendingSession(uin uint32, addr *net.UDPAdd
 		"version", version,
 		"session_id", session.SessionID,
 	)
+	m.notifyDisplaced(displaced)
 
 	return session, nil
 }
@@ -113,23 +114,22 @@ func (m *LegacySessionManager) AttachOSCARSession(uin uint32, addr *net.UDPAddr,
 	}
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	session, ok := m.sessions[uin]
 	if !ok {
+		m.mu.Unlock()
 		return nil, fmt.Errorf("pending legacy session not found for UIN %d", uin)
 	}
 	if session.Instance != nil && session.Instance != instance {
+		m.mu.Unlock()
 		return nil, fmt.Errorf("legacy session for UIN %d already has an OSCAR session", uin)
 	}
 
-	if session.Addr != nil {
-		delete(m.addrIndex, session.Addr.String())
-	}
+	m.releaseAddrLocked(session)
 	session.Addr = addr
-	m.addrIndex[addr.String()] = session
+	displaced := m.claimAddrLocked(session)
 	session.Instance = instance
 	m.activateSessionLocked(session)
+	m.mu.Unlock()
 
 	m.logger.Info("attached OSCAR session to legacy session",
 		"uin", uin,
@@ -137,8 +137,49 @@ func (m *LegacySessionManager) AttachOSCARSession(uin uint32, addr *net.UDPAddr,
 		"version", session.Version,
 		"session_id", session.SessionID,
 	)
+	m.notifyDisplaced(displaced)
 
 	return session, nil
+}
+
+// claimAddrLocked points the session's address at it. A different session
+// that held the address is removed and returned so the caller can notify its
+// contacts after releasing the lock.
+func (m *LegacySessionManager) claimAddrLocked(session *LegacySession) *LegacySession {
+	key := session.Addr.String()
+	prev := m.addrIndex[key]
+	m.addrIndex[key] = session
+	if prev == nil || prev == session {
+		return nil
+	}
+	m.removeSessionLocked(prev)
+	return prev
+}
+
+// releaseAddrLocked removes the session's address entry if it still points to
+// the session.
+func (m *LegacySessionManager) releaseAddrLocked(session *LegacySession) {
+	if session.Addr == nil {
+		return
+	}
+	key := session.Addr.String()
+	if m.addrIndex[key] == session {
+		delete(m.addrIndex, key)
+	}
+}
+
+// notifyDisplaced reports a session removed by claimAddrLocked as offline.
+func (m *LegacySessionManager) notifyDisplaced(displaced *LegacySession) {
+	if displaced == nil {
+		return
+	}
+	m.logger.Info("removed legacy session replaced by a login from its address",
+		"uin", displaced.UIN,
+		"addr", displaced.Addr.String(),
+	)
+	if displaced.Instance != nil && m.onSessionExpired != nil {
+		m.onSessionExpired(displaced)
+	}
 }
 
 func newLegacySession(uin uint32, addr *net.UDPAddr, version uint16, instance *state.SessionInstance) *LegacySession {
@@ -221,36 +262,15 @@ func (m *LegacySessionManager) removeSessionLocked(session *LegacySession) {
 		m.sessionMgr.RemoveSession(session.Instance.Session())
 	}
 
-	// Remove from indexes
-	delete(m.sessions, session.UIN)
-	if session.Addr != nil {
-		delete(m.addrIndex, session.Addr.String())
+	// Remove from indexes, leaving entries that point to a newer session
+	if m.sessions[session.UIN] == session {
+		delete(m.sessions, session.UIN)
 	}
+	m.releaseAddrLocked(session)
 
 	m.logger.Info("removed legacy session",
 		"uin", session.UIN,
 	)
-}
-
-// UpdateSessionAddr updates the UDP address for a session
-// This handles clients that reconnect from a different address
-func (m *LegacySessionManager) UpdateSessionAddr(uin uint32, newAddr *net.UDPAddr) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	session, ok := m.sessions[uin]
-	if !ok {
-		return
-	}
-
-	// Remove old address index
-	if session.Addr != nil {
-		delete(m.addrIndex, session.Addr.String())
-	}
-
-	// Update address
-	session.Addr = newAddr
-	m.addrIndex[newAddr.String()] = session
 }
 
 // CleanupExpired removes sessions that have timed out
@@ -275,7 +295,7 @@ func (m *LegacySessionManager) CleanupExpired() int {
 			"uin", session.UIN,
 			"last_activity", session.GetLastActivity(),
 		)
-		if m.onSessionExpired != nil {
+		if session.Instance != nil && m.onSessionExpired != nil {
 			m.onSessionExpired(session)
 		}
 	}
@@ -285,7 +305,7 @@ func (m *LegacySessionManager) CleanupExpired() int {
 	defer m.mu.Unlock()
 	removed := 0
 	for _, session := range expired {
-		if _, ok := m.sessions[session.UIN]; ok {
+		if m.sessions[session.UIN] == session {
 			m.removeSessionLocked(session)
 			removed++
 		}

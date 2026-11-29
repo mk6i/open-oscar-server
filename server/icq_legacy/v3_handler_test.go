@@ -1122,3 +1122,59 @@ func TestV3Handler_HandleLogoff_notifiesContacts(t *testing.T) {
 	pkt := defaultV3Pkt(ICQLegacyCmdLogoff, nil)
 	require.NoError(t, h.Handle(loggingOff, testV3Addr, pkt))
 }
+
+// TestV3Handler_Handle_HeaderUINMismatch verifies a V3 request whose header
+// UIN differs from the session's UIN is dropped without a reply or refreshing
+// the session, unless it is a pre-auth command.
+func TestV3Handler_Handle_HeaderUINMismatch(t *testing.T) {
+	const spoofed = uint32(777002)
+	runV3HandleCases(t, []v3HandleCase{
+		{
+			name:    "dropped packet does not refresh session",
+			session: withStaleActivity(v3Session(testV3UIN)),
+			pkt:     buildV3ClientPacket(ICQLegacyCmdKeepAlive, testV3Seq, testV3Seq2, spoofed, nil),
+			setup: v3CaseSetup(nil, func(e v3HandleEnv, err error) {
+				assert.NoError(e.T, err)
+				assertActivityNotRefreshed(e.T, e.Session)
+			}),
+		},
+		{
+			name:    "first login for another UIN handled",
+			session: withStaleActivity(v3Session(testV3UIN)),
+			pkt:     buildV3ClientPacket(ICQLegacyCmdFirstLogin, testV3Seq, testV3Seq2, spoofed, nil),
+			setup: v3CaseSetup(func(e v3HandleEnv) {
+				e.Sender.EXPECT().SendPacket(testV3Addr, mock.AnythingOfType("[]uint8")).
+					Run(func(_ *net.UDPAddr, p []byte) {
+						assert.Equal(e.T, ICQLegacySrvAck, v3ServerCommand(p))
+					}).Return(nil).Once()
+			}, func(e v3HandleEnv, err error) {
+				assert.NoError(e.T, err)
+				assertActivityNotRefreshed(e.T, e.Session)
+			}),
+		},
+		{
+			name:    "set password dropped",
+			session: v3Session(testV3UIN),
+			pkt:     buildV3ClientPacket(ICQLegacyCmdSetPassword, testV3Seq, testV3Seq2, spoofed, v3SetPasswordData("newsecret")),
+			setup: v3CaseSetup(nil, func(e v3HandleEnv, err error) {
+				assert.NoError(e.T, err)
+			}),
+		},
+		{
+			name:    "offline message read dropped",
+			session: v3Session(testV3UIN),
+			pkt:     buildV3ClientPacket(ICQLegacyCmdSysMsgReq, testV3Seq, testV3Seq2, spoofed, nil),
+			setup: v3CaseSetup(nil, func(e v3HandleEnv, err error) {
+				assert.NoError(e.T, err)
+			}),
+		},
+		{
+			name:    "message send dropped",
+			session: v3Session(testV3UIN),
+			pkt:     buildV3ClientPacket(ICQLegacyCmdThruServer, testV3Seq, testV3Seq2, spoofed, v3MessageData(99999, 0x0001, "hi")),
+			setup: v3CaseSetup(nil, func(e v3HandleEnv, err error) {
+				assert.NoError(e.T, err)
+			}),
+		},
+	})
+}

@@ -114,30 +114,29 @@ func (h *V4Handler) Handle(session *LegacySession, addr *net.UDPAddr, packet []b
 		"session_found", session != nil,
 	)
 
-	// Update session activity if we have one
-	if session != nil {
+	// Drop a packet whose header UIN does not match the session's UIN, except
+	// for pre-auth commands, which may carry a different UIN when a new login
+	// arrives from the address of an existing session. No reply is sent.
+	if session != nil && uin != session.UIN && !isV4PreAuthCommand(command) {
+		h.logger.Warn("dropping V4 packet: header UIN does not match session",
+			"session_uin", session.UIN, "header_uin", uin, "addr", addr.String())
+		return nil
+	}
+
+	if session != nil && uin == session.UIN {
 		session.UpdateActivity()
 		session.SeqNumClient = seq1
 	}
 
 	// If no session exists and this is not a login/registration/ack command,
 	// send NOT_CONNECTED to force the client to reconnect.
-	// V4 keep-alive already does a UIN-based session lookup fallback,
-	// but all other commands silently return nil. This catches them.
-	if session == nil {
-		switch command {
-		case ICQLegacyCmdAck, ICQLegacyCmdFirstLogin,
-			ICQLegacyCmdGetDeps, ICQLegacyCmdLogin,
-			ICQLegacyCmdRegRequestInfo, ICQLegacyCmdRegNewUserInfo:
-			// Allow these through - they don't require a session
-		default:
-			h.logger.Info("V4 packet from unknown session, sending NOT_CONNECTED",
-				"command", fmt.Sprintf("0x%04X", command),
-				"uin", uin,
-				"addr", addr.String(),
-			)
-			return h.sendNotConnected(addr, seq2, uin)
-		}
+	if session == nil && !isV4PreAuthCommand(command) {
+		h.logger.Info("V4 packet from unknown session, sending NOT_CONNECTED",
+			"command", fmt.Sprintf("0x%04X", command),
+			"uin", uin,
+			"addr", addr.String(),
+		)
+		return h.sendNotConnected(addr, seq2, uin)
 	}
 
 	// Handle V4 commands (same commands as V3, just different packet format)
@@ -156,36 +155,36 @@ func (h *V4Handler) Handle(session *LegacySession, addr *net.UDPAddr, packet []b
 		h.logger.Debug("received V4 ACK", "seq1", seq1, "seq2", seq2)
 		return nil
 	case ICQLegacyCmdKeepAlive, ICQLegacyCmdKeepAlive2:
-		return h.handlePing(session, addr, seq1, seq2, uin)
+		return h.handlePing(session, addr, seq1, seq2)
 	case ICQLegacyCmdLogoff:
-		return h.handleLogoff(session, seq1, seq2, uin)
+		return h.handleLogoff(session, seq1, seq2)
 	case ICQLegacyCmdContactList:
-		return h.handleContactList(session, seq1, seq2, uin, data)
+		return h.handleContactList(session, seq1, seq2, data)
 	case ICQLegacyCmdSetStatus:
-		return h.handleSetStatus(session, seq1, seq2, uin, data)
+		return h.handleSetStatus(session, seq1, seq2, data)
 	case ICQLegacyCmdThruServer, ICQLegacyCmdAuthorize: // 0x010E and 0x0456 (authorize)
-		return h.handleMessage(session, seq1, seq2, uin, data)
+		return h.handleMessage(session, seq1, seq2, data)
 	case ICQLegacyCmdUserAdd:
-		return h.handleUserAdd(session, seq1, seq2, uin, data)
+		return h.handleUserAdd(session, seq1, seq2, data)
 	case ICQLegacyCmdSysMsgReq:
-		return h.handleOfflineMsgReq(session, seq1, seq2, uin)
+		return h.handleOfflineMsgReq(session, seq1, seq2)
 	case ICQLegacyCmdUserGetInfo:
-		return h.handleGetInfo(session, seq1, seq2, uin, data)
+		return h.handleGetInfo(session, seq1, seq2, data)
 	case ICQLegacyCmdInfoReq:
-		return h.handleInfoReq(session, seq1, seq2, uin, data)
+		return h.handleInfoReq(session, seq1, seq2, data)
 	case ICQLegacyCmdExtInfoReq:
-		return h.handleExtInfoReq(session, seq1, seq2, uin, data)
+		return h.handleExtInfoReq(session, seq1, seq2, data)
 	case ICQLegacyCmdSetBasicInfo: // 0x050A - V4-specific update basic info
-		return h.handleUpdateBasic(session, seq1, seq2, uin, data)
+		return h.handleUpdateBasic(session, seq1, seq2, data)
 	case ICQLegacyCmdUpdateDetail: // 0x04B0 - update extended info
-		return h.handleUpdateDetail(session, seq1, seq2, uin, data)
+		return h.handleUpdateDetail(session, seq1, seq2, data)
 	case ICQLegacyCmdSearchStart: // 0x05C8 - not yet implemented
 		h.logger.Debug("V4 search not yet implemented", "uin", uin)
 		return h.sendAck(addr, seq1, seq2, uin)
 	case ICQLegacyCmdSearchUIN: // 0x041A - search by UIN (old)
-		return h.handleSearchByUIN(session, seq1, seq2, uin, data)
+		return h.handleSearchByUIN(session, seq1, seq2, data)
 	case ICQLegacyCmdSearchUser: // 0x0424 - search by name/email (old)
-		return h.handleSearchByName(session, seq1, seq2, uin, data)
+		return h.handleSearchByName(session, seq1, seq2, data)
 	case ICQLegacyCmdSysMsgDoneAck: // 0x0442 - offline messages acknowledged
 		h.logger.Debug("V4 offline msg done ack", "uin", uin)
 		return nil
@@ -671,55 +670,35 @@ func (h *V4Handler) handleLogin(session *LegacySession, addr *net.UDPAddr, seq1,
 }
 
 // handlePing processes keep-alive packets
-func (h *V4Handler) handlePing(session *LegacySession, addr *net.UDPAddr, seq1, seq2 uint16, uin uint32) error {
+func (h *V4Handler) handlePing(session *LegacySession, addr *net.UDPAddr, seq1, seq2 uint16) error {
 	h.logger.Debug("V4 keep-alive received",
-		"uin", uin,
+		"uin", session.UIN,
 		"seq1", seq1,
 		"seq2", seq2,
 		"addr", addr.String(),
-		"session_found", session != nil,
 	)
-
-	if session == nil {
-		// Try to find session by UIN instead of address
-		session = h.sessions.GetSession(uin)
-		if session != nil {
-			h.logger.Debug("V4 session found by UIN, updating address",
-				"uin", uin,
-				"old_addr", session.Addr.String(),
-				"new_addr", addr.String(),
-			)
-			// Update session address
-			h.sessions.UpdateSessionAddr(uin, addr)
-		} else {
-			h.logger.Debug("V4 session not found by UIN either", "uin", uin)
-			return h.sendNotConnected(addr, seq2, uin)
-		}
-	}
-
-	session.UpdateActivity()
-	return h.sendAck(addr, seq1, seq2, uin)
+	return h.sendAck(addr, seq1, seq2, session.UIN)
 }
 
 // handleLogoff processes logout
 // Notifies legacy contacts and OSCAR clients that this user went offline,
 // then removes the session.
-func (h *V4Handler) handleLogoff(session *LegacySession, seq1, seq2 uint16, uin uint32) error {
+func (h *V4Handler) handleLogoff(session *LegacySession, seq1, seq2 uint16) error {
 	if session == nil {
 		return nil
 	}
-	h.logger.Info("V4 logout", "uin", uin)
+	h.logger.Info("V4 logout", "uin", session.UIN)
 
 	// Notify legacy contacts that this user is going offline BEFORE removing session
 	h.notifyContactsUserOffline(session)
 
 	// Notify OSCAR clients that this user went offline
 	ctx := context.Background()
-	if err := h.service.NotifyUserOffline(ctx, uin); err != nil {
-		h.logger.Debug("V4 failed to notify OSCAR clients of offline", "uin", uin, "err", err)
+	if err := h.service.NotifyUserOffline(ctx, session.UIN); err != nil {
+		h.logger.Debug("V4 failed to notify OSCAR clients of offline", "uin", session.UIN, "err", err)
 	}
 
-	h.sessions.RemoveSession(uin)
+	h.sessions.RemoveSession(session.UIN)
 	return nil
 }
 
@@ -727,7 +706,7 @@ func (h *V4Handler) handleLogoff(session *LegacySession, seq1, seq2 uint16, uin 
 //
 // Refactored to use service layer (ProcessContactList) and packet builder.
 // Following the OSCAR pattern: unmarshal -> call service -> send notifications
-func (h *V4Handler) handleContactList(session *LegacySession, seq1, seq2 uint16, uin uint32, data []byte) error {
+func (h *V4Handler) handleContactList(session *LegacySession, seq1, seq2 uint16, data []byte) error {
 	if session == nil {
 		return nil
 	}
@@ -735,18 +714,18 @@ func (h *V4Handler) handleContactList(session *LegacySession, seq1, seq2 uint16,
 	ctx := context.Background()
 
 	// 1. Send ACK using packet builder
-	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, uin))
+	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, session.UIN))
 
 	// 2. Unmarshal packet to typed request struct
-	req, err := h.parseContactListPacket(data, uin)
+	req, err := h.parseContactListPacket(data, session.UIN)
 	if err != nil {
-		h.logger.Debug("V4 contact list parse error", "uin", uin, "err", err)
+		h.logger.Debug("V4 contact list parse error", "uin", session.UIN, "err", err)
 		// Send contact list done even on parse error
 		return h.sender.SendToSession(session, h.packetBuilder.BuildContactListDone(session.NextServerSeqNum(), seq2, session.UIN))
 	}
 
 	h.logger.Debug("V4 contact list",
-		"uin", uin,
+		"uin", session.UIN,
 		"count", len(req.Contacts),
 	)
 
@@ -756,7 +735,7 @@ func (h *V4Handler) handleContactList(session *LegacySession, seq1, seq2 uint16,
 	// 3. Call service layer with typed request
 	result, err := h.service.ProcessContactList(ctx, session.Instance, req)
 	if err != nil {
-		h.logger.Error("V4 contact list processing failed", "uin", uin, "err", err)
+		h.logger.Error("V4 contact list processing failed", "uin", session.UIN, "err", err)
 		// Still send contact list done on error
 		return h.sender.SendToSession(session, h.packetBuilder.BuildContactListDone(session.NextServerSeqNum(), seq2, session.UIN))
 	}
@@ -818,7 +797,7 @@ func (h *V4Handler) parseContactListPacket(data []byte, ownerUIN uint32) (Contac
 //
 // Refactored to use service layer (ProcessStatusChange) and packet builder.
 // Following the OSCAR pattern: unmarshal -> call service -> broadcast
-func (h *V4Handler) handleSetStatus(session *LegacySession, seq1, seq2 uint16, uin uint32, data []byte) error {
+func (h *V4Handler) handleSetStatus(session *LegacySession, seq1, seq2 uint16, data []byte) error {
 	if session == nil {
 		return nil
 	}
@@ -826,7 +805,7 @@ func (h *V4Handler) handleSetStatus(session *LegacySession, seq1, seq2 uint16, u
 	ctx := context.Background()
 
 	// 1. Send ACK using packet builder
-	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, uin))
+	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, session.UIN))
 
 	// 2. Unmarshal packet to typed request struct
 	// V4 status change format (from licq CPU_SetStatus): STATUS(4)
@@ -839,7 +818,7 @@ func (h *V4Handler) handleSetStatus(session *LegacySession, seq1, seq2 uint16, u
 	oldStatus := session.GetStatus()
 
 	h.logger.Debug("V4 status change",
-		"uin", uin,
+		"uin", session.UIN,
 		"old_status", fmt.Sprintf("0x%08X", oldStatus),
 		"new_status", fmt.Sprintf("0x%08X", newStatus),
 	)
@@ -849,7 +828,7 @@ func (h *V4Handler) handleSetStatus(session *LegacySession, seq1, seq2 uint16, u
 
 	// 3. Call service layer with typed request
 	statusReq := StatusChangeRequest{
-		UIN:       uin,
+		UIN:       session.UIN,
 		NewStatus: newStatus,
 		OldStatus: oldStatus,
 	}
@@ -861,7 +840,7 @@ func (h *V4Handler) handleSetStatus(session *LegacySession, seq1, seq2 uint16, u
 	}
 
 	h.logger.Debug("V4 status change processed",
-		"uin", uin,
+		"uin", session.UIN,
 		"notify_count", len(statusResult.NotifyTargets),
 	)
 
@@ -871,9 +850,9 @@ func (h *V4Handler) handleSetStatus(session *LegacySession, seq1, seq2 uint16, u
 		targetSession := h.sessions.GetSession(target.UIN)
 		if targetSession != nil {
 			if h.dispatcher != nil {
-				_ = h.dispatcher.SendStatusChange(targetSession, uin, newStatus)
+				_ = h.dispatcher.SendStatusChange(targetSession, session.UIN, newStatus)
 			} else {
-				_ = h.sendUserStatus(targetSession, uin, newStatus)
+				_ = h.sendUserStatus(targetSession, session.UIN, newStatus)
 			}
 		}
 	}
@@ -886,7 +865,7 @@ func (h *V4Handler) handleSetStatus(session *LegacySession, seq1, seq2 uint16, u
 //
 // Refactored to use service layer (ProcessMessage) and packet builder.
 // Following the OSCAR pattern: unmarshal -> call service -> route
-func (h *V4Handler) handleMessage(session *LegacySession, seq1, seq2 uint16, uin uint32, data []byte) error {
+func (h *V4Handler) handleMessage(session *LegacySession, seq1, seq2 uint16, data []byte) error {
 	if session == nil {
 		return nil
 	}
@@ -894,12 +873,12 @@ func (h *V4Handler) handleMessage(session *LegacySession, seq1, seq2 uint16, uin
 	ctx := context.Background()
 
 	// 1. Send ACK using packet builder
-	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, uin))
+	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, session.UIN))
 
 	// 2. Unmarshal packet to typed request struct
-	req, err := h.parseMessagePacket(data, uin)
+	req, err := h.parseMessagePacket(data, session.UIN)
 	if err != nil {
-		h.logger.Debug("V4 message parse error", "from", uin, "err", err)
+		h.logger.Debug("V4 message parse error", "from", session.UIN, "err", err)
 		return nil
 	}
 
@@ -1002,12 +981,12 @@ func (h *V4Handler) parseMessagePacket(data []byte, fromUIN uint32) (MessageRequ
 
 // handleUserAdd processes user add to contact list (0x053C)
 // Sends "you were added" notification to target user
-func (h *V4Handler) handleUserAdd(session *LegacySession, seq1, seq2 uint16, uin uint32, data []byte) error {
+func (h *V4Handler) handleUserAdd(session *LegacySession, seq1, seq2 uint16, data []byte) error {
 	if session == nil {
 		return nil
 	}
 
-	_ = h.sendAck(session.Addr, seq1, seq2, uin)
+	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
 
 	// V4 format (from licq CPU_AddUser): TARGET_UIN(4)
 	// Note: V4 does NOT have a timestamp prefix.
@@ -1018,7 +997,7 @@ func (h *V4Handler) handleUserAdd(session *LegacySession, seq1, seq2 uint16, uin
 	targetUIN := binary.LittleEndian.Uint32(data[0:4])
 
 	h.logger.Debug("V4 user add",
-		"from", uin,
+		"from", session.UIN,
 		"target", targetUIN,
 	)
 
@@ -1028,7 +1007,7 @@ func (h *V4Handler) handleUserAdd(session *LegacySession, seq1, seq2 uint16, uin
 
 	ctx := context.Background()
 	if _, err := h.service.ProcessUserAdd(ctx, session.Instance, UserAddRequest{
-		FromUIN:   uin,
+		FromUIN:   session.UIN,
 		TargetUIN: targetUIN,
 	}); err != nil {
 		h.logger.Debug("V4 user add service call failed", "err", err)
@@ -1045,12 +1024,12 @@ func (h *V4Handler) handleUserAdd(session *LegacySession, seq1, seq2 uint16, uin
 
 		// Send "you were added" notification to target user
 		// Message format: nick#FE#first#FE#last#FE#email#FE#auth
-		youWereAddedMsg := fmt.Sprintf("%d\xFE\xFE\xFE\xFE0", uin)
+		youWereAddedMsg := fmt.Sprintf("%d\xFE\xFE\xFE\xFE0", session.UIN)
 
 		if h.dispatcher != nil {
-			_ = h.dispatcher.SendOnlineMessage(targetSession, uin, ICQLegacyMsgAdded, youWereAddedMsg)
+			_ = h.dispatcher.SendOnlineMessage(targetSession, session.UIN, ICQLegacyMsgAdded, youWereAddedMsg)
 		} else {
-			_ = h.sendOnlineMessage(targetSession, uin, ICQLegacyMsgAdded, youWereAddedMsg, 0)
+			_ = h.sendOnlineMessage(targetSession, session.UIN, ICQLegacyMsgAdded, youWereAddedMsg, 0)
 		}
 
 		// Also send the adder's online status to the target.
@@ -1059,13 +1038,13 @@ func (h *V4Handler) handleUserAdd(session *LegacySession, seq1, seq2 uint16, uin
 		// this, the target's client shows the adder as offline
 		// even though they're connected.
 		if h.dispatcher != nil {
-			_ = h.dispatcher.SendUserOnline(targetSession, uin, session.GetStatus())
+			_ = h.dispatcher.SendUserOnline(targetSession, session.UIN, session.GetStatus())
 		} else {
-			_ = h.sendUserOnline(targetSession, uin, session.GetStatus())
+			_ = h.sendUserOnline(targetSession, session.UIN, session.GetStatus())
 		}
 
 		h.logger.Debug("V4 sent 'you were added' notification",
-			"from", uin,
+			"from", session.UIN,
 			"to", targetUIN,
 		)
 	}
@@ -1074,12 +1053,12 @@ func (h *V4Handler) handleUserAdd(session *LegacySession, seq1, seq2 uint16, uin
 }
 
 // handleGetInfo processes user info request
-func (h *V4Handler) handleGetInfo(session *LegacySession, seq1, seq2 uint16, uin uint32, data []byte) error {
+func (h *V4Handler) handleGetInfo(session *LegacySession, seq1, seq2 uint16, data []byte) error {
 	if session == nil {
 		return nil
 	}
 
-	_ = h.sendAck(session.Addr, seq1, seq2, uin)
+	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
 
 	// V4 format (from licq CPU_GetUserBasicInfo): TARGET_UIN(4)
 	// Note: V4 does NOT have a timestamp/subsequence prefix (unlike V2).
@@ -1090,7 +1069,7 @@ func (h *V4Handler) handleGetInfo(session *LegacySession, seq1, seq2 uint16, uin
 	targetUIN := binary.LittleEndian.Uint32(data[0:4])
 
 	h.logger.Debug("V4 get info request",
-		"from", uin,
+		"from", session.UIN,
 		"target", targetUIN,
 	)
 
@@ -1103,12 +1082,12 @@ func (h *V4Handler) handleGetInfo(session *LegacySession, seq1, seq2 uint16, uin
 // handleInfoReq processes old-style user info request (0x0460)
 // Format: TARGET_UIN(4) - no timestamp prefix
 // Response: 0x0118 (INFO_REPLY)
-func (h *V4Handler) handleInfoReq(session *LegacySession, seq1, seq2 uint16, uin uint32, data []byte) error {
+func (h *V4Handler) handleInfoReq(session *LegacySession, seq1, seq2 uint16, data []byte) error {
 	if session == nil {
 		return nil
 	}
 
-	_ = h.sendAck(session.Addr, seq1, seq2, uin)
+	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
 
 	// Parse - format: TARGET_UIN(4) only
 	if len(data) < 4 {
@@ -1119,7 +1098,7 @@ func (h *V4Handler) handleInfoReq(session *LegacySession, seq1, seq2 uint16, uin
 	targetUIN := binary.LittleEndian.Uint32(data[0:4])
 
 	h.logger.Debug("V4 info request (0x0460)",
-		"from", uin,
+		"from", session.UIN,
 		"target", targetUIN,
 	)
 
@@ -1130,12 +1109,12 @@ func (h *V4Handler) handleInfoReq(session *LegacySession, seq1, seq2 uint16, uin
 // handleExtInfoReq processes extended info request (0x046A)
 // Format: TARGET_UIN(4) - no timestamp prefix
 // Response: 0x0122 (EXT_INFO_REPLY) - NOT 0x0118!
-func (h *V4Handler) handleExtInfoReq(session *LegacySession, seq1, seq2 uint16, uin uint32, data []byte) error {
+func (h *V4Handler) handleExtInfoReq(session *LegacySession, seq1, seq2 uint16, data []byte) error {
 	if session == nil {
 		return nil
 	}
 
-	_ = h.sendAck(session.Addr, seq1, seq2, uin)
+	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
 
 	// Parse - format: TARGET_UIN(4) only
 	if len(data) < 4 {
@@ -1146,7 +1125,7 @@ func (h *V4Handler) handleExtInfoReq(session *LegacySession, seq1, seq2 uint16, 
 	targetUIN := binary.LittleEndian.Uint32(data[0:4])
 
 	h.logger.Debug("V4 ext info request (0x046A)",
-		"from", uin,
+		"from", session.UIN,
 		"target", targetUIN,
 	)
 
@@ -1160,15 +1139,15 @@ func (h *V4Handler) handleExtInfoReq(session *LegacySession, seq1, seq2 uint16, 
 // From licq ProcessUdpPacket case ICQ_CMDxRCV_SEARCHxFOUND:
 //
 //	UIN(4) + NICK_LEN(2) + NICK + FIRST_LEN(2) + FIRST + LAST_LEN(2) + LAST + EMAIL_LEN(2) + EMAIL + AUTH(1)
-func (h *V4Handler) handleSearchByUIN(session *LegacySession, seq1, seq2 uint16, uin uint32, data []byte) error {
+func (h *V4Handler) handleSearchByUIN(session *LegacySession, seq1, seq2 uint16, data []byte) error {
 	if session == nil {
 		return nil
 	}
 
-	_ = h.sendAck(session.Addr, seq1, seq2, uin)
+	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
 
 	if len(data) < 4 {
-		h.logger.Debug("V4 search by UIN - data too short", "uin", uin)
+		h.logger.Debug("V4 search by UIN - data too short", "uin", session.UIN)
 		return h.sendSearchEnd(session, seq2, false)
 	}
 
@@ -1176,7 +1155,7 @@ func (h *V4Handler) handleSearchByUIN(session *LegacySession, seq1, seq2 uint16,
 	targetUIN := binary.LittleEndian.Uint32(data[0:4])
 
 	h.logger.Info("V4 search by UIN",
-		"uin", uin,
+		"uin", session.UIN,
 		"target_uin", targetUIN,
 	)
 
@@ -1202,14 +1181,14 @@ func (h *V4Handler) handleSearchByUIN(session *LegacySession, seq1, seq2 uint16,
 // handleSearchByName processes old-style search by name/email (0x0424)
 // V4 format (from licq CPU_StartSearch): NICK_LEN(2) + NICK + FIRST_LEN(2) + FIRST + LAST_LEN(2) + LAST + EMAIL_LEN(2) + EMAIL
 // Response: 0x008C (SEARCH_FOUND) for each result + 0x00A0 (SEARCH_DONE)
-func (h *V4Handler) handleSearchByName(session *LegacySession, seq1, seq2 uint16, uin uint32, data []byte) error {
+func (h *V4Handler) handleSearchByName(session *LegacySession, seq1, seq2 uint16, data []byte) error {
 	if session == nil {
 		return nil
 	}
 
-	_ = h.sendAck(session.Addr, seq1, seq2, uin)
+	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
 
-	h.logger.Info("V4 search by name", "uin", uin, "data_len", len(data))
+	h.logger.Info("V4 search by name", "uin", session.UIN, "data_len", len(data))
 
 	// TODO: parse search parameters and call h.service.SearchByName
 	return h.sendSearchEnd(session, seq2, false)
@@ -1347,12 +1326,12 @@ func (h *V4Handler) sendSearchEnd(session *LegacySession, seq2 uint16, more bool
 //	NICK_LEN(2) + NICK + FNAME_LEN(2) + FNAME + LNAME_LEN(2) + LNAME + EMAIL_LEN(2) + EMAIL + AUTH(1)
 //
 // Response: 0x01E0 (ICQLegacySrvUpdatedBasicV4) on success, 0x01EA on failure
-func (h *V4Handler) handleUpdateBasic(session *LegacySession, seq1, seq2 uint16, uin uint32, data []byte) error {
+func (h *V4Handler) handleUpdateBasic(session *LegacySession, seq1, seq2 uint16, data []byte) error {
 	if session == nil {
 		return nil
 	}
 
-	_ = h.sendAck(session.Addr, seq1, seq2, uin)
+	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
 
 	// Parse: NICK_LEN(2)+NICK + FNAME_LEN(2)+FNAME + LNAME_LEN(2)+LNAME + EMAIL_LEN(2)+EMAIL + AUTH(1)
 	if len(data) >= 4 {
@@ -1371,11 +1350,11 @@ func (h *V4Handler) handleUpdateBasic(session *LegacySession, seq1, seq2 uint16,
 			LastName:     last,
 			EmailAddress: email,
 		}
-		if err := h.service.UpdateBasicInfo(ctx, uin, info); err != nil {
-			h.logger.Error("V4 update basic failed", "uin", uin, "err", err)
+		if err := h.service.UpdateBasicInfo(ctx, session.UIN, info); err != nil {
+			h.logger.Error("V4 update basic failed", "uin", session.UIN, "err", err)
 		}
-		if err := h.service.SetAuthMode(ctx, uin, auth == 1); err != nil {
-			h.logger.Error("V4 set auth mode failed", "uin", uin, "err", err)
+		if err := h.service.SetAuthMode(ctx, session.UIN, auth == 1); err != nil {
+			h.logger.Error("V4 set auth mode failed", "uin", session.UIN, "err", err)
 		}
 	}
 
@@ -1398,12 +1377,12 @@ func (h *V4Handler) handleUpdateBasic(session *LegacySession, seq1, seq2 uint16,
 //	ABOUT_LEN(2) + ABOUT + ZIPCODE(4)
 //
 // Response: 0x00C8 on success, 0x00D2 on failure
-func (h *V4Handler) handleUpdateDetail(session *LegacySession, seq1, seq2 uint16, uin uint32, data []byte) error {
+func (h *V4Handler) handleUpdateDetail(session *LegacySession, seq1, seq2 uint16, data []byte) error {
 	if session == nil {
 		return nil
 	}
 
-	_ = h.sendAck(session.Addr, seq1, seq2, uin)
+	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
 
 	// Parse: CITY_LEN(2)+CITY + COUNTRY(2) + TIMEZONE(1) + STATE_LEN(2)+STATE +
 	//        AGE(2) + SEX(1) + PHONE_LEN(2)+PHONE + HOMEPAGE_LEN(2)+HOMEPAGE +
@@ -1426,27 +1405,27 @@ func (h *V4Handler) handleUpdateDetail(session *LegacySession, seq1, seq2 uint16
 
 		ctx := context.Background()
 		// Read existing basic info to avoid overwriting nick/first/last/email
-		existing, err := h.service.GetFullUserInfo(ctx, uin)
+		existing, err := h.service.GetFullUserInfo(ctx, session.UIN)
 		if err == nil && existing != nil {
 			existing.ICQInfo.Basic.City = city
 			existing.ICQInfo.Basic.CountryCode = country
 			existing.ICQInfo.Basic.State = st
 			existing.ICQInfo.Basic.Phone = phone
-			if err := h.service.UpdateBasicInfo(ctx, uin, existing.ICQInfo.Basic); err != nil {
-				h.logger.Error("V4 update detail basic failed", "uin", uin, "err", err)
+			if err := h.service.UpdateBasicInfo(ctx, session.UIN, existing.ICQInfo.Basic); err != nil {
+				h.logger.Error("V4 update detail basic failed", "uin", session.UIN, "err", err)
 			}
 		}
 		// Merge more info to avoid overwriting birthday/languages
 		if existing != nil {
 			existing.ICQInfo.More.Gender = uint16(sex)
 			existing.ICQInfo.More.HomePageAddr = homepage
-			if err := h.service.UpdateMoreInfo(ctx, uin, existing.ICQInfo.More); err != nil {
-				h.logger.Error("V4 update detail more failed", "uin", uin, "err", err)
+			if err := h.service.UpdateMoreInfo(ctx, session.UIN, existing.ICQInfo.More); err != nil {
+				h.logger.Error("V4 update detail more failed", "uin", session.UIN, "err", err)
 			}
 		}
 		if about != "" {
-			if err := h.service.SetNotes(ctx, uin, about); err != nil {
-				h.logger.Error("V4 update detail about failed", "uin", uin, "err", err)
+			if err := h.service.SetNotes(ctx, session.UIN, about); err != nil {
+				h.logger.Error("V4 update detail about failed", "uin", session.UIN, "err", err)
 			}
 		}
 	}
@@ -1469,21 +1448,21 @@ func (h *V4Handler) handleUpdateDetail(session *LegacySession, seq1, seq2 uint16
 // Offline message format (from licq ProcessUdpPacket case ICQ_CMDxRCV_SYSxMSGxOFFLINE):
 //
 //	UIN(4) + YEAR(2) + MONTH(1) + DAY(1) + HOUR(1) + MIN(1) + MSG_TYPE(2) + MSG_LEN(2) + MSG
-func (h *V4Handler) handleOfflineMsgReq(session *LegacySession, seq1, seq2 uint16, uin uint32) error {
+func (h *V4Handler) handleOfflineMsgReq(session *LegacySession, seq1, seq2 uint16) error {
 	if session == nil {
 		return nil
 	}
 
-	_ = h.sendAck(session.Addr, seq1, seq2, uin)
+	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
 
-	h.logger.Debug("V4 offline message request", "uin", uin)
+	h.logger.Debug("V4 offline message request", "uin", session.UIN)
 
 	ctx := context.Background()
 
 	// Retrieve stored offline messages from the service layer
-	messages, err := h.service.GetOfflineMessages(ctx, uin)
+	messages, err := h.service.GetOfflineMessages(ctx, session.UIN)
 	if err != nil {
-		h.logger.Debug("V4 failed to get offline messages", "uin", uin, "err", err)
+		h.logger.Debug("V4 failed to get offline messages", "uin", session.UIN, "err", err)
 		// Still send done even on error
 		return h.sendOfflineMsgDone(session, seq2)
 	}
@@ -1495,8 +1474,8 @@ func (h *V4Handler) handleOfflineMsgReq(session *LegacySession, seq1, seq2 uint1
 
 	// Acknowledge (delete) offline messages after delivery
 	if len(messages) > 0 {
-		if err := h.service.AckOfflineMessages(ctx, uin); err != nil {
-			h.logger.Debug("V4 failed to ack offline messages", "uin", uin, "err", err)
+		if err := h.service.AckOfflineMessages(ctx, session.UIN); err != nil {
+			h.logger.Debug("V4 failed to ack offline messages", "uin", session.UIN, "err", err)
 		}
 	}
 
@@ -2369,4 +2348,16 @@ func (h *V4Handler) sendUserOffline(session *LegacySession, uin uint32) error {
 	)
 
 	return h.sender.SendToSession(session, pkt)
+}
+
+// isV4PreAuthCommand reports whether a V4 command is accepted without a
+// session for the packet's header UIN.
+func isV4PreAuthCommand(command uint16) bool {
+	switch command {
+	case ICQLegacyCmdAck, ICQLegacyCmdFirstLogin,
+		ICQLegacyCmdGetDeps, ICQLegacyCmdLogin,
+		ICQLegacyCmdRegRequestInfo, ICQLegacyCmdRegNewUserInfo:
+		return true
+	}
+	return false
 }

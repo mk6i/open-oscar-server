@@ -4,9 +4,12 @@ import (
 	"context"
 	"net"
 	"strconv"
+	"testing"
+	"time"
 
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
 
@@ -176,4 +179,24 @@ func matchSession(mustMatch state.IdentScreenName) interface{} {
 	return mock.MatchedBy(func(s *state.SessionInstance) bool {
 		return mustMatch == s.IdentScreenName()
 	})
+}
+
+var staleLegacySessionActivity = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+
+const staleLegacySessionSeq = uint16(9000)
+
+// withStaleActivity sets a session's last activity and client sequence number
+// to fixed past values so a test can check whether a packet refreshed them.
+func withStaleActivity(s *LegacySession) *LegacySession {
+	s.LastActivity = staleLegacySessionActivity
+	s.SeqNumClient = staleLegacySessionSeq
+	return s
+}
+
+// assertActivityNotRefreshed asserts that a packet left the values set by
+// withStaleActivity unchanged.
+func assertActivityNotRefreshed(t *testing.T, s *LegacySession) {
+	t.Helper()
+	assert.Equal(t, staleLegacySessionActivity, s.GetLastActivity())
+	assert.Equal(t, staleLegacySessionSeq, s.SeqNumClient)
 }

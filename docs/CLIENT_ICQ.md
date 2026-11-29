@@ -28,10 +28,13 @@ UDP).
 | Version | Clients                                                                                                       | Status                                                     |
 |---------|---------------------------------------------------------------------------------------------------------------|------------------------------------------------------------|
 | V5      | ICQ 99a, ICQ 99b                                                                                              | Supported (default)                                        |
-| V4      | ICQ 98a (some builds; later builds use V5)                                                                    | Supported (default)                                        |
-| V3      | ICQ Groupware                                                                                                 | Supported (default)                                        |
-| V2      | ICQ 1.111 Beta (1997, Win95/NT4 only), ICQ 1.111 Beta for Windows 3.11, open-source Centericq/CenterIM client | Supported (default)                                        |
+| V4      | ICQ 98a (some builds; later builds use V5)                                                                    | Supported (enable with `ICQ_LEGACY_VERSIONS=2,3,4,5`)      |
+| V3      | ICQ Groupware                                                                                                 | Supported (enable with `ICQ_LEGACY_VERSIONS=2,3,4,5`)      |
+| V2      | ICQ 1.111 Beta (1997, Win95/NT4 only), ICQ 1.111 Beta for Windows 3.11, open-source Centericq/CenterIM client | Supported (enable with `ICQ_LEGACY_VERSIONS=2,3,4,5`)      |
 | V1      | ICQ 1.02 Beta (1996)                                                                                          | Experimental (enable with `ICQ_LEGACY_VERSIONS=1,2,3,4,5`) |
+
+Only V5 is enabled by default. For security reasons, it's not recommended to run
+V1-V4 on a public server.
 
 V1 clients (ICQ 1.02 Beta) require Windows 95 or NT 4.0 and will not install on
 later versions. V2 clients (ICQ 1.111 Beta, 1997) also require Windows 95/NT4
@@ -121,8 +124,8 @@ ICQ_LEGACY_ENABLED=true
 # UDP listener address
 ICQ_LEGACY_UDP_LISTENER=0.0.0.0:4000
 
-# Supported protocol versions (V2, V3, V4, V5 are production-ready)
-ICQ_LEGACY_VERSIONS=2,3,4,5
+# Supported protocol versions (add 2,3,4 for older clients; see above)
+ICQ_LEGACY_VERSIONS=5
 
 # Enable direct connections for following protocol versions for peer-to-peer
 # communication (file transfer, direct chat). Will leak client IP address

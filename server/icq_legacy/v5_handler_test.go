@@ -2526,3 +2526,124 @@ func TestV5Handler_HandleDirectEmailSearch(t *testing.T) {
 		},
 	})
 }
+
+func spoofV5HeaderUIN(pkt V5ClientPacket, uin uint32) V5ClientPacket {
+	pkt.UIN = uin
+	return pkt
+}
+
+// TestV5Handler_Handle_HeaderUINMismatch verifies a V5 request whose header
+// UIN or session ID differs from the session's is dropped without a reply or
+// refreshing the session, unless it is a pre-auth command.
+func TestV5Handler_Handle_HeaderUINMismatch(t *testing.T) {
+	const spoofed = uint32(777001)
+	const wrongSessionID = testV5SessionID + 1
+	withSessionID := func(pkt V5ClientPacket, id uint32) V5ClientPacket {
+		pkt.SessionID = id
+		return pkt
+	}
+	runV5HandleCases(t, []v5HandleCase{
+		{
+			name:    "session ID mismatch dropped without refreshing session",
+			session: withStaleActivity(sessionWithInstance(testV5UIN)),
+			pkt:     withSessionID(defaultV5Pkt(ICQLegacyCmdKeepAlive, nil), wrongSessionID),
+			setup: v5CaseSetup(nil, func(e v5HandleEnv, err error) {
+				assert.NoError(e.T, err)
+				assertActivityNotRefreshed(e.T, e.Session)
+			}),
+		},
+		{
+			name:    "session ID mismatch on set password dropped",
+			session: sessionWithInstance(testV5UIN),
+			pkt:     withSessionID(metaUserPkt(ICQLegacyMetaSetPass, v5MetaSetPassData("newpass")), wrongSessionID),
+		},
+		{
+			name:    "first login with another session ID handled",
+			session: withStaleActivity(sessionWithInstance(testV5UIN)),
+			pkt:     withSessionID(defaultV5Pkt(ICQLegacyCmdFirstLogin, nil), wrongSessionID),
+			setup: v5CaseSetup(func(e v5HandleEnv) {
+				e.Sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).
+					Run(func(_ *net.UDPAddr, p []byte) {
+						assert.Equal(e.T, ICQLegacySrvAck, v5ServerCommand(p))
+					}).Return(nil).Once()
+			}, func(e v5HandleEnv, err error) {
+				assert.NoError(e.T, err)
+				assertActivityNotRefreshed(e.T, e.Session)
+			}),
+		},
+		{
+			name:    "dropped packet does not refresh session",
+			session: withStaleActivity(sessionWithInstance(testV5UIN)),
+			pkt:     spoofV5HeaderUIN(defaultV5Pkt(ICQLegacyCmdKeepAlive, nil), spoofed),
+			setup: v5CaseSetup(nil, func(e v5HandleEnv, err error) {
+				assert.NoError(e.T, err)
+				assertActivityNotRefreshed(e.T, e.Session)
+			}),
+		},
+		{
+			name:    "first login for another UIN handled",
+			session: withStaleActivity(sessionWithInstance(testV5UIN)),
+			pkt:     spoofV5HeaderUIN(defaultV5Pkt(ICQLegacyCmdFirstLogin, nil), spoofed),
+			setup: v5CaseSetup(func(e v5HandleEnv) {
+				e.Sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).
+					Run(func(_ *net.UDPAddr, p []byte) {
+						assert.Equal(e.T, ICQLegacySrvAck, v5ServerCommand(p))
+					}).Return(nil).Once()
+			}, func(e v5HandleEnv, err error) {
+				assert.NoError(e.T, err)
+				assertActivityNotRefreshed(e.T, e.Session)
+			}),
+		},
+		{
+			name:    "set password dropped",
+			session: sessionWithInstance(testV5UIN),
+			pkt:     spoofV5HeaderUIN(metaUserPkt(ICQLegacyMetaSetPass, v5MetaSetPassData("newpass")), spoofed),
+			setup: v5CaseSetup(nil, func(e v5HandleEnv, err error) {
+				assert.NoError(e.T, err)
+			}),
+		},
+		{
+			name:    "set basic info dropped",
+			session: sessionWithInstance(testV5UIN),
+			pkt:     spoofV5HeaderUIN(metaUserPkt(ICQLegacyMetaSetBasic2, v5MetaSetBasicData()), spoofed),
+			setup: v5CaseSetup(nil, func(e v5HandleEnv, err error) {
+				assert.NoError(e.T, err)
+			}),
+		},
+	})
+}
+
+// TestV5Handler_HandleLogin_DisplacesOtherUIN verifies a login for one UIN
+// from an address held by another UIN's session succeeds, replaces that
+// session and reports it offline.
+func TestV5Handler_HandleLogin_DisplacesOtherUIN(t *testing.T) {
+	const otherUIN = uint32(777006)
+	sender := newMockPacketSender(t)
+	svc := newMockLegacyService(t)
+	sessions := newTestV5SessionManager()
+	h := newTestV5Handler(t, sender, svc, sessions)
+
+	other, err := sessions.CreateSession(otherUIN, testV5Addr, ICQLegacyVersionV5, newTestOSCARInstance("777006"))
+	require.NoError(t, err)
+	var notified []uint32
+	sessions.SetOnSessionExpired(func(s *LegacySession) {
+		notified = append(notified, s.UIN)
+	})
+
+	svc.EXPECT().AuthenticateUser(mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
+		return req.UIN == testV5UIN && req.Password == "secret"
+	})).Return(&AuthResult{Success: true, oscarSession: testAuthSuccessInstance()}, nil).Once()
+	svc.EXPECT().NotifyUserOnline(mock.Anything, testV5UIN, mock.Anything).Return(nil).Once()
+	sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
+	sender.EXPECT().SendToSession(mock.AnythingOfType("*icq_legacy.LegacySession"), mock.AnythingOfType("[]uint8")).
+		Return(nil).Once()
+
+	pkt := defaultV5Pkt(ICQLegacyCmdLogin, v5LoginData("secret", true))
+	require.NoError(t, h.Handle(other, testV5Addr, buildEncryptedV5ClientPacket(t, pkt)))
+
+	loggedIn := sessions.GetSession(testV5UIN)
+	require.NotNil(t, loggedIn)
+	assert.Equal(t, loggedIn, sessions.GetSessionByAddr(testV5Addr))
+	assert.Nil(t, sessions.GetSession(otherUIN))
+	assert.Equal(t, []uint32{otherUIN}, notified)
+}

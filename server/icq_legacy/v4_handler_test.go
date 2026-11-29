@@ -1185,3 +1185,63 @@ func newTestV4HandlerWithDispatcher(t *testing.T, sender PacketSender, svc Legac
 	v4.SetDispatcher(dispatcher)
 	return v4
 }
+
+// TestV4Handler_Handle_HeaderUINMismatch verifies a V4 request whose header
+// UIN differs from the session's UIN is dropped without a reply or refreshing
+// the session, unless it is a pre-auth command.
+func TestV4Handler_Handle_HeaderUINMismatch(t *testing.T) {
+	const spoofed = uint32(777003)
+	runV4HandleCases(t, []v4HandleCase{
+		{
+			name:    "dropped packet does not refresh session",
+			session: withStaleActivity(v4Session(testV4UIN)),
+			wire: func(t *testing.T) []byte {
+				return buildV4ClientPacket(t, ICQLegacyCmdSysMsgReq, testV4Seq, testV4Seq2, spoofed, nil)
+			},
+			setup: v4CaseSetup(nil, func(e v4HandleEnv, err error) {
+				assert.NoError(e.T, err)
+				assertActivityNotRefreshed(e.T, e.Session)
+			}),
+		},
+		{
+			name:    "first login for another UIN handled",
+			session: withStaleActivity(v4Session(testV4UIN)),
+			wire: func(t *testing.T) []byte {
+				return buildV4ClientPacket(t, ICQLegacyCmdFirstLogin, testV4Seq, testV4Seq2, spoofed, nil)
+			},
+			setup: v4CaseSetup(func(e v4HandleEnv) {
+				e.Sender.EXPECT().SendPacket(testV4Addr, mock.AnythingOfType("[]uint8")).
+					Run(func(_ *net.UDPAddr, p []byte) {
+						assert.Equal(e.T, ICQLegacySrvAck, v4SrvCommand(p))
+					}).Return(nil).Once()
+				e.Sender.EXPECT().SendPacket(testV4Addr, mock.AnythingOfType("[]uint8")).
+					Run(func(_ *net.UDPAddr, p []byte) {
+						assert.Equal(e.T, ICQLegacySrvRegisterInfo, v4SrvCommand(p))
+					}).Return(nil).Once()
+			}, func(e v4HandleEnv, err error) {
+				assert.NoError(e.T, err)
+				assertActivityNotRefreshed(e.T, e.Session)
+			}),
+		},
+		{
+			name:    "offline message read dropped",
+			session: v4Session(testV4UIN),
+			wire: func(t *testing.T) []byte {
+				return buildV4ClientPacket(t, ICQLegacyCmdSysMsgReq, testV4Seq, testV4Seq2, spoofed, nil)
+			},
+			setup: v4CaseSetup(nil, func(e v4HandleEnv, err error) {
+				assert.NoError(e.T, err)
+			}),
+		},
+		{
+			name:    "message send dropped",
+			session: v4Session(testV4UIN),
+			wire: func(t *testing.T) []byte {
+				return buildV4ClientPacket(t, ICQLegacyCmdThruServer, testV4Seq, testV4Seq2, spoofed, v4MessageData(99999, 0x0001, "hi"))
+			},
+			setup: v4CaseSetup(nil, func(e v4HandleEnv, err error) {
+				assert.NoError(e.T, err)
+			}),
+		},
+	})
+}

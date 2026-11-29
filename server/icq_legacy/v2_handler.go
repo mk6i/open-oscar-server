@@ -69,28 +69,29 @@ func (h *V2Handler) Handle(session *LegacySession, addr *net.UDPAddr, packet []b
 		"data_hex", fmt.Sprintf("%X", pkt.Data),
 	)
 
-	// Update session activity if we have one
-	if session != nil {
+	// Drop a packet whose header UIN does not match the session's UIN, except
+	// for pre-auth commands, which may carry a different UIN when a new login
+	// arrives from the address of an existing session. No reply is sent.
+	if session != nil && pkt.UIN != session.UIN && !isV2PreAuthCommand(pkt.Command) {
+		h.logger.Warn("dropping V2 packet: header UIN does not match session",
+			"session_uin", session.UIN, "header_uin", pkt.UIN, "addr", addr.String())
+		return nil
+	}
+
+	if session != nil && pkt.UIN == session.UIN {
 		session.UpdateActivity()
 		session.SeqNumClient = pkt.SeqNum
 	}
 
 	// If no session exists and this is not a login/registration/ack command,
 	// send NOT_CONNECTED to force the client to reconnect.
-	if session == nil {
-		switch pkt.Command {
-		case ICQLegacyCmdAck, ICQLegacyCmdLogin,
-			ICQLegacyCmdFirstLogin, ICQLegacyCmdGetDeps,
-			ICQLegacyCmdRegNewUser, ICQLegacyCmdExtInfoReq:
-			// Allow these through - they don't require a session
-		default:
-			h.logger.Info("V2 packet from unknown session, sending NOT_CONNECTED",
-				"command", fmt.Sprintf("0x%04X", pkt.Command),
-				"uin", pkt.UIN,
-				"addr", addr.String(),
-			)
-			return h.sendNotConnectedToAddr(addr, pkt.SeqNum)
-		}
+	if session == nil && !isV2PreAuthCommand(pkt.Command) {
+		h.logger.Info("V2 packet from unknown session, sending NOT_CONNECTED",
+			"command", fmt.Sprintf("0x%04X", pkt.Command),
+			"uin", pkt.UIN,
+			"addr", addr.String(),
+		)
+		return h.sendNotConnectedToAddr(addr, pkt.SeqNum)
 	}
 
 	switch pkt.Command {
@@ -1347,4 +1348,16 @@ func (h *V2Handler) handleRegNewUser(addr *net.UDPAddr, pkt *V2ClientPacket) err
 		"raw_hex", fmt.Sprintf("%X", replyBytes),
 	)
 	return h.sender.SendPacket(addr, replyBytes)
+}
+
+// isV2PreAuthCommand reports whether a V1/V2 command is accepted without a
+// session for the packet's header UIN.
+func isV2PreAuthCommand(command uint16) bool {
+	switch command {
+	case ICQLegacyCmdAck, ICQLegacyCmdLogin,
+		ICQLegacyCmdFirstLogin, ICQLegacyCmdGetDeps,
+		ICQLegacyCmdRegNewUser, ICQLegacyCmdExtInfoReq:
+		return true
+	}
+	return false
 }

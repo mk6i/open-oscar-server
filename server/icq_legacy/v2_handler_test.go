@@ -872,3 +872,43 @@ func TestV2Handler_HandleLogoff_notifiesContacts(t *testing.T) {
 	pkt := buildV2ClientPacket(defaultV2Pkt(ICQLegacyCmdLogoff, nil))
 	require.NoError(t, h.Handle(loggingOff, testV2Addr, pkt))
 }
+
+// TestV2Handler_Handle_HeaderUINMismatch verifies a V2 request whose header
+// UIN differs from the session's UIN is dropped without a reply or refreshing
+// the session, unless it is a pre-auth command.
+func TestV2Handler_Handle_HeaderUINMismatch(t *testing.T) {
+	const spoofed = uint32(777004)
+	spoofedPkt := func(command uint16, data []byte) []byte {
+		pkt := defaultV2Pkt(command, data)
+		pkt.UIN = spoofed
+		return buildV2ClientPacket(pkt)
+	}
+	runV2HandleCases(t, []v2HandleCase{
+		{
+			name:    "dropped packet does not refresh session",
+			session: withStaleActivity(v2Session(testV2UIN)),
+			pkt:     spoofedPkt(ICQLegacyCmdKeepAlive, nil),
+			setup: v2CaseSetup(nil, func(e v2HandleEnv, err error) {
+				assert.NoError(e.T, err)
+				assertActivityNotRefreshed(e.T, e.Session)
+			}),
+		},
+		{
+			name:    "offline message read dropped",
+			session: v2Session(testV2UIN),
+			pkt:     spoofedPkt(ICQLegacyCmdSysMsgReq, nil),
+			setup: v2CaseSetup(nil, func(e v2HandleEnv, err error) {
+				assert.NoError(e.T, err)
+			}),
+		},
+		{
+			name:    "ACK for another UIN handled",
+			session: withStaleActivity(v2Session(testV2UIN)),
+			pkt:     spoofedPkt(ICQLegacyCmdAck, nil),
+			setup: v2CaseSetup(nil, func(e v2HandleEnv, err error) {
+				assert.NoError(e.T, err)
+				assertActivityNotRefreshed(e.T, e.Session)
+			}),
+		},
+	})
+}

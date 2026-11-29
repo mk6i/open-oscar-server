@@ -93,8 +93,18 @@ func (h *V5Handler) Handle(session *LegacySession, addr *net.UDPAddr, packet []b
 		"addr", addr.String(),
 	)
 
-	// Update session activity if we have one
-	if session != nil {
+	// Drop a packet whose header UIN or session ID does not match the session,
+	// except for pre-auth commands, which may carry a different UIN when a new
+	// login arrives from the address of an existing session. No reply is sent.
+	matchesSession := session != nil && pkt.UIN == session.UIN && pkt.SessionID == session.SessionID
+	if session != nil && !matchesSession && !isV5PreAuthCommand(pkt.Command) {
+		h.logger.Warn("dropping V5 packet: header does not match session",
+			"session_uin", session.UIN, "header_uin", pkt.UIN,
+			"session_id_match", pkt.SessionID == session.SessionID, "addr", addr.String())
+		return nil
+	}
+
+	if matchesSession {
 		session.UpdateActivity()
 		session.SeqNumClient = pkt.SeqNum1
 	}
@@ -105,20 +115,13 @@ func (h *V5Handler) Handle(session *LegacySession, addr *net.UDPAddr, packet []b
 	// kept sending packets (keep-alives, commands) to the old session.
 	// The V5 client (licq) handles this as "Server says you are not logged on"
 	// and triggers icqRelogon().
-	if session == nil {
-		switch pkt.Command {
-		case ICQLegacyCmdAck, ICQLegacyCmdFirstLogin,
-			ICQLegacyCmdGetDeps, ICQLegacyCmdLogin,
-			ICQLegacyCmdRegNewUser:
-			// Allow these through - they don't require a session
-		default:
-			h.logger.Info("V5 packet from unknown session, sending NOT_CONNECTED",
-				"command", fmt.Sprintf("0x%04X", pkt.Command),
-				"uin", pkt.UIN,
-				"addr", addr.String(),
-			)
-			return h.sendV5NotConnected(addr, pkt.SessionID, pkt.UIN, pkt.SeqNum1, pkt.SeqNum2)
-		}
+	if session == nil && !isV5PreAuthCommand(pkt.Command) {
+		h.logger.Info("V5 packet from unknown session, sending NOT_CONNECTED",
+			"command", fmt.Sprintf("0x%04X", pkt.Command),
+			"uin", pkt.UIN,
+			"addr", addr.String(),
+		)
+		return h.sendV5NotConnected(addr, pkt.SessionID, pkt.UIN, pkt.SeqNum1, pkt.SeqNum2)
 	}
 
 	// Handle ALL V5 commands directly - NO fallback to V2!
@@ -205,7 +208,7 @@ func (h *V5Handler) handleMetaUser(session *LegacySession, addr *net.UDPAddr, pk
 
 	h.logger.Info("META_USER command",
 		"sub_command", fmt.Sprintf("0x%04X", subCommand),
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"sub_data_len", len(subData),
 	)
 
@@ -253,7 +256,7 @@ func (h *V5Handler) handleMetaUser(session *LegacySession, addr *net.UDPAddr, pk
 	default:
 		h.logger.Info("unhandled META_USER sub-command",
 			"sub_command", fmt.Sprintf("0x%04X", subCommand),
-			"uin", pkt.UIN,
+			"uin", session.UIN,
 			"data_len", len(subData),
 		)
 		return h.sendMetaAck(session, pkt.SeqNum2, subCommand)
@@ -1452,7 +1455,7 @@ func (h *V5Handler) handleMetaLogin(session *LegacySession, pkt *V5ClientPacket,
 		return nil
 	}
 
-	h.logger.Info("META login request", "uin", pkt.UIN, "status", "sending_reply")
+	h.logger.Info("META login request", "uin", session.UIN, "status", "sending_reply")
 
 	// Send login meta response
 	// From iserverd v5_send_lmeta(): sends 0x07D0 + 0x0000 + 0x0046
@@ -1476,7 +1479,7 @@ func (h *V5Handler) handleMetaLoginInfo(session *LegacySession, pkt *V5ClientPac
 	}
 
 	h.logger.Info("META login info request",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"target_uin", targetUIN,
 	)
 
@@ -1553,8 +1556,8 @@ func (h *V5Handler) handleMetaSetBasic(session *LegacySession, pkt *V5ClientPack
 		PublishEmail: publishEmail == wire.ICQUserFlagPublishEmailYes,
 	}
 
-	if err := h.service.UpdateBasicInfo(ctx, pkt.UIN, info); err != nil {
-		h.logger.Error("META set basic failed", "uin", pkt.UIN, "err", err)
+	if err := h.service.UpdateBasicInfo(ctx, session.UIN, info); err != nil {
+		h.logger.Error("META set basic failed", "uin", session.UIN, "err", err)
 	}
 
 	return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetBasicAck)
@@ -1585,7 +1588,7 @@ func (h *V5Handler) handleMetaSetWork(session *LegacySession, pkt *V5ClientPacke
 
 	var body wire.ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo
 	if err := wire.UnmarshalLE(&body, bytes.NewBuffer(data)); err != nil {
-		h.logger.Debug("META set work parse error", "uin", pkt.UIN, "err", err)
+		h.logger.Debug("META set work parse error", "uin", session.UIN, "err", err)
 		return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetWorkAck)
 	}
 
@@ -1604,8 +1607,8 @@ func (h *V5Handler) handleMetaSetWork(session *LegacySession, pkt *V5ClientPacke
 		WebPage:        body.WebPage,
 	}
 
-	if err := h.service.UpdateWorkInfo(ctx, pkt.UIN, info); err != nil {
-		h.logger.Error("META set work failed", "uin", pkt.UIN, "err", err)
+	if err := h.service.UpdateWorkInfo(ctx, session.UIN, info); err != nil {
+		h.logger.Error("META set work failed", "uin", session.UIN, "err", err)
 	}
 
 	return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetWorkAck)
@@ -1616,7 +1619,7 @@ func (h *V5Handler) handleMetaSetMore(session *LegacySession, pkt *V5ClientPacke
 
 	var body wire.ICQ_0x07D0_0x03FD_DBQueryMetaReqSetMoreInfo
 	if err := wire.UnmarshalLE(&body, bytes.NewBuffer(data)); err != nil {
-		h.logger.Debug("META set more parse error", "uin", pkt.UIN, "err", err)
+		h.logger.Debug("META set more parse error", "uin", session.UIN, "err", err)
 		return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetMoreAck)
 	}
 
@@ -1631,8 +1634,8 @@ func (h *V5Handler) handleMetaSetMore(session *LegacySession, pkt *V5ClientPacke
 		Lang3:        body.Lang3,
 	}
 
-	if err := h.service.UpdateMoreInfo(ctx, pkt.UIN, info); err != nil {
-		h.logger.Error("META set more failed", "uin", pkt.UIN, "err", err)
+	if err := h.service.UpdateMoreInfo(ctx, session.UIN, info); err != nil {
+		h.logger.Error("META set more failed", "uin", session.UIN, "err", err)
 	}
 
 	return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetMoreAck)
@@ -1643,12 +1646,12 @@ func (h *V5Handler) handleMetaSetAbout(session *LegacySession, pkt *V5ClientPack
 
 	var body wire.ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes
 	if err := wire.UnmarshalLE(&body, bytes.NewBuffer(data)); err != nil {
-		h.logger.Debug("META set about parse error", "uin", pkt.UIN, "err", err)
+		h.logger.Debug("META set about parse error", "uin", session.UIN, "err", err)
 		return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetAboutAck)
 	}
 
-	if err := h.service.SetNotes(ctx, pkt.UIN, body.Notes); err != nil {
-		h.logger.Error("META set about failed", "uin", pkt.UIN, "err", err)
+	if err := h.service.SetNotes(ctx, session.UIN, body.Notes); err != nil {
+		h.logger.Error("META set about failed", "uin", session.UIN, "err", err)
 	}
 
 	return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetAboutAck)
@@ -1659,12 +1662,12 @@ func (h *V5Handler) handleMetaSetInterests(session *LegacySession, pkt *V5Client
 
 	var body wire.ICQ_0x07D0_0x0410_DBQueryMetaReqSetInterests
 	if err := wire.UnmarshalLE(&body, bytes.NewBuffer(data)); err != nil {
-		h.logger.Debug("META set interests parse error", "uin", pkt.UIN, "err", err)
+		h.logger.Debug("META set interests parse error", "uin", session.UIN, "err", err)
 		return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetInterestsAck)
 	}
 
 	if len(body.Interests) != 4 {
-		h.logger.Debug("META set interests: expected 4 interests", "uin", pkt.UIN, "got", len(body.Interests))
+		h.logger.Debug("META set interests: expected 4 interests", "uin", session.UIN, "got", len(body.Interests))
 		return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetInterestsAck)
 	}
 
@@ -1679,8 +1682,8 @@ func (h *V5Handler) handleMetaSetInterests(session *LegacySession, pkt *V5Client
 		Keyword4: body.Interests[3].Keyword,
 	}
 
-	if err := h.service.SetInterests(ctx, pkt.UIN, info); err != nil {
-		h.logger.Error("META set interests failed", "uin", pkt.UIN, "err", err)
+	if err := h.service.SetInterests(ctx, session.UIN, info); err != nil {
+		h.logger.Error("META set interests failed", "uin", session.UIN, "err", err)
 	}
 
 	return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetInterestsAck)
@@ -1691,12 +1694,12 @@ func (h *V5Handler) handleMetaSetAffiliations(session *LegacySession, pkt *V5Cli
 
 	var body wire.ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations
 	if err := wire.UnmarshalLE(&body, bytes.NewBuffer(data)); err != nil {
-		h.logger.Debug("META set affiliations parse error", "uin", pkt.UIN, "err", err)
+		h.logger.Debug("META set affiliations parse error", "uin", session.UIN, "err", err)
 		return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetAffilAck)
 	}
 
 	if len(body.PastAffiliations) != 3 || len(body.Affiliations) != 3 {
-		h.logger.Debug("META set affiliations: expected 3+3", "uin", pkt.UIN,
+		h.logger.Debug("META set affiliations: expected 3+3", "uin", session.UIN,
 			"past", len(body.PastAffiliations), "current", len(body.Affiliations))
 		return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetAffilAck)
 	}
@@ -1716,8 +1719,8 @@ func (h *V5Handler) handleMetaSetAffiliations(session *LegacySession, pkt *V5Cli
 		CurrentKeyword3: body.Affiliations[2].Keyword,
 	}
 
-	if err := h.service.SetAffiliations(ctx, pkt.UIN, info); err != nil {
-		h.logger.Error("META set affiliations failed", "uin", pkt.UIN, "err", err)
+	if err := h.service.SetAffiliations(ctx, session.UIN, info); err != nil {
+		h.logger.Error("META set affiliations failed", "uin", session.UIN, "err", err)
 	}
 
 	return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetAffilAck)
@@ -1728,7 +1731,7 @@ func (h *V5Handler) handleMetaSetSecurity(session *LegacySession, pkt *V5ClientP
 
 	var body wire.ICQ_0x07D0_0x0424_DBQueryMetaReqSetPermissions
 	if err := wire.UnmarshalLE(&body, bytes.NewBuffer(data)); err != nil {
-		h.logger.Debug("META set security parse error", "uin", pkt.UIN, "err", err)
+		h.logger.Debug("META set security parse error", "uin", session.UIN, "err", err)
 		return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetSecureAck)
 	}
 
@@ -1737,8 +1740,8 @@ func (h *V5Handler) handleMetaSetSecurity(session *LegacySession, pkt *V5ClientP
 		WebAware:     body.WebAware == 1,
 	}
 
-	if err := h.service.UpdatePermissions(ctx, pkt.UIN, info); err != nil {
-		h.logger.Error("META set security failed", "uin", pkt.UIN, "err", err)
+	if err := h.service.UpdatePermissions(ctx, session.UIN, info); err != nil {
+		h.logger.Error("META set security failed", "uin", session.UIN, "err", err)
 	}
 
 	return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetSecureAck)
@@ -1751,7 +1754,7 @@ func (h *V5Handler) handleMetaSetPassword(session *LegacySession, pkt *V5ClientP
 	// V5 META format: PASSWORD_LEN(2) + PASSWORD
 	// From iserverd v5_set_password(): v5_extract_string(password, int_pack, 32, "password", user)
 	if len(data) < 2 {
-		h.logger.Info("META set password - data too short", "uin", pkt.UIN, "data_len", len(data))
+		h.logger.Info("META set password - data too short", "uin", session.UIN, "data_len", len(data))
 		return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetPassAck)
 	}
 
@@ -1768,7 +1771,7 @@ func (h *V5Handler) handleMetaSetPassword(session *LegacySession, pkt *V5ClientP
 
 	// Read new password
 	if offset+int(pwdLen) > len(data) {
-		h.logger.Info("META set password - password truncated", "uin", pkt.UIN)
+		h.logger.Info("META set password - password truncated", "uin", session.UIN)
 		return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetPassAck)
 	}
 	newPassword := string(data[offset : offset+int(pwdLen)])
@@ -1778,20 +1781,20 @@ func (h *V5Handler) handleMetaSetPassword(session *LegacySession, pkt *V5ClientP
 	}
 
 	h.logger.Info("META set password request",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"new_password_len", len(newPassword),
 	)
 
 	// Update password using service
 	// Note: iserverd doesn't validate old password, so we pass empty string
-	if err := h.service.SetPassword(ctx, pkt.UIN, "", newPassword); err != nil {
+	if err := h.service.SetPassword(ctx, session.UIN, "", newPassword); err != nil {
 		h.logger.Error("META set password failed",
-			"uin", pkt.UIN,
+			"uin", session.UIN,
 			"err", err,
 		)
 		// Still send ACK to match iserverd behavior
 	} else {
-		h.logger.Info("META password updated successfully", "uin", pkt.UIN)
+		h.logger.Info("META password updated successfully", "uin", session.UIN)
 	}
 
 	return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetPassAck)
@@ -1804,7 +1807,7 @@ func (h *V5Handler) handleMetaSetHPCat(session *LegacySession, pkt *V5ClientPack
 
 	// Format from iserverd v5_set_hpcat_info(): ENABLED(1) + INDEX(2) + DESC_LEN(2) + DESC
 	if len(data) < 5 {
-		h.logger.Debug("META set hpcat data too short", "uin", pkt.UIN, "len", len(data))
+		h.logger.Debug("META set hpcat data too short", "uin", session.UIN, "len", len(data))
 		return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetHPCatAck)
 	}
 
@@ -1825,8 +1828,8 @@ func (h *V5Handler) handleMetaSetHPCat(session *LegacySession, pkt *V5ClientPack
 		Description: desc,
 	}
 
-	if err := h.service.SetHomepageCategory(ctx, pkt.UIN, info); err != nil {
-		h.logger.Error("META set hpcat failed", "uin", pkt.UIN, "err", err)
+	if err := h.service.SetHomepageCategory(ctx, session.UIN, info); err != nil {
+		h.logger.Error("META set hpcat failed", "uin", session.UIN, "err", err)
 	}
 
 	return h.sendMetaAck(session, pkt.SeqNum2, ICQLegacySrvMetaSetHPCatAck)
@@ -1840,7 +1843,7 @@ func (h *V5Handler) handleMetaUnregister(session *LegacySession, pkt *V5ClientPa
 	// Parse password from data
 	// Format: UIN(4) + PASSWORD_LEN(2) + PASSWORD
 	if len(data) < 6 {
-		h.logger.Info("META unregister - data too short", "uin", pkt.UIN, "data_len", len(data))
+		h.logger.Info("META unregister - data too short", "uin", session.UIN, "data_len", len(data))
 		return h.sendMetaUnregAck(session, pkt.SeqNum2, false)
 	}
 
@@ -1860,7 +1863,7 @@ func (h *V5Handler) handleMetaUnregister(session *LegacySession, pkt *V5ClientPa
 
 	// Read password
 	if offset+int(pwdLen) > len(data) {
-		h.logger.Info("META unregister - password truncated", "uin", pkt.UIN)
+		h.logger.Info("META unregister - password truncated", "uin", session.UIN)
 		return h.sendMetaUnregAck(session, pkt.SeqNum2, false)
 	}
 	password := string(data[offset : offset+int(pwdLen)])
@@ -1870,18 +1873,18 @@ func (h *V5Handler) handleMetaUnregister(session *LegacySession, pkt *V5ClientPa
 	}
 
 	h.logger.Info("META unregister request",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"password_len", len(password),
 	)
 
 	// Delete the user account
-	err := h.service.DeleteUser(ctx, pkt.UIN, password)
+	err := h.service.DeleteUser(ctx, session.UIN, password)
 	if err != nil {
-		h.logger.Info("META unregister FAILED", "uin", pkt.UIN, "err", err)
+		h.logger.Info("META unregister FAILED", "uin", session.UIN, "err", err)
 		return h.sendMetaUnregAck(session, pkt.SeqNum2, false)
 	}
 
-	h.logger.Info("META unregister SUCCESS - user deleted", "uin", pkt.UIN)
+	h.logger.Info("META unregister SUCCESS - user deleted", "uin", session.UIN)
 
 	// Send success acknowledgment
 	return h.sendMetaUnregAck(session, pkt.SeqNum2, true)
@@ -1899,13 +1902,13 @@ func (h *V5Handler) handleMetaUserFullInfo(session *LegacySession, pkt *V5Client
 	}
 
 	if len(data) < 4 {
-		h.logger.Info("META user full info - data too short", "uin", pkt.UIN)
+		h.logger.Info("META user full info - data too short", "uin", session.UIN)
 		return h.sendMetaFail(session, pkt.SeqNum2, ICQLegacySrvMetaUserInfo2)
 	}
 
 	targetUIN := binary.LittleEndian.Uint32(data[0:4])
 	h.logger.Info("META user full info request (0x04B0)",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"target_uin", targetUIN,
 	)
 
@@ -1948,13 +1951,13 @@ func (h *V5Handler) handleMetaUserFullInfo2(session *LegacySession, pkt *V5Clien
 	}
 
 	if len(data) < 4 {
-		h.logger.Info("META user full info2 - data too short", "uin", pkt.UIN)
+		h.logger.Info("META user full info2 - data too short", "uin", session.UIN)
 		return h.sendMetaFail(session, pkt.SeqNum2, ICQLegacySrvMetaUserInfo2)
 	}
 
 	targetUIN := binary.LittleEndian.Uint32(data[0:4])
 	h.logger.Info("META user full info2 request (0x04B1)",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"target_uin", targetUIN,
 	)
 
@@ -1997,13 +2000,13 @@ func (h *V5Handler) handleMetaUserInfo(session *LegacySession, pkt *V5ClientPack
 	}
 
 	if len(data) < 4 {
-		h.logger.Info("META user info - data too short", "uin", pkt.UIN)
+		h.logger.Info("META user info - data too short", "uin", session.UIN)
 		return h.sendMetaFail(session, pkt.SeqNum2, ICQLegacySrvMetaUserInfo)
 	}
 
 	targetUIN := binary.LittleEndian.Uint32(data[0:4])
 	h.logger.Info("META user info request (0x04BA)",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"target_uin", targetUIN,
 	)
 
@@ -2048,7 +2051,7 @@ func (h *V5Handler) handleMetaSearchName(session *LegacySession, pkt *V5ClientPa
 	last, _ := readLPString(data, offset)
 
 	h.logger.Info("META search by name",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"nick", nick,
 		"first", first,
 		"last", last,
@@ -2057,17 +2060,17 @@ func (h *V5Handler) handleMetaSearchName(session *LegacySession, pkt *V5ClientPa
 	ctx := context.Background()
 	results, err := h.service.SearchByName(ctx, nick, first, last, "")
 	if err != nil {
-		h.logger.Info("META search by name - error", "uin", pkt.UIN, "err", err)
+		h.logger.Info("META search by name - error", "uin", session.UIN, "err", err)
 		return h.sender.SendToSession(session, h.packetBuilder.BuildSearchResult(session, pkt.SeqNum2, nil, true))
 	}
 
 	if len(results) == 0 {
-		h.logger.Info("META search by name - no results", "uin", pkt.UIN)
+		h.logger.Info("META search by name - no results", "uin", session.UIN)
 		return h.sender.SendToSession(session, h.packetBuilder.BuildSearchResult(session, pkt.SeqNum2, nil, true))
 	}
 
 	h.logger.Info("META search by name - found",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"count", len(results),
 	)
 
@@ -2107,13 +2110,13 @@ func (h *V5Handler) handleMetaSearchUIN(session *LegacySession, pkt *V5ClientPac
 
 	// 1. Unmarshal packet - extract target UIN
 	if len(data) < 4 {
-		h.logger.Info("META search by UIN - data too short", "uin", pkt.UIN)
+		h.logger.Info("META search by UIN - data too short", "uin", session.UIN)
 		return h.sender.SendToSession(session, h.packetBuilder.BuildSearchResult(session, pkt.SeqNum2, nil, true))
 	}
 
 	targetUIN := binary.LittleEndian.Uint32(data[0:4])
 	h.logger.Info("META search by UIN",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"target_uin", targetUIN,
 	)
 
@@ -2162,24 +2165,24 @@ func (h *V5Handler) handleMetaSearchEmail(session *LegacySession, pkt *V5ClientP
 	email, _ := readLPString(data, 0)
 
 	h.logger.Info("META search by email",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"email", email,
 	)
 
 	ctx := context.Background()
 	results, err := h.service.SearchByName(ctx, "", "", "", email)
 	if err != nil {
-		h.logger.Info("META search by email - error", "uin", pkt.UIN, "err", err)
+		h.logger.Info("META search by email - error", "uin", session.UIN, "err", err)
 		return h.sender.SendToSession(session, h.packetBuilder.BuildSearchResult(session, pkt.SeqNum2, nil, true))
 	}
 
 	if len(results) == 0 {
-		h.logger.Info("META search by email - no results", "uin", pkt.UIN)
+		h.logger.Info("META search by email - no results", "uin", session.UIN)
 		return h.sender.SendToSession(session, h.packetBuilder.BuildSearchResult(session, pkt.SeqNum2, nil, true))
 	}
 
 	h.logger.Info("META search by email - found",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"count", len(results),
 	)
 
@@ -2238,7 +2241,7 @@ func (h *V5Handler) handleMetaSearchWhite(session *LegacySession, pkt *V5ClientP
 	}
 
 	h.logger.Info("META white pages search",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"data_len", len(data),
 	)
 
@@ -2341,7 +2344,7 @@ func (h *V5Handler) handleMetaSearchWhite(session *LegacySession, pkt *V5ClientP
 	}
 
 	h.logger.Info("META white pages search parsed",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"first_name", firstName,
 		"last_name", lastName,
 		"nickname", nickname,
@@ -2399,12 +2402,12 @@ func (h *V5Handler) handleMetaSearchWhite(session *LegacySession, pkt *V5ClientP
 		ctx := context.Background()
 		results, err := h.service.WhitePagesSearch(ctx, criteria)
 		if err != nil {
-			h.logger.Info("META white pages search - error", "uin", pkt.UIN, "err", err)
+			h.logger.Info("META white pages search - error", "uin", session.UIN, "err", err)
 			return h.sendMetaWhiteSearchEnd(session, pkt.SeqNum2, false)
 		}
 
 		if len(results) == 0 {
-			h.logger.Info("META white pages search - no results", "uin", pkt.UIN)
+			h.logger.Info("META white pages search - no results", "uin", session.UIN)
 			return h.sendMetaWhiteSearchEnd(session, pkt.SeqNum2, false)
 		}
 
@@ -2424,7 +2427,7 @@ func (h *V5Handler) handleMetaSearchWhite(session *LegacySession, pkt *V5ClientP
 	}
 
 	// No basic search criteria - return empty result
-	h.logger.Info("META white pages search - no basic criteria for search", "uin", pkt.UIN)
+	h.logger.Info("META white pages search - no basic criteria for search", "uin", session.UIN)
 	return h.sendMetaWhiteSearchEnd(session, pkt.SeqNum2, false)
 }
 
@@ -2463,7 +2466,7 @@ func (h *V5Handler) handleMetaSearchWhite2(session *LegacySession, pkt *V5Client
 	}
 
 	h.logger.Info("META white pages search 2 (extended)",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"data_len", len(data),
 	)
 
@@ -2574,7 +2577,7 @@ func (h *V5Handler) handleMetaSearchWhite2(session *LegacySession, pkt *V5Client
 	}
 
 	h.logger.Info("META white pages search 2 - parsed",
-		"uin", pkt.UIN,
+		"uin", session.UIN,
 		"first_name", firstName,
 		"last_name", lastName,
 		"nickname", nickname,
@@ -2614,7 +2617,7 @@ func (h *V5Handler) handleMetaSearchWhite2(session *LegacySession, pkt *V5Client
 	if !hasSearchCriteria {
 		// No search criteria provided - return "not implemented" style response
 		// Following iserverd behavior when not_implemented is true
-		h.logger.Info("META white pages search 2 - no criteria provided", "uin", pkt.UIN)
+		h.logger.Info("META white pages search 2 - no criteria provided", "uin", session.UIN)
 		return h.sendMetaWhiteSearchEnd(session, pkt.SeqNum2, true)
 	}
 
@@ -2626,14 +2629,14 @@ func (h *V5Handler) handleMetaSearchWhite2(session *LegacySession, pkt *V5Client
 		results, err := h.service.SearchByName(ctx, nickname, firstName, lastName, email)
 		if err != nil {
 			h.logger.Info("META white pages search 2 - error",
-				"uin", pkt.UIN,
+				"uin", session.UIN,
 				"err", err,
 			)
 			return h.sendMetaWhiteSearchEnd(session, pkt.SeqNum2, false)
 		}
 
 		if len(results) == 0 {
-			h.logger.Info("META white pages search 2 - no results", "uin", pkt.UIN)
+			h.logger.Info("META white pages search 2 - no results", "uin", session.UIN)
 			return h.sendMetaWhiteSearchEnd(session, pkt.SeqNum2, false)
 		}
 
@@ -2653,7 +2656,7 @@ func (h *V5Handler) handleMetaSearchWhite2(session *LegacySession, pkt *V5Client
 	}
 
 	// No basic search criteria - return empty result
-	h.logger.Info("META white pages search 2 - no basic criteria for search", "uin", pkt.UIN)
+	h.logger.Info("META white pages search 2 - no basic criteria for search", "uin", session.UIN)
 	return h.sendMetaWhiteSearchEnd(session, pkt.SeqNum2, false)
 }
 
@@ -4053,4 +4056,16 @@ func (h *V5Handler) sendV5UserStatus(session *LegacySession, uin uint32, status 
 	)
 
 	return h.sender.SendToSession(session, MarshalV5ServerPacket(pkt))
+}
+
+// isV5PreAuthCommand reports whether a V5 command is accepted without a
+// session for the packet's header UIN.
+func isV5PreAuthCommand(command uint16) bool {
+	switch command {
+	case ICQLegacyCmdAck, ICQLegacyCmdFirstLogin,
+		ICQLegacyCmdGetDeps, ICQLegacyCmdLogin,
+		ICQLegacyCmdRegNewUser:
+		return true
+	}
+	return false
 }
