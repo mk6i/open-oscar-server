@@ -84,7 +84,6 @@ func TestTLVList_Getters(t *testing.T) {
 		lookup func(TLVList) (any, bool)
 		expect any
 		found  bool
-		panic  bool
 	}{
 		{
 			name: "given a TLV of big-endian uint32, expect found value",
@@ -269,7 +268,7 @@ func TestTLVList_Getters(t *testing.T) {
 			found:  false,
 		},
 		{
-			name: "expect a panic when there's a type mismatch between big-endian uint16 and uint32",
+			name: "given a big-endian value too short for uint32, expect zero value",
 			given: []TLV{
 				NewTLVBE(0, uint16(12)),
 				NewTLVBE(1, uint16(34)),
@@ -278,10 +277,11 @@ func TestTLVList_Getters(t *testing.T) {
 			lookup: func(l TLVList) (any, bool) {
 				return l.Uint32BE(1)
 			},
-			panic: true,
+			expect: uint32(0),
+			found:  true,
 		},
 		{
-			name: "expect a panic when there's a type mismatch between little-endian uint16 and uint32",
+			name: "given a little-endian value too short for uint32, expect zero value",
 			given: []TLV{
 				NewTLVLE(0, uint16(12)),
 				NewTLVLE(1, uint16(34)),
@@ -290,7 +290,30 @@ func TestTLVList_Getters(t *testing.T) {
 			lookup: func(l TLVList) (any, bool) {
 				return l.Uint32LE(1)
 			},
-			panic: true,
+			expect: uint32(0),
+			found:  true,
+		},
+		{
+			name: "given a big-endian value too short for uint16, expect zero value",
+			given: []TLV{
+				NewTLVBE(1, uint8(34)),
+			},
+			lookup: func(l TLVList) (any, bool) {
+				return l.Uint16BE(1)
+			},
+			expect: uint16(0),
+			found:  true,
+		},
+		{
+			name: "given a little-endian value too short for uint16, expect zero value",
+			given: []TLV{
+				NewTLVLE(1, uint8(34)),
+			},
+			lookup: func(l TLVList) (any, bool) {
+				return l.Uint16LE(1)
+			},
+			expect: uint16(0),
+			found:  true,
 		},
 		{
 			name: "given a TLV of big-endian uint16 slice, expect found value",
@@ -317,10 +340,6 @@ func TestTLVList_Getters(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.panic {
-				assert.Panics(t, func() { tt.lookup(tt.given) })
-				return
-			}
 			have, found := tt.lookup(tt.given)
 			assert.Equal(t, tt.expect, have)
 			assert.Equal(t, tt.found, found)

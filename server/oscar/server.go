@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -205,6 +206,15 @@ func (s *Server) acceptLoop(ln net.Listener, endpointCfg config.Endpoint) {
 // down.
 var ErrServerClosed = errors.New("OSCAR server closed")
 
+// errPanic wraps a value recovered from a panic while handling a connection.
+var errPanic = errors.New("recovered from panic")
+
+// panicError wraps a recovered panic value as an error annotated with the stack
+// trace at the point of recovery.
+func panicError(r any) error {
+	return fmt.Errorf("%w: %v\n%s", errPanic, r, debug.Stack())
+}
+
 // ServeConn serves a connection that didn't come from one of the server's
 // listeners, such as an in-memory connection opened by the TOC server, as if
 // it had arrived on the plain listener of the server's first listener group.
@@ -236,6 +246,10 @@ func (s *Server) trackConn(conn net.Conn) bool {
 
 func (s *Server) handleConnection(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) {
 	defer func() {
+		if r := recover(); r != nil {
+			s.logger.ErrorContext(ctx, "recovered from panic in connection handler", "err", panicError(r))
+		}
+
 		// untrack connections
 		s.connMu.Lock()
 		delete(s.conns, conn)
@@ -521,7 +535,7 @@ func (s oscarServer) authenticate(ctx context.Context, flap wire.FLAPSignonFrame
 	// presence of the roasted password TLV, however that proved an unreliable
 	// indicator of FLAP-auth because older ICQ clients appear to omit the
 	// roasted password TLV when the password is not stored client-side.
-	if _, hasScreenName := flap.Uint16BE(wire.LoginTLVTagsScreenName); hasScreenName {
+	if flap.HasTag(wire.LoginTLVTagsScreenName) {
 		return s.processFLAPAuth(ctx, flap, flapc, endpointCfg)
 	}
 
@@ -654,6 +668,11 @@ func (s oscarServer) dispatchIncomingMessages(
 	go func() {
 		defer close(msgCh)
 		defer close(errCh)
+		defer func() {
+			if r := recover(); r != nil {
+				errCh <- panicError(r)
+			}
+		}()
 
 		for {
 			frame := wire.FLAPFrame{}

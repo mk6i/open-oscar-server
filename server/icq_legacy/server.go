@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -23,7 +24,16 @@ const (
 var (
 	ErrServerClosed     = errors.New("server closed")
 	ErrUnsupportedProto = errors.New("unsupported protocol version")
+
+	// errPanic wraps a value recovered from a panic while handling a packet
+	errPanic = errors.New("recovered from panic")
 )
+
+// panicError wraps a recovered panic value as an error annotated with the stack
+// trace at the point of recovery.
+func panicError(r any) error {
+	return fmt.Errorf("%w: %v\n%s", errPanic, r, debug.Stack())
+}
 
 // LegacyServer handles legacy ICQ protocol connections over UDP
 type LegacyServer struct {
@@ -186,6 +196,12 @@ func (s *LegacyServer) receiveLoop(ctx context.Context) {
 
 // handlePacket processes a single incoming packet
 func (s *LegacyServer) handlePacket(addr *net.UDPAddr, packet []byte) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.logger.Error("recovered from panic handling packet", "err", panicError(r), "addr", addr)
+		}
+	}()
+
 	// Detect protocol version
 	version, err := DetectProtocolVersion(packet)
 	if err != nil {

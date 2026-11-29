@@ -3,7 +3,6 @@ package foodgroup
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -516,8 +515,8 @@ func (l *loginProperties) fromTLV(list wire.TLVList) error {
 	}
 
 	l.tokenTTL = state.DefaultCookieTTL
-	if b, found := list.Bytes(wire.LoginTLVTagsTokenTTL); found {
-		ttl := time.Duration(binary.BigEndian.Uint32(b)) * time.Second
+	if seconds, found := list.Uint32BE(wire.LoginTLVTagsTokenTTL); found {
+		ttl := time.Duration(seconds) * time.Second
 		if ttl <= 0 || ttl > maxTokenTTL {
 			return errInvalidTokenTTL
 		}

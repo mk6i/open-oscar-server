@@ -44,23 +44,39 @@ func (t TLV) Uint8() uint8 {
 	return 0
 }
 
-// Uint16LE returns a uint16 little-endian representation of the TLV.
+// Uint16LE returns a uint16 little-endian representation of the TLV. It returns
+// 0 if the value is shorter than 2 bytes.
 func (t TLV) Uint16LE() uint16 {
+	if len(t.Value) < 2 {
+		return 0
+	}
 	return binary.LittleEndian.Uint16(t.Value)
 }
 
-// Uint16BE returns a uint16 big-endian representation of the TLV.
+// Uint16BE returns a uint16 big-endian representation of the TLV. It returns 0
+// if the value is shorter than 2 bytes.
 func (t TLV) Uint16BE() uint16 {
+	if len(t.Value) < 2 {
+		return 0
+	}
 	return binary.BigEndian.Uint16(t.Value)
 }
 
-// Uint32LE returns a uint32 little-endian representation of the TLV.
+// Uint32LE returns a uint32 little-endian representation of the TLV. It returns
+// 0 if the value is shorter than 4 bytes.
 func (t TLV) Uint32LE() uint32 {
+	if len(t.Value) < 4 {
+		return 0
+	}
 	return binary.LittleEndian.Uint32(t.Value)
 }
 
-// Uint32BE returns a uint32 big-endian representation of the TLV.
+// Uint32BE returns a uint32 big-endian representation of the TLV. It returns 0
+// if the value is shorter than 4 bytes.
 func (t TLV) Uint32BE() uint32 {
+	if len(t.Value) < 4 {
+		return 0
+	}
 	return binary.BigEndian.Uint32(t.Value)
 }
 
