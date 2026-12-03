@@ -2,6 +2,9 @@ package wire
 
 import (
 	"bytes"
+	"fmt"
+	"image"
+	"image/gif"
 	"testing"
 
 	"github.com/google/uuid"
@@ -32,6 +35,91 @@ func TestBARTInfo_HasClearIconHash(t *testing.T) {
 			assert.Equal(t, tt.want, tt.bartInfo.HasClearIconHash())
 		})
 	}
+}
+
+func TestBARTInfo_HasClearedIcon(t *testing.T) {
+	tests := []struct {
+		name string
+		hash []byte
+		want bool
+	}{
+		{name: "no hash", hash: nil, want: true},
+		{name: "clear-icon hash", hash: ClearIconHash(), want: true},
+		{name: "blank GIF hash", hash: BlankGIFHash(), want: true},
+		{name: "image hash", hash: []byte{0x01, 0x02}, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, BARTInfo{Hash: tt.hash}.HasClearedIcon())
+		})
+	}
+}
+
+func TestPreferredBuddyIcon(t *testing.T) {
+	icon := func(bartType uint16, hash []byte) BARTID {
+		return BARTID{Type: bartType, BARTInfo: BARTInfo{Flags: BARTFlagsCustom, Hash: hash}}
+	}
+	small := icon(BARTTypesBuddyIconSmall, []byte{0x01})
+	regular := icon(BARTTypesBuddyIcon, []byte{0x02})
+	big := icon(BARTTypesBuddyIconBig, []byte{0x03})
+	clearedRegular := icon(BARTTypesBuddyIcon, ClearIconHash())
+	blankBig := icon(BARTTypesBuddyIconBig, BlankGIFHash())
+	noHashRegular := icon(BARTTypesBuddyIcon, nil)
+	var status BARTID
+	assert.NoError(t, status.SetStatusText("brb"))
+
+	tests := []struct {
+		name    string
+		ids     []BARTID
+		want    BARTID
+		wantHas bool
+	}{
+		{name: "no items", ids: nil},
+		{name: "small icon only", ids: []BARTID{small}, want: small, wantHas: true},
+		{name: "regular icon only", ids: []BARTID{regular}, want: regular, wantHas: true},
+		{name: "big icon only", ids: []BARTID{big}, want: big, wantHas: true},
+		{name: "big icon is preferred over the regular icon", ids: []BARTID{regular, big}, want: big, wantHas: true},
+		{name: "regular icon is preferred over the small icon", ids: []BARTID{small, regular}, want: regular, wantHas: true},
+		{name: "big icon is preferred over the small icon", ids: []BARTID{small, big}, want: big, wantHas: true},
+		{name: "a cleared regular icon falls back to the big icon", ids: []BARTID{clearedRegular, big}, want: big, wantHas: true},
+		{name: "a blank big icon falls back to the regular icon", ids: []BARTID{regular, blankBig}, want: regular, wantHas: true},
+		{name: "an icon without a hash falls back to the small icon", ids: []BARTID{small, noHashRegular}, want: small, wantHas: true},
+		{name: "when every icon is cleared, the first cleared one is returned", ids: []BARTID{clearedRegular, blankBig}, want: blankBig, wantHas: true},
+		{name: "a status message isn't a buddy icon", ids: []BARTID{status}},
+		{name: "a status message next to an icon is skipped", ids: []BARTID{regular, status}, want: regular, wantHas: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			have, has := PreferredBuddyIcon(tt.ids)
+			assert.Equal(t, tt.wantHas, has)
+			assert.Equal(t, tt.want, have)
+		})
+	}
+}
+
+func TestBlankGIF(t *testing.T) {
+	assert.Len(t, BlankGIF(), 90)
+	assert.Equal(t, "35b7759b3e77f2c95a4995e148ab5985", fmt.Sprintf("%x", BlankGIFHash()))
+
+	// a 44x44 image whose every pixel is the transparent palette entry
+	img, err := gif.Decode(bytes.NewReader(BlankGIF()))
+	assert.NoError(t, err)
+	paletted, ok := img.(*image.Paletted)
+	assert.True(t, ok)
+	assert.Equal(t, image.Rect(0, 0, 44, 44), paletted.Bounds())
+	_, _, _, a := paletted.Palette[0].RGBA()
+	assert.Zero(t, a)
+	for _, px := range paletted.Pix {
+		assert.Zero(t, px)
+	}
+
+	// callers get copies, so mutating one can't change what others see
+	gif := BlankGIF()
+	gif[0] = 0
+	hash := BlankGIFHash()
+	hash[0] = 0
+	assert.Equal(t, byte('G'), BlankGIF()[0])
+	assert.Equal(t, "35b7759b3e77f2c95a4995e148ab5985", fmt.Sprintf("%x", BlankGIFHash()))
 }
 
 func TestBARTID_StatusText(t *testing.T) {

@@ -67,7 +67,7 @@ func (f *FeedbagList) SetIcon(bartType uint16, hash []byte) (wire.FeedbagItem, b
 	return f.upsertItem(wire.FeedbagItem{
 		ClassID: wire.FeedbagClassIdBart,
 		// The item is keyed by BART type, held as its decimal string — the
-		// shape BuddyIconMetadata queries for.
+		// shape FeedbagBARTIDs reads.
 		Name: strconv.FormatUint(uint64(bartType), 10),
 		TLVLBlock: wire.TLVLBlock{
 			TLVList: wire.TLVList{

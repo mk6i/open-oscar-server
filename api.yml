@@ -166,7 +166,11 @@ paths:
   /user/{screenname}/icon:
     get:
       summary: Get AIM buddy icon for a screen name
-      description: Retrieve account buddy icon for a specific screen name.
+      description: |
+        Retrieve the buddy icon for a screen name. When the user has more than
+        one icon type in their feedbag, the big icon (type 12) is returned,
+        else the regular icon (type 1), else the small icon (type 0). Cleared
+        icons are skipped.
       parameters:
         - in: path
           name: screenname
@@ -1498,15 +1502,17 @@ components:
       type: integer
       enum: [ 0, 1, 2, 3, 4, 5, 6, 12, 13, 15, 96, 129, 131, 136, 137, 1024, 1026, 1027, 1028 ]
       description: |
-        BART (Buddy ART) type identifier. Valid type IDs and their corresponding names:
-        - 0: buddy_icon_small (GIF/JPG/BMP, <= 32 pixels and 2k)
-        - 1: buddy_icon (GIF/JPG/BMP, <= 64 pixels and 7k)
+        BART (Buddy ART) type identifier. Valid type IDs and their corresponding names.
+        The buddy icon limits apply to uploads from OSCAR and Web API clients, which
+        can upload only buddy icons; `POST /bart/{hash}` doesn't check them.
+        - 0: buddy_icon_small (GIF/JPEG/BMP/PNG, <= 32x32 pixels and 2 KiB)
+        - 1: buddy_icon (GIF/JPEG/BMP/PNG, <= 64x64 pixels and 7 KiB)
         - 2: status_str (StringTLV format; DATA flag is always set)
         - 3: arrive_sound (WAV/MP3/MID, <= 10K)
         - 4: rich_text (byte array of rich text codes; DATA flag is always set)
         - 5: superbuddy_icon (XML)
         - 6: radio_station (Opaque struct; DATA flag is always set)
-        - 12: buddy_icon_big (SWF)
+        - 12: buddy_icon_big (GIF/JPEG/BMP/PNG, <= 1024x1024 pixels and 64 KiB)
         - 13: status_str_tod (Time when the status string is set)
         - 15: current_av_track (XML file; Data flag should not be set)
         - 96: depart_sound (WAV/MP3/MID, <= 10K)

@@ -80,10 +80,12 @@ type OServiceService interface {
 	SetUserInfoFields(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.SNAC_0x01_0x1E_OServiceSetUserInfoFields) error
 }
 
-// BuddyIconRetriever resolves a user's icon reference from their feedbag, which
-// is where it lives, so it resolves for offline users too.
+// BuddyIconRetriever resolves a user's icon references from their feedbag, which
+// is where they live, so they resolve for offline users too.
 type BuddyIconRetriever interface {
-	BuddyIconMetadata(ctx context.Context, screenName state.IdentScreenName) (*wire.BARTID, error)
+	// FeedbagBARTIDs returns the BART items referenced by a user's feedbag, at
+	// most one per type, in ascending type order.
+	FeedbagBARTIDs(ctx context.Context, screenName state.IdentScreenName) ([]wire.BARTID, error)
 }
 
 // BuddyListRegistry registers a user's buddy list, making them and the users on

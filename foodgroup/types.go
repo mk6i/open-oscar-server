@@ -102,9 +102,9 @@ type BARTItemManager interface {
 	// BARTItem retrieves a BART asset by its hash.
 	BARTItem(ctx context.Context, hash []byte) ([]byte, error)
 
-	// BuddyIconMetadata retrieves a user's buddy icon metadata. It returns nil
-	// if the user does not have a buddy icon.
-	BuddyIconMetadata(ctx context.Context, screenName state.IdentScreenName) (*wire.BARTID, error)
+	// FeedbagBARTIDs returns the BART items referenced by a user's feedbag, at
+	// most one per type, in ascending type order.
+	FeedbagBARTIDs(ctx context.Context, screenName state.IdentScreenName) ([]wire.BARTID, error)
 
 	// InsertBARTItem creates or updates a BART asset and blob hash.
 	InsertBARTItem(ctx context.Context, hash []byte, blob []byte, itemType uint16) error

@@ -239,10 +239,30 @@ func (s *FeedbagService) UpsertItem(ctx context.Context, instance *state.Session
 	// FeedbagAttributesPending flag after receiving error 0x000E.
 	var toUpsert []wire.FeedbagItem
 	authRequired := make(map[string]bool)
+	// bartMissing holds the indexes of non-icon BART items that are rejected
+	// because the BART store doesn't have them. Users can upload only buddy
+	// icons; other BART items are added through the management API.
+	bartMissing := make(map[int]bool)
+	var bartUpdates []feedbagBARTUpdate
 
-	for _, item := range items {
+	for i, item := range items {
 		if item.ClassID == wire.FeedbagClassIdAlInfo {
 			continue
+		}
+		if item.ClassID == wire.FeedbagClassIdBart {
+			bartID, err := feedbagBARTID(item)
+			if err != nil {
+				return nil, err
+			}
+			exists, err := s.bartItemExists(ctx, bartID)
+			if err != nil {
+				return nil, err
+			}
+			if !exists && !bartID.IsBuddyIcon() {
+				bartMissing[i] = true
+				continue
+			}
+			bartUpdates = append(bartUpdates, feedbagBARTUpdate{id: bartID, exists: exists})
 		}
 		if item.ClassID == wire.FeedbagClassIdBuddy {
 			sn := state.NewIdentScreenName(item.Name)
@@ -300,10 +320,17 @@ func (s *FeedbagService) UpsertItem(ctx context.Context, instance *state.Session
 	setSessionBuddyPrefs(items, instance)
 
 	snacPayloadOut := wire.SNAC_0x13_0x0E_FeedbagStatus{}
-	for _, item := range items {
-		if authRequired[item.Name] {
+	for i, item := range items {
+		switch {
+		case authRequired[item.Name]:
 			snacPayloadOut.Results = append(snacPayloadOut.Results, 0x000E)
-		} else {
+		case bartMissing[i]:
+			// client is trying to upload a custom BART asset that they are not
+			// allowed to upload. this prevents users from uploading malicious
+			// content, such as XML manifests that force clients to render
+			// arbitrary web content.
+			snacPayloadOut.Results = append(snacPayloadOut.Results, 0x000A)
+		default:
 			snacPayloadOut.Results = append(snacPayloadOut.Results, 0x0000)
 		}
 	}
@@ -334,12 +361,14 @@ func (s *FeedbagService) UpsertItem(ctx context.Context, instance *state.Session
 		switch item.ClassID {
 		case wire.FeedbagClassIdBuddy, wire.FeedbagClassIDPermit, wire.FeedbagClassIDDeny, wire.FeedbagClassIdIgnoreList:
 			filter = append(filter, state.NewIdentScreenName(item.Name))
-		case wire.FeedbagClassIdBart:
-			if err := s.setBARTItem(ctx, instance, item); err != nil {
-				return nil, err
-			}
 		case wire.FeedbagClassIdPdinfo:
 			alertAll = true
+		}
+	}
+
+	for _, update := range bartUpdates {
+		if err := s.setBARTItem(ctx, instance, update.id, update.exists); err != nil {
+			return nil, err
 		}
 	}
 
@@ -405,58 +434,65 @@ func (s *FeedbagService) UpsertItem(ctx context.Context, instance *state.Session
 	return nil, nil
 }
 
-// setBARTItem informs clients about buddy icon update. If the BART
-// store doesn't have the icon, then tell the client to upload the buddy icon.
-// If the icon already exists, tell the user's buddies about the icon change.
-func (s *FeedbagService) setBARTItem(ctx context.Context, instance *state.SessionInstance, item wire.FeedbagItem) error {
+// feedbagBARTUpdate is a BART item from a feedbag upsert and whether the BART
+// store has it.
+type feedbagBARTUpdate struct {
+	id     wire.BARTID
+	exists bool
+}
+
+// feedbagBARTID returns the BART item a feedbag BART item refers to. The
+// feedbag item's name holds the BART type.
+func feedbagBARTID(item wire.FeedbagItem) (wire.BARTID, error) {
 	b, hasBuf := item.Bytes(wire.FeedbagAttributesBartInfo)
 	if !hasBuf {
-		return errors.New("unable to extract icon payload")
+		return wire.BARTID{}, errors.New("unable to extract icon payload")
 	}
 
 	itemType, err := strconv.ParseUint(item.Name, 0, 16)
 	if err != nil {
-		return fmt.Errorf("invalid BART item type %q: %w", item.Name, err)
+		return wire.BARTID{}, fmt.Errorf("invalid BART item type %q: %w", item.Name, err)
 	}
 
 	bartID := wire.BARTID{
 		Type: uint16(itemType),
 	}
 	if err := wire.UnmarshalBE(&bartID.BARTInfo, bytes.NewBuffer(b)); err != nil {
-		return err
+		return wire.BARTID{}, err
 	}
+	return bartID, nil
+}
 
-	itemExists := false
-
+// bartItemExists reports whether the BART store has bartID's item. The
+// clear-icon hash needs no stored item, so it always exists.
+func (s *FeedbagService) bartItemExists(ctx context.Context, bartID wire.BARTID) (bool, error) {
 	if bytes.Equal(bartID.Hash, wire.ClearIconHash()) {
-		s.logger.DebugContext(ctx, "user is clearing icon",
-			"hash", fmt.Sprintf("%x", bartID.Hash))
-		itemExists = true
-	} else {
-		existingItem, err := s.bartItemManager.BARTItem(ctx, bartID.Hash)
-		if err != nil {
+		return true, nil
+	}
+	existingItem, err := s.bartItemManager.BARTItem(ctx, bartID.Hash)
+	if err != nil {
+		return false, err
+	}
+	return len(existingItem) > 0, nil
+}
+
+// setBARTItem sets a BART item from the feedbag on the session. If the BART
+// store has the item, the user's clients and buddies are sent the updated user
+// info. Otherwise the item, a buddy icon, is marked unknown, which tells the
+// client to upload it, and only the user's clients are sent the updated user
+// info.
+func (s *FeedbagService) setBARTItem(ctx context.Context, instance *state.SessionInstance, bartID wire.BARTID, exists bool) error {
+	if exists {
+		if err := setBARTItemState(ctx, instance, bartID, s.buddyBroadcaster, s.messageRelayer); err != nil {
 			return err
 		}
-		itemExists = len(existingItem) > 0
-	}
-
-	if itemExists {
-		if bartID.IsBuddyIcon() {
-			// the icon is already in the BART store, so no upload is needed
-			if err := setBuddyIconState(ctx, instance, bartID, s.buddyBroadcaster, s.messageRelayer); err != nil {
-				return err
-			}
-		}
-		s.logger.DebugContext(ctx, "icon already exists in BART store, don't upload the icon file",
+		s.logger.DebugContext(ctx, "BART item already exists in BART store, don't upload it",
 			"hash", fmt.Sprintf("%x", bartID.Hash))
 	} else {
-		// icon doesn't exist, tell the client to upload buddy icon
 		bartID.Flags |= wire.BARTFlagsUnknown
-		if bartID.IsBuddyIcon() {
-			instance.Session().SetBuddyIcon(bartID)
-			sendUserInfoUpdateToAll(ctx, s.messageRelayer, instance)
-		}
-		s.logger.DebugContext(ctx, "icon doesn't exist in BART store, client must upload the icon file",
+		instance.Session().SetBARTItem(bartID)
+		sendUserInfoUpdateToAll(ctx, s.messageRelayer, instance)
+		s.logger.DebugContext(ctx, "BART item doesn't exist in BART store, client must upload it",
 			"hash", fmt.Sprintf("%x", bartID.Hash))
 	}
 
@@ -524,27 +560,43 @@ func (s *FeedbagService) DeleteItem(ctx context.Context, instance *state.Session
 		}
 	}
 
-	// QIP 2005 and AIM 7 clear their buddy icon by deleting the BART item that
-	// holds it. Advertise the blank icon so their contacts see it cleared.
-	if curIcon, hasIcon := instance.Session().BuddyIcon(); hasIcon {
-		for _, item := range inBody.Items {
-			if item.ClassID != wire.FeedbagClassIdBart {
-				continue
-			}
-			b, ok := item.Bytes(wire.FeedbagAttributesBartInfo)
-			if !ok {
-				continue
-			}
-			info := wire.BARTInfo{}
-			if err := wire.UnmarshalBE(&info, bytes.NewBuffer(b)); err != nil {
-				continue
-			}
-			if bytes.Equal(info.Hash, curIcon.Hash) {
-				if err := setBuddyIconState(ctx, instance, blankGIFBARTItem, s.buddyBroadcaster, s.messageRelayer); err != nil {
-					return nil, err
-				}
-				break
-			}
+	// Remove deleted BART items the session holds. Some clients clear a buddy
+	// icon by deleting the BART item that holds it, so a buddy icon is replaced
+	// by the blank icon of that type for their contacts to see it cleared.
+	bartChanged := false
+	for _, item := range inBody.Items {
+		if item.ClassID != wire.FeedbagClassIdBart {
+			continue
+		}
+		bartType, err := strconv.ParseUint(item.Name, 0, 16)
+		if err != nil {
+			continue
+		}
+		cur, hasItem := instance.Session().BARTItem(uint16(bartType))
+		if !hasItem {
+			continue
+		}
+		b, ok := item.Bytes(wire.FeedbagAttributesBartInfo)
+		if !ok {
+			continue
+		}
+		info := wire.BARTInfo{}
+		if err := wire.UnmarshalBE(&info, bytes.NewBuffer(b)); err != nil {
+			continue
+		}
+		if !bytes.Equal(info.Hash, cur.Hash) {
+			continue
+		}
+		if cur.IsBuddyIcon() {
+			instance.Session().SetBARTItem(blankGIFBARTID(cur.Type))
+		} else {
+			instance.Session().RemoveBARTItem(cur.Type)
+		}
+		bartChanged = true
+	}
+	if bartChanged {
+		if err := announceUserInfo(ctx, instance, s.buddyBroadcaster, s.messageRelayer); err != nil {
+			return nil, err
 		}
 	}
 

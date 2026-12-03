@@ -835,16 +835,16 @@ func TestUserBuddyIconHandler_GET(t *testing.T) {
 					},
 				},
 				feedBagRetrieverParams: feedBagRetrieverParams{
-					buddyIconMetadataParams: buddyIconMetadataParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
 						{
 							screenName: state.NewIdentScreenName("userA"),
-							result: &wire.BARTID{
+							result: []wire.BARTID{{
 								Type: wire.BARTTypesBuddyIcon,
 								BARTInfo: wire.BARTInfo{
 									Flags: 0x00,
 									Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
 								},
-							},
+							}},
 						},
 					},
 				},
@@ -877,16 +877,16 @@ func TestUserBuddyIconHandler_GET(t *testing.T) {
 					},
 				},
 				feedBagRetrieverParams: feedBagRetrieverParams{
-					buddyIconMetadataParams: buddyIconMetadataParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
 						{
 							screenName: state.NewIdentScreenName("userA"),
-							result: &wire.BARTID{
+							result: []wire.BARTID{{
 								Type: wire.BARTTypesBuddyIcon,
 								BARTInfo: wire.BARTInfo{
 									Flags: 0x00,
 									Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
 								},
-							},
+							}},
 						},
 					},
 				},
@@ -919,16 +919,16 @@ func TestUserBuddyIconHandler_GET(t *testing.T) {
 					},
 				},
 				feedBagRetrieverParams: feedBagRetrieverParams{
-					buddyIconMetadataParams: buddyIconMetadataParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
 						{
 							screenName: state.NewIdentScreenName("userA"),
-							result: &wire.BARTID{
+							result: []wire.BARTID{{
 								Type: wire.BARTTypesBuddyIcon,
 								BARTInfo: wire.BARTInfo{
 									Flags: 0x00,
 									Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
 								},
-							},
+							}},
 						},
 					},
 				},
@@ -961,14 +961,283 @@ func TestUserBuddyIconHandler_GET(t *testing.T) {
 					},
 				},
 				feedBagRetrieverParams: feedBagRetrieverParams{
-					buddyIconMetadataParams: buddyIconMetadataParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
 						{
 							screenName: state.NewIdentScreenName("userA"),
-							result: &wire.BARTID{
+							result: []wire.BARTID{{
 								Type: wire.BARTTypesBuddyIcon,
 								BARTInfo: wire.BARTInfo{
 									Flags: 0x00,
 									Hash:  wire.ClearIconHash(),
+								},
+							}},
+						},
+					},
+				},
+			},
+		},
+		{
+			name:              "account with only a big buddy icon serves the big icon",
+			requestScreenName: state.NewIdentScreenName("userA"),
+			want:              string(sampleGIF),
+			statusCode:        http.StatusOK,
+			contentType:       "image/gif",
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: &state.User{
+								DisplayScreenName: "userA",
+								IdentScreenName:   state.NewIdentScreenName("userA"),
+							},
+						},
+					},
+				},
+				feedBagRetrieverParams: feedBagRetrieverParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: []wire.BARTID{
+								{
+									Type: wire.BARTTypesBuddyIconBig,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte("big"),
+									},
+								},
+							},
+						},
+					},
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: bartItemParams{
+						{
+							hash:   []byte("big"),
+							result: sampleGIF,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:              "account with regular and big buddy icons serves the big icon",
+			requestScreenName: state.NewIdentScreenName("userA"),
+			want:              string(sampleGIF),
+			statusCode:        http.StatusOK,
+			contentType:       "image/gif",
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: &state.User{
+								DisplayScreenName: "userA",
+								IdentScreenName:   state.NewIdentScreenName("userA"),
+							},
+						},
+					},
+				},
+				feedBagRetrieverParams: feedBagRetrieverParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: []wire.BARTID{
+								{
+									Type: wire.BARTTypesBuddyIcon,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte("regular"),
+									},
+								},
+								{
+									Type: wire.BARTTypesBuddyIconBig,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte("big"),
+									},
+								},
+							},
+						},
+					},
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: bartItemParams{
+						{
+							hash:   []byte("big"),
+							result: sampleGIF,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:              "account with a regular icon and a blank big icon serves the regular icon",
+			requestScreenName: state.NewIdentScreenName("userA"),
+			want:              string(sampleGIF),
+			statusCode:        http.StatusOK,
+			contentType:       "image/gif",
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: &state.User{
+								DisplayScreenName: "userA",
+								IdentScreenName:   state.NewIdentScreenName("userA"),
+							},
+						},
+					},
+				},
+				feedBagRetrieverParams: feedBagRetrieverParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: []wire.BARTID{
+								{
+									Type: wire.BARTTypesBuddyIcon,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte("regular"),
+									},
+								},
+								{
+									Type: wire.BARTTypesBuddyIconBig,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  wire.BlankGIFHash(),
+									},
+								},
+							},
+						},
+					},
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: bartItemParams{
+						{
+							hash:   []byte("regular"),
+							result: sampleGIF,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:              "account with only a small buddy icon serves the small icon",
+			requestScreenName: state.NewIdentScreenName("userA"),
+			want:              string(sampleGIF),
+			statusCode:        http.StatusOK,
+			contentType:       "image/gif",
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: &state.User{
+								DisplayScreenName: "userA",
+								IdentScreenName:   state.NewIdentScreenName("userA"),
+							},
+						},
+					},
+				},
+				feedBagRetrieverParams: feedBagRetrieverParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: []wire.BARTID{
+								{
+									Type: wire.BARTTypesBuddyIconSmall,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte("small"),
+									},
+								},
+							},
+						},
+					},
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: bartItemParams{
+						{
+							hash:   []byte("small"),
+							result: sampleGIF,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:              "account whose buddy icons are all cleared has no icon",
+			requestScreenName: state.NewIdentScreenName("userA"),
+			want:              "icon not found",
+			statusCode:        http.StatusNotFound,
+			contentType:       "text/plain; charset=utf-8",
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: &state.User{
+								DisplayScreenName: "userA",
+								IdentScreenName:   state.NewIdentScreenName("userA"),
+							},
+						},
+					},
+				},
+				feedBagRetrieverParams: feedBagRetrieverParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: []wire.BARTID{
+								{
+									Type: wire.BARTTypesBuddyIcon,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  wire.ClearIconHash(),
+									},
+								},
+								{
+									Type: wire.BARTTypesBuddyIconBig,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  wire.BlankGIFHash(),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			name:              "account with a non-icon BART item has no icon",
+			requestScreenName: state.NewIdentScreenName("userA"),
+			want:              "icon not found",
+			statusCode:        http.StatusNotFound,
+			contentType:       "text/plain; charset=utf-8",
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: &state.User{
+								DisplayScreenName: "userA",
+								IdentScreenName:   state.NewIdentScreenName("userA"),
+							},
+						},
+					},
+				},
+				feedBagRetrieverParams: feedBagRetrieverParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: []wire.BARTID{
+								{
+									Type: wire.BARTTypesArriveSound,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte("sound"),
+									},
 								},
 							},
 						},
@@ -995,7 +1264,7 @@ func TestUserBuddyIconHandler_GET(t *testing.T) {
 					},
 				},
 				feedBagRetrieverParams: feedBagRetrieverParams{
-					buddyIconMetadataParams: buddyIconMetadataParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
 						{
 							screenName: state.NewIdentScreenName("userA"),
 							result:     nil,
@@ -1020,9 +1289,9 @@ func TestUserBuddyIconHandler_GET(t *testing.T) {
 			}
 
 			feedbagRetriever := newMockFeedBagRetriever(t)
-			for _, params := range tc.mockParams.buddyIconMetadataParams {
+			for _, params := range tc.mockParams.feedbagBARTIDsParams {
 				feedbagRetriever.EXPECT().
-					BuddyIconMetadata(matchContext(), params.screenName).
+					FeedbagBARTIDs(matchContext(), params.screenName).
 					Return(params.result, params.err)
 			}
 

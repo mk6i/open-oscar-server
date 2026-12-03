@@ -6,40 +6,35 @@ import (
 	"crypto/md5"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"log/slog"
+
+	_ "golang.org/x/image/bmp"
 
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
-var (
-	// blankGIF is a transparent GIF served for a cleared buddy icon. This GIF
-	// composition approximates the real one based on observed client behavior:
-	//   - QIP 2005 fails to decode a GIF whose image data ends before the last
-	//     pixel, so the image data covers every pixel.
-	//   - QIP 2005 doesn't erase behind a transparent icon that fills its 46x46
-	//     display, so the icon is 44x44.
-	//   - Pidgin discards a 90-byte icon and shows no icon, so this GIF is 90
-	//     bytes.
-	blankGIF = []byte{
-		0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x2c, 0x00, 0x2c, 0x00, 0x81, 0x00, 0x00, 0xff, 0xff, 0xff,
-		0x00, 0x00, 0x00, 0x80, 0x80, 0x80, 0xc0, 0xc0, 0xc0, 0x21, 0xf9, 0x04, 0x01, 0x00, 0x00, 0x00,
-		0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x2c, 0x00, 0x00, 0x02, 0x2b, 0x84, 0x8f, 0xa9,
-		0xcb, 0xed, 0x0f, 0xa3, 0x9c, 0xb4, 0xda, 0x8b, 0xb3, 0xde, 0xbc, 0xfb, 0x0f, 0x86, 0xe2, 0x48,
-		0x96, 0xe6, 0x89, 0xa6, 0xea, 0xca, 0xb6, 0xee, 0x0b, 0xc7, 0xf2, 0x4c, 0xd7, 0xf6, 0x8d, 0xe7,
-		0xfa, 0xce, 0xf7, 0xfe, 0x0f, 0x0c, 0xc6, 0x0a, 0x00, 0x3b,
-	}
-
-	blankGIFHash = md5.Sum(blankGIF)
-
-	blankGIFBARTItem = wire.BARTID{
-		Type: wire.BARTTypesBuddyIcon,
+// blankGIFBARTID returns the BART item that advertises the blank GIF as a
+// buddy icon of the given type.
+func blankGIFBARTID(bartType uint16) wire.BARTID {
+	return wire.BARTID{
+		Type: bartType,
 		BARTInfo: wire.BARTInfo{
 			Flags: wire.BARTFlagsCustom,
-			Hash:  blankGIFHash[:],
+			Hash:  wire.BlankGIFHash(),
 		},
 	}
-)
+}
+
+// isBlankIconHash reports whether info's hash is served as the blank GIF: the
+// clear-icon hash or the blank GIF's own hash.
+func isBlankIconHash(info wire.BARTInfo) bool {
+	return info.HasClearIconHash() || bytes.Equal(info.Hash, wire.BlankGIFHash())
+}
 
 func NewBARTService(
 	logger *slog.Logger,
@@ -70,14 +65,6 @@ func (s BARTService) UpsertItem(ctx context.Context, instance *state.SessionInst
 	}
 	hash := h.Sum(nil)
 
-	if err := s.bartItemManager.InsertBARTItem(ctx, hash, inBody.Data, inBody.Type); err != nil {
-		if !errors.Is(err, state.ErrBARTItemExists) {
-			return wire.SNACMessage{}, fmt.Errorf("failed to insert BART item: %w", err)
-		}
-	}
-
-	s.logger.DebugContext(ctx, "successfully uploaded BART item", "hash", fmt.Sprintf("%x", hash))
-
 	bartID := wire.BARTID{
 		Type: inBody.Type,
 		BARTInfo: wire.BARTInfo{
@@ -86,10 +73,30 @@ func (s BARTService) UpsertItem(ctx context.Context, instance *state.SessionInst
 		},
 	}
 
-	if bartID.IsBuddyIcon() {
-		if err := s.updateBuddyIcon(ctx, instance, bartID); err != nil {
-			return wire.SNACMessage{}, err
+	if code := validateBARTUpload(bartID, inBody.Data); code != wire.BARTReplyCodesSuccess {
+		return wire.SNACMessage{
+			Frame: wire.SNACFrame{
+				FoodGroup: wire.BART,
+				SubGroup:  wire.BARTUploadReply,
+				RequestID: inFrame.RequestID,
+			},
+			Body: wire.SNAC_0x10_0x03_BARTUploadReply{
+				Code: code,
+				ID:   bartID,
+			},
+		}, nil
+	}
+
+	if err := s.bartItemManager.InsertBARTItem(ctx, hash, inBody.Data, inBody.Type); err != nil {
+		if !errors.Is(err, state.ErrBARTItemExists) {
+			return wire.SNACMessage{}, fmt.Errorf("failed to insert BART item: %w", err)
 		}
+	}
+
+	s.logger.DebugContext(ctx, "successfully uploaded BART item", "hash", fmt.Sprintf("%x", hash))
+
+	if err := s.updateBuddyIcon(ctx, instance, bartID); err != nil {
+		return wire.SNACMessage{}, err
 	}
 
 	return wire.SNACMessage{
@@ -105,12 +112,42 @@ func (s BARTService) UpsertItem(ctx context.Context, instance *state.SessionInst
 	}, nil
 }
 
+// validateBARTUpload checks an uploaded BART item against the limits for its
+// type and returns the BART upload reply code: BARTReplyCodesBanned for a type
+// other than a buddy icon, BARTReplyCodesTooBig for an image over its byte or
+// pixel limit, BARTReplyCodesInvalid for data that isn't a JPEG, GIF, BMP, or
+// PNG image, and BARTReplyCodesSuccess otherwise.
+func validateBARTUpload(bartID wire.BARTID, data []byte) uint8 {
+	if !bartID.IsBuddyIcon() {
+		return wire.BARTReplyCodesBanned
+	}
+	limits := bartID.BuddyIconLimit()
+	if len(data) > limits.MaxBytes {
+		return wire.BARTReplyCodesTooBig
+	}
+
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return wire.BARTReplyCodesInvalid
+	}
+	switch format {
+	case "jpeg", "gif", "bmp", "png":
+	default:
+		return wire.BARTReplyCodesInvalid
+	}
+
+	if cfg.Width > limits.MaxDim || cfg.Height > limits.MaxDim {
+		return wire.BARTReplyCodesTooBig
+	}
+	return wire.BARTReplyCodesSuccess
+}
+
 func (s BARTService) updateBuddyIcon(ctx context.Context, instance *state.SessionInstance, newID wire.BARTID) error {
-	curID, hasIcon := instance.Session().BuddyIcon()
+	curID, hasIcon := instance.Session().BARTItem(newID.Type)
 
 	if hasIcon && bytes.Equal(curID.Hash, newID.Hash) {
 		// client set icon metadata in prior FeedbagService call before upload
-		if err := setBuddyIconState(ctx, instance, newID, s.buddyUpdateBroadcaster, s.messageRelayer); err != nil {
+		if err := setBARTItemState(ctx, instance, newID, s.buddyUpdateBroadcaster, s.messageRelayer); err != nil {
 			return err
 		}
 	} else {
@@ -135,8 +172,8 @@ func (s BARTService) updateBuddyIcon(ctx context.Context, instance *state.Sessio
 // have on the request.
 func (s BARTService) RetrieveItem(ctx context.Context, inFrame wire.SNACFrame, inBody wire.SNAC_0x10_0x04_BARTDownloadQuery) (wire.SNACMessage, error) {
 	var item []byte
-	if inBody.IsBuddyIcon() && (inBody.HasClearIconHash() || bytes.Equal(inBody.Hash, blankGIFHash[:])) {
-		item = blankGIF
+	if inBody.IsBuddyIcon() && isBlankIconHash(inBody.BARTInfo) {
+		item = wire.BlankGIF()
 	} else {
 		var err error
 		if item, err = s.bartItemManager.BARTItem(ctx, inBody.Hash); err != nil {
@@ -166,8 +203,8 @@ func (s BARTService) RetrieveItemV2(ctx context.Context, inFrame wire.SNACFrame,
 	for _, id := range inBody.IDs {
 		var item []byte
 
-		if id.IsBuddyIcon() && (id.HasClearIconHash() || bytes.Equal(id.Hash, blankGIFHash[:])) {
-			item = blankGIF
+		if id.IsBuddyIcon() && isBlankIconHash(id.BARTInfo) {
+			item = wire.BlankGIF()
 		} else {
 			var err error
 			if item, err = s.bartItemManager.BARTItem(ctx, id.Hash); err != nil {
@@ -199,11 +236,16 @@ func (s BARTService) RetrieveItemV2(ctx context.Context, inFrame wire.SNACFrame,
 	return result, nil
 }
 
-// setBuddyIconState sets bid as the session's buddy icon, then sends the
-// updated user info to the user's instances and to their buddies.
-func setBuddyIconState(ctx context.Context, instance *state.SessionInstance, bid wire.BARTID, buddyBroadcaster buddyBroadcaster, messageRelayer MessageRelayer) error {
-	instance.Session().SetBuddyIcon(bid)
+// setBARTItemState stores bid as the session's BART item of its type, then
+// sends the updated user info to the user's instances and to their buddies.
+func setBARTItemState(ctx context.Context, instance *state.SessionInstance, bid wire.BARTID, buddyBroadcaster buddyBroadcaster, messageRelayer MessageRelayer) error {
+	instance.Session().SetBARTItem(bid)
+	return announceUserInfo(ctx, instance, buddyBroadcaster, messageRelayer)
+}
 
+// announceUserInfo sends the session's current user info to the user's
+// instances and to their buddies.
+func announceUserInfo(ctx context.Context, instance *state.SessionInstance, buddyBroadcaster buddyBroadcaster, messageRelayer MessageRelayer) error {
 	sendUserInfoUpdateToAll(ctx, messageRelayer, instance)
 
 	if err := buddyBroadcaster.BroadcastBuddyArrived(ctx, instance.IdentScreenName(), instance.Session().TLVUserInfo()); err != nil {

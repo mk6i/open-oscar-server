@@ -171,13 +171,15 @@ func (s AuthService) RegisterBOSSession(ctx context.Context, authCookie state.Se
 	sess.SetClientID(authCookie.ClientID)
 	sess.Session().SetOfflineMsgCount(u.OfflineMsgCount)
 
-	if _, alreadySet := sess.Session().BuddyIcon(); !alreadySet {
-		bartID, err := s.bartItemManager.BuddyIconMetadata(ctx, sess.IdentScreenName())
-		if err != nil {
-			return nil, fmt.Errorf("BuddyIconMetadata: %w", err)
-		}
-		if bartID != nil {
-			sess.Session().SetBuddyIcon(*bartID)
+	// Load the BART items saved in the feedbag, keeping any item an instance
+	// already signed on this session has set.
+	bartIDs, err := s.bartItemManager.FeedbagBARTIDs(ctx, sess.IdentScreenName())
+	if err != nil {
+		return nil, fmt.Errorf("FeedbagBARTIDs: %w", err)
+	}
+	for _, bartID := range bartIDs {
+		if _, alreadySet := sess.Session().BARTItem(bartID.Type); !alreadySet {
+			sess.Session().SetBARTItem(bartID)
 		}
 	}
 

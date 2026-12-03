@@ -204,6 +204,22 @@ var testBuddyIcon = wire.BARTID{
 	},
 }
 
+var testSmallBuddyIcon = wire.BARTID{
+	Type: wire.BARTTypesBuddyIconSmall,
+	BARTInfo: wire.BARTInfo{
+		Flags: wire.BARTFlagsCustom,
+		Hash:  []byte{0x11, 0x22, 0x33},
+	},
+}
+
+var testBigBuddyIcon = wire.BARTID{
+	Type: wire.BARTTypesBuddyIconBig,
+	BARTInfo: wire.BARTInfo{
+		Flags: wire.BARTFlagsCustom,
+		Hash:  []byte{0x44, 0x55, 0x66},
+	},
+}
+
 var testStatusBART = statusBARTID("brb")
 
 // testClearedStatusBART carries an empty status message, which is how a cleared
@@ -220,21 +236,163 @@ func statusBARTID(statusMsg string) wire.BARTID {
 	return id
 }
 
-func TestSession_Status(t *testing.T) {
+func TestSession_BARTItem(t *testing.T) {
 	s := NewSession()
 
-	_, hasStatus := s.Status()
+	_, hasStatus := s.BARTItem(wire.BARTTypesStatusStr)
 	assert.False(t, hasStatus)
 
-	s.SetStatus(testStatusBART)
-	status, hasStatus := s.Status()
+	s.SetBARTItem(testStatusBART)
+	status, hasStatus := s.BARTItem(wire.BARTTypesStatusStr)
 	assert.True(t, hasStatus)
 	assert.Equal(t, testStatusBART, status)
 
-	// Only the status message BART type reports as a status message.
-	s.SetStatus(testBuddyIcon)
-	_, hasStatus = s.Status()
-	assert.False(t, hasStatus)
+	// an item of another type doesn't count as a status message
+	_, hasIcon := s.BARTItem(wire.BARTTypesBuddyIcon)
+	assert.False(t, hasIcon)
+	s.SetBARTItem(testBuddyIcon)
+	status, hasStatus = s.BARTItem(wire.BARTTypesStatusStr)
+	assert.True(t, hasStatus)
+	assert.Equal(t, testStatusBART, status)
+
+	// setting an item of the same type replaces the previous one
+	s.SetBARTItem(testClearedStatusBART)
+	status, _ = s.BARTItem(wire.BARTTypesStatusStr)
+	assert.Equal(t, testClearedStatusBART, status)
+
+	// type 0 is a real BART type, not "unset"
+	smallIcon := wire.BARTID{Type: wire.BARTTypesBuddyIconSmall, BARTInfo: wire.BARTInfo{Hash: []byte{0x01}}}
+	s.SetBARTItem(smallIcon)
+	have, hasSmallIcon := s.BARTItem(wire.BARTTypesBuddyIconSmall)
+	assert.True(t, hasSmallIcon)
+	assert.Equal(t, smallIcon, have)
+}
+
+func TestSession_BARTItems(t *testing.T) {
+	bartID := func(bartType uint16, hash byte) wire.BARTID {
+		return wire.BARTID{Type: bartType, BARTInfo: wire.BARTInfo{Hash: []byte{hash}}}
+	}
+
+	tests := []struct {
+		name  string
+		given []wire.BARTID
+		want  []wire.BARTID
+	}{
+		{
+			name: "no items",
+			want: nil,
+		},
+		{
+			name: "items come back in ascending type order",
+			given: []wire.BARTID{
+				bartID(wire.BARTTypesBuddyIconBig, 1),
+				bartID(wire.BARTTypesStatusStr, 2),
+				bartID(wire.BARTTypesBuddyIconSmall, 3),
+				bartID(wire.BARTTypesBuddyIcon, 4),
+			},
+			want: []wire.BARTID{
+				bartID(wire.BARTTypesBuddyIconSmall, 3),
+				bartID(wire.BARTTypesBuddyIcon, 4),
+				bartID(wire.BARTTypesStatusStr, 2),
+				bartID(wire.BARTTypesBuddyIconBig, 1),
+			},
+		},
+		{
+			name: "a later item replaces an earlier item of the same type",
+			given: []wire.BARTID{
+				bartID(wire.BARTTypesBuddyIcon, 1),
+				bartID(wire.BARTTypesStatusStr, 2),
+				bartID(wire.BARTTypesBuddyIcon, 3),
+			},
+			want: []wire.BARTID{
+				bartID(wire.BARTTypesBuddyIcon, 3),
+				bartID(wire.BARTTypesStatusStr, 2),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewSession()
+			for _, item := range tt.given {
+				s.SetBARTItem(item)
+			}
+			assert.Equal(t, tt.want, s.BARTItems())
+		})
+	}
+
+	t.Run("the returned slice is a copy", func(t *testing.T) {
+		s := NewSession()
+		s.SetBARTItem(bartID(wire.BARTTypesBuddyIcon, 1))
+		items := s.BARTItems()
+		items[0] = bartID(wire.BARTTypesBuddyIconBig, 2)
+		assert.Equal(t, []wire.BARTID{bartID(wire.BARTTypesBuddyIcon, 1)}, s.BARTItems())
+	})
+}
+
+func TestSession_RemoveBARTItem(t *testing.T) {
+	bartID := func(bartType uint16, hash byte) wire.BARTID {
+		return wire.BARTID{Type: bartType, BARTInfo: wire.BARTInfo{Hash: []byte{hash}}}
+	}
+
+	tests := []struct {
+		name   string
+		given  []wire.BARTID
+		remove uint16
+		want   []wire.BARTID
+	}{
+		{
+			name:   "no items",
+			remove: wire.BARTTypesBuddyIcon,
+			want:   nil,
+		},
+		{
+			name: "remove the only item",
+			given: []wire.BARTID{
+				bartID(wire.BARTTypesBuddyIcon, 1),
+			},
+			remove: wire.BARTTypesBuddyIcon,
+			want:   []wire.BARTID{},
+		},
+		{
+			name: "remove an item between others, keeping their order",
+			given: []wire.BARTID{
+				bartID(wire.BARTTypesBuddyIconSmall, 1),
+				bartID(wire.BARTTypesBuddyIcon, 2),
+				bartID(wire.BARTTypesSmileySet, 3),
+			},
+			remove: wire.BARTTypesBuddyIcon,
+			want: []wire.BARTID{
+				bartID(wire.BARTTypesBuddyIconSmall, 1),
+				bartID(wire.BARTTypesSmileySet, 3),
+			},
+		},
+		{
+			name: "removing a type the session doesn't have changes nothing",
+			given: []wire.BARTID{
+				bartID(wire.BARTTypesBuddyIconSmall, 1),
+				bartID(wire.BARTTypesSmileySet, 3),
+			},
+			remove: wire.BARTTypesBuddyIcon,
+			want: []wire.BARTID{
+				bartID(wire.BARTTypesBuddyIconSmall, 1),
+				bartID(wire.BARTTypesSmileySet, 3),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewSession()
+			for _, item := range tt.given {
+				s.SetBARTItem(item)
+			}
+			s.RemoveBARTItem(tt.remove)
+			assert.Equal(t, tt.want, s.BARTItems())
+			_, found := s.BARTItem(tt.remove)
+			assert.False(t, found)
+		})
+	}
 }
 
 func TestSession_TLVUserInfo(t *testing.T) {
@@ -506,7 +664,7 @@ func TestSession_TLVUserInfo(t *testing.T) {
 			givenSessionFn: func() *SessionInstance {
 				s := NewSession().AddInstance()
 				s.Session().SetSignonTime(time.Unix(1, 0))
-				s.Session().SetBuddyIcon(testBuddyIcon)
+				s.Session().SetBARTItem(testBuddyIcon)
 				return s
 			},
 			want: wire.TLVUserInfo{
@@ -527,7 +685,7 @@ func TestSession_TLVUserInfo(t *testing.T) {
 			givenSessionFn: func() *SessionInstance {
 				s := NewSession().AddInstance()
 				s.Session().SetSignonTime(time.Unix(1, 0))
-				s.Session().SetStatus(testStatusBART)
+				s.Session().SetBARTItem(testStatusBART)
 				return s
 			},
 			want: wire.TLVUserInfo{
@@ -550,7 +708,7 @@ func TestSession_TLVUserInfo(t *testing.T) {
 			givenSessionFn: func() *SessionInstance {
 				s := NewSession().AddInstance()
 				s.Session().SetSignonTime(time.Unix(1, 0))
-				s.Session().SetStatus(testClearedStatusBART)
+				s.Session().SetBARTItem(testClearedStatusBART)
 				return s
 			},
 			want: wire.TLVUserInfo{
@@ -572,8 +730,8 @@ func TestSession_TLVUserInfo(t *testing.T) {
 			givenSessionFn: func() *SessionInstance {
 				s := NewSession().AddInstance()
 				s.Session().SetSignonTime(time.Unix(1, 0))
-				s.Session().SetBuddyIcon(testBuddyIcon)
-				s.Session().SetStatus(testStatusBART)
+				s.Session().SetBARTItem(testBuddyIcon)
+				s.Session().SetBARTItem(testStatusBART)
 				return s
 			},
 			want: wire.TLVUserInfo{
@@ -584,6 +742,32 @@ func TestSession_TLVUserInfo(t *testing.T) {
 						wire.NewTLVBE(wire.OServiceUserInfoUserFlags, uint16(0x0010)),
 						wire.NewTLVBE(wire.OServiceUserInfoStatus, uint32(0x0000)),
 						wire.NewTLVBE(wire.OServiceUserInfoBARTInfo, []wire.BARTID{testBuddyIcon, testStatusBART}),
+						wire.NewTLVBE(wire.OServiceUserInfoMySubscriptions, uint32(0)),
+					},
+				},
+			},
+		},
+		{
+			name: "user has every buddy icon type and a status message",
+			givenSessionFn: func() *SessionInstance {
+				s := NewSession().AddInstance()
+				s.Session().SetSignonTime(time.Unix(1, 0))
+				s.Session().SetBARTItem(testBigBuddyIcon)
+				s.Session().SetBARTItem(testStatusBART)
+				s.Session().SetBARTItem(testBuddyIcon)
+				s.Session().SetBARTItem(testSmallBuddyIcon)
+				return s
+			},
+			want: wire.TLVUserInfo{
+				WarningLevel: 0,
+				TLVBlock: wire.TLVBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.OServiceUserInfoSignonTOD, uint32(1)),
+						wire.NewTLVBE(wire.OServiceUserInfoUserFlags, uint16(0x0010)),
+						wire.NewTLVBE(wire.OServiceUserInfoStatus, uint32(0x0000)),
+						wire.NewTLVBE(wire.OServiceUserInfoBARTInfo, []wire.BARTID{
+							testSmallBuddyIcon, testBuddyIcon, testStatusBART, testBigBuddyIcon,
+						}),
 						wire.NewTLVBE(wire.OServiceUserInfoMySubscriptions, uint32(0)),
 					},
 				},

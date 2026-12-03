@@ -2917,77 +2917,152 @@ func TestSQLiteUserStore_SaveMessage(t *testing.T) {
 	})
 }
 
-func TestSQLiteUserStore_BuddyIconMetadataExistingRef(t *testing.T) {
-	defer func() {
-		assert.NoError(t, os.Remove(testFile))
-	}()
-	screenName := NewIdentScreenName("TalkingTyler")
-	testHash := []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'}
+func TestSQLiteUserStore_FeedbagBARTIDs(t *testing.T) {
+	owner := NewIdentScreenName("TalkingTyler")
+	other := NewIdentScreenName("SingingSuzy")
 
-	feedbagStore, err := NewSQLiteUserStore(testFile)
-	assert.NoError(t, err)
-
-	itemsIn := []wire.FeedbagItem{
-		{
-			Name:    "1",
+	bartItem := func(name string, itemID uint16, flags uint8, hash byte) wire.FeedbagItem {
+		return wire.FeedbagItem{
+			Name:    name,
+			ItemID:  itemID,
 			ClassID: wire.FeedbagClassIdBart,
 			TLVLBlock: wire.TLVLBlock{
 				TLVList: wire.TLVList{
 					wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
-						Hash: testHash,
+						Flags: flags,
+						Hash:  []byte{hash},
 					}),
 				},
 			},
-		},
+		}
 	}
-	insertTestUsers(t, feedbagStore, screenName)
-	if err := feedbagStore.FeedbagUpsert(context.Background(), screenName, itemsIn); err != nil {
-		t.Fatalf("failed to upsert: %s", err.Error())
+	bartID := func(bartType uint16, flags uint8, hash byte) wire.BARTID {
+		return wire.BARTID{Type: bartType, BARTInfo: wire.BARTInfo{Flags: flags, Hash: []byte{hash}}}
 	}
 
-	b, err := feedbagStore.BuddyIconMetadata(context.Background(), screenName)
-	assert.NoError(t, err)
-
-	if !reflect.DeepEqual(b.Hash, testHash) {
-		t.Fatalf("expected hash did not match")
-	}
-}
-
-func TestSQLiteUserStore_BuddyIconMetadataMissingRef(t *testing.T) {
-	defer func() {
-		assert.NoError(t, os.Remove(testFile))
-	}()
-
-	existingScreenName := NewIdentScreenName("TalkingTyler")
-	queryScreenName := NewIdentScreenName("SingingSuzy")
-	testHash := []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'}
-
-	feedbagStore, err := NewSQLiteUserStore(testFile)
-	assert.NoError(t, err)
-
-	itemsIn := []wire.FeedbagItem{
+	tests := []struct {
+		name       string
+		ownerItems []wire.FeedbagItem
+		otherItems []wire.FeedbagItem
+		// ownerRawAttrs maps a BART item name to attribute bytes stored as is.
+		ownerRawAttrs map[string][]byte
+		want          []wire.BARTID
+	}{
 		{
-			Name:    "1",
-			ClassID: wire.FeedbagClassIdBart,
-			TLVLBlock: wire.TLVLBlock{
-				TLVList: wire.TLVList{
-					wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
-						Hash: testHash,
-					}),
-				},
+			name: "user has no BART items",
+			want: nil,
+		},
+		{
+			name: "items come back in ascending type order with their stored flags",
+			ownerItems: []wire.FeedbagItem{
+				bartItem("12", 1, wire.BARTFlagsCustom, 0xC0),
+				bartItem("1", 2, wire.BARTFlagsCustom|wire.BARTFlagsUnknown, 0x10),
+				bartItem("0", 3, wire.BARTFlagsKnown, 0x00),
+				bartItem("2", 4, wire.BARTFlagsData, 0x20),
+			},
+			want: []wire.BARTID{
+				bartID(wire.BARTTypesBuddyIconSmall, wire.BARTFlagsKnown, 0x00),
+				bartID(wire.BARTTypesBuddyIcon, wire.BARTFlagsCustom|wire.BARTFlagsUnknown, 0x10),
+				bartID(wire.BARTTypesStatusStr, wire.BARTFlagsData, 0x20),
+				bartID(wire.BARTTypesBuddyIconBig, wire.BARTFlagsCustom, 0xC0),
 			},
 		},
-	}
-	insertTestUsers(t, feedbagStore, existingScreenName)
-	if err := feedbagStore.FeedbagUpsert(context.Background(), existingScreenName, itemsIn); err != nil {
-		t.Fatalf("failed to upsert: %s", err.Error())
+		{
+			name:       "another user's items are excluded",
+			otherItems: []wire.FeedbagItem{bartItem("1", 1, wire.BARTFlagsCustom, 0x10)},
+			want:       nil,
+		},
+		{
+			name: "items of another class are excluded",
+			ownerItems: []wire.FeedbagItem{
+				{
+					Name:    "1",
+					ItemID:  1,
+					ClassID: wire.FeedbagClassIdBuddy,
+				},
+			},
+			want: nil,
+		},
+		{
+			name: "items whose name isn't a BART type are skipped",
+			ownerItems: []wire.FeedbagItem{
+				bartItem("icon", 1, wire.BARTFlagsCustom, 0x99),
+				bartItem("1", 2, wire.BARTFlagsCustom, 0x10),
+			},
+			want: []wire.BARTID{bartID(wire.BARTTypesBuddyIcon, wire.BARTFlagsCustom, 0x10)},
+		},
+		{
+			name: "items without BART info are skipped",
+			ownerItems: []wire.FeedbagItem{
+				{
+					Name:    "12",
+					ItemID:  1,
+					ClassID: wire.FeedbagClassIdBart,
+				},
+				bartItem("1", 2, wire.BARTFlagsCustom, 0x10),
+			},
+			want: []wire.BARTID{bartID(wire.BARTTypesBuddyIcon, wire.BARTFlagsCustom, 0x10)},
+		},
+		{
+			name: "the item of a type with the lowest item ID wins",
+			ownerItems: []wire.FeedbagItem{
+				bartItem("1", 7, wire.BARTFlagsCustom, 0x77),
+				bartItem("1", 3, wire.BARTFlagsCustom, 0x33),
+			},
+			want: []wire.BARTID{bartID(wire.BARTTypesBuddyIcon, wire.BARTFlagsCustom, 0x33)},
+		},
+		{
+			name: "items whose BART info won't decode are skipped",
+			ownerItems: []wire.FeedbagItem{
+				{
+					Name:    "1",
+					ItemID:  1,
+					ClassID: wire.FeedbagClassIdBart,
+					TLVLBlock: wire.TLVLBlock{
+						TLVList: wire.TLVList{
+							wire.NewTLVBE(wire.FeedbagAttributesBartInfo, []byte{wire.BARTFlagsCustom}),
+						},
+					},
+				},
+				bartItem("12", 2, wire.BARTFlagsCustom, 0xC0),
+			},
+			want: []wire.BARTID{bartID(wire.BARTTypesBuddyIconBig, wire.BARTFlagsCustom, 0xC0)},
+		},
+		{
+			name:       "items whose attributes won't decode are skipped",
+			ownerItems: []wire.FeedbagItem{bartItem("12", 2, wire.BARTFlagsCustom, 0xC0)},
+			ownerRawAttrs: map[string][]byte{
+				"1": {0x00, 0x05, 0x00},
+			},
+			want: []wire.BARTID{bartID(wire.BARTTypesBuddyIconBig, wire.BARTFlagsCustom, 0xC0)},
+		},
 	}
 
-	b, err := feedbagStore.BuddyIconMetadata(context.Background(), queryScreenName)
-	assert.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer func() {
+				assert.NoError(t, os.Remove(testFile))
+			}()
 
-	if b != nil {
-		t.Fatalf("empty BARTID expected")
+			store, err := NewSQLiteUserStore(testFile)
+			require.NoError(t, err)
+			insertTestUsers(t, store, owner, other)
+			require.NoError(t, store.FeedbagUpsert(context.Background(), owner, tt.ownerItems))
+			require.NoError(t, store.FeedbagUpsert(context.Background(), other, tt.otherItems))
+			itemID := 100
+			for name, attrs := range tt.ownerRawAttrs {
+				itemID++
+				_, err := store.db.ExecContext(context.Background(), `
+					INSERT INTO feedbag (screenName, groupID, itemID, classID, name, attributes, pdMode, authPending, lastModified)
+					VALUES (?, 0, ?, ?, ?, ?, 0, 0, UNIXEPOCH())
+				`, owner.String(), itemID, wire.FeedbagClassIdBart, name, attrs)
+				require.NoError(t, err)
+			}
+
+			have, err := store.FeedbagBARTIDs(context.Background(), owner)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, have)
+		})
 	}
 }
 

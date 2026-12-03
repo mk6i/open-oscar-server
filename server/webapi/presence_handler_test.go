@@ -359,8 +359,8 @@ func TestPresenceHandler_GetPresence_PublishesIconForOnlineBuddiesOnly(t *testin
 		Return(wire.SNACMessage{Body: wire.SNACError{Code: wire.ErrorCodeNotLoggedOn}}, nil)
 
 	iconRetriever := newMockBuddyIconRetriever(t)
-	iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, state.NewIdentScreenName("onlineuser")).
-		Return(bartID([]byte{0xab, 0xcd}), nil).Once()
+	iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, state.NewIdentScreenName("onlineuser")).
+		Return(regularIcon([]byte{0xab, 0xcd}), nil).Once()
 
 	oscarInstance := state.NewSession().AddInstance()
 	sessionMgr, aimsid := createTestSessionManagerWithOSCAR("testuser", oscarInstance)
@@ -409,7 +409,7 @@ func TestPresenceHandler_GetPresence_PublishesIconForOnlineBuddiesOnly(t *testin
 
 	assert.Equal(t, "offline", states["offlineuser"])
 	assert.Empty(t, icons["offlineuser"])
-	iconRetriever.AssertNotCalled(t, "BuddyIconMetadata", mock.Anything, state.NewIdentScreenName("offlineuser"))
+	iconRetriever.AssertNotCalled(t, "FeedbagBARTIDs", mock.Anything, state.NewIdentScreenName("offlineuser"))
 }
 
 // TestPresenceHandler_GetPresence_BuddyListGrouping verifies that bl=1 places
@@ -430,7 +430,7 @@ func TestPresenceHandler_GetPresence_PublishesStatusMessage(t *testing.T) {
 		Return(onlineUserInfoReply("nostatus", 0), nil)
 
 	iconRetriever := newMockBuddyIconRetriever(t)
-	iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 
 	oscarInstance := state.NewSession().AddInstance()
 	sessionMgr, aimsid := createTestSessionManagerWithOSCAR("testuser", oscarInstance)
@@ -1257,7 +1257,7 @@ func newSetStatusDriver(t *testing.T, caps ...[16]byte) func(query string) ([][1
 // the same payload.
 func TestPresenceHandler_SetState_PreservesStatusMessage(t *testing.T) {
 	oscarInstance := state.NewSession().AddInstance()
-	oscarInstance.Session().SetStatus(testStatusBART)
+	oscarInstance.Session().SetBARTItem(testStatusBART)
 	sessionMgr, aimsid := createTestSessionManagerWithOSCAR("testuser", oscarInstance)
 
 	oservice := newMockOServiceService(t)
@@ -1826,5 +1826,5 @@ func TestPresenceHandler_GetPresence_InvisibleUserPublishesNothing(t *testing.T)
 	assert.Empty(t, user.StatusMsg)
 	assert.Empty(t, user.AwayMsg)
 
-	iconRetriever.AssertNotCalled(t, "BuddyIconMetadata", mock.Anything, mock.Anything)
+	iconRetriever.AssertNotCalled(t, "FeedbagBARTIDs", mock.Anything, mock.Anything)
 }

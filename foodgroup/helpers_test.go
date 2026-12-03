@@ -299,7 +299,7 @@ type setPermissionsParams []struct {
 type bartItemManagerParams struct {
 	bartItemManagerRetrieveParams
 	bartItemManagerUpsertParams
-	buddyIconMetadataParams
+	feedbagBARTIDsParams
 }
 
 // bartItemManagerRetrieveParams is the list of parameters passed at the mock
@@ -319,11 +319,11 @@ type bartItemManagerUpsertParams []struct {
 	err      error
 }
 
-// buddyIconMetadataParams is the list of parameters passed at the mock
-// BARTItemManager.BuddyIconMetadata call site
-type buddyIconMetadataParams []struct {
+// feedbagBARTIDsParams is the list of parameters passed at the mock
+// BARTItemManager.FeedbagBARTIDs call site
+type feedbagBARTIDsParams []struct {
 	screenName state.IdentScreenName
-	result     *wire.BARTID
+	result     []wire.BARTID
 	err        error
 }
 
@@ -988,17 +988,11 @@ func sessOptFeedbagEnabled(instance *state.SessionInstance) {
 	instance.Session().SetUsesFeedbag()
 }
 
-// sessBuddyIcon sets session buddy icon
-func sessOptBuddyIcon(icon wire.BARTID) func(instance *state.SessionInstance) {
+// sessOptBARTItem stores a BART item, such as a buddy icon or status message, on
+// the session object.
+func sessOptBARTItem(item wire.BARTID) func(instance *state.SessionInstance) {
 	return func(instance *state.SessionInstance) {
-		instance.Session().SetBuddyIcon(icon)
-	}
-}
-
-// sessOptStatus sets the status message BART item on the session object.
-func sessOptStatus(status wire.BARTID) func(instance *state.SessionInstance) {
-	return func(instance *state.SessionInstance) {
-		instance.Session().SetStatus(status)
+		instance.Session().SetBARTItem(item)
 	}
 }
 

@@ -2,6 +2,7 @@ package wire
 
 import (
 	"bytes"
+	"crypto/md5"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -1644,6 +1645,36 @@ func ClearIconHash() []byte {
 	return []byte{0x02, 0x01, 0xd2, 0x04, 0x72}
 }
 
+// blankGIF is a transparent GIF served for a cleared buddy icon. This GIF
+// composition approximates the real one based on observed client behavior:
+//   - Some clients fail to decode a GIF whose image data ends before the last
+//     pixel, so the image data covers every pixel.
+//   - Some clients don't erase behind a transparent icon that fills their 46x46
+//     display, so the icon is 44x44.
+//   - Some clients discard a 90-byte icon and show no icon, so this GIF is 90
+//     bytes.
+var blankGIF = []byte{
+	0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x2c, 0x00, 0x2c, 0x00, 0x81, 0x00, 0x00, 0xff, 0xff, 0xff,
+	0x00, 0x00, 0x00, 0x80, 0x80, 0x80, 0xc0, 0xc0, 0xc0, 0x21, 0xf9, 0x04, 0x01, 0x00, 0x00, 0x00,
+	0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x2c, 0x00, 0x00, 0x02, 0x2b, 0x84, 0x8f, 0xa9,
+	0xcb, 0xed, 0x0f, 0xa3, 0x9c, 0xb4, 0xda, 0x8b, 0xb3, 0xde, 0xbc, 0xfb, 0x0f, 0x86, 0xe2, 0x48,
+	0x96, 0xe6, 0x89, 0xa6, 0xea, 0xca, 0xb6, 0xee, 0x0b, 0xc7, 0xf2, 0x4c, 0xd7, 0xf6, 0x8d, 0xe7,
+	0xfa, 0xce, 0xf7, 0xfe, 0x0f, 0x0c, 0xc6, 0x0a, 0x00, 0x3b,
+}
+
+// blankGIFHash is the MD5 hash of blankGIF, the BART hash that names it.
+var blankGIFHash = md5.Sum(blankGIF)
+
+// BlankGIF returns the transparent GIF served for a cleared buddy icon.
+func BlankGIF() []byte {
+	return bytes.Clone(blankGIF)
+}
+
+// BlankGIFHash returns the BART hash of the GIF that BlankGIF returns.
+func BlankGIFHash() []byte {
+	return bytes.Clone(blankGIFHash[:])
+}
+
 // BARTInfo represents a BART feedbag item
 type BARTInfo struct {
 	Flags uint8
@@ -1654,6 +1685,42 @@ type BARTInfo struct {
 // ClearIconHash sentinel value.
 func (h BARTInfo) HasClearIconHash() bool {
 	return bytes.Equal(h.Hash, ClearIconHash())
+}
+
+// HasClearedIcon reports whether the item names no icon image: it has no
+// hash, or holds the clear-icon hash or the blank GIF's hash.
+func (h BARTInfo) HasClearedIcon() bool {
+	return len(h.Hash) == 0 || h.HasClearIconHash() || bytes.Equal(h.Hash, blankGIFHash[:])
+}
+
+// buddyIconPreference is the order in which PreferredBuddyIcon considers
+// buddy icon types.
+var buddyIconPreference = []uint16{
+	BARTTypesBuddyIconBig,
+	BARTTypesBuddyIcon,
+	BARTTypesBuddyIconSmall,
+}
+
+// PreferredBuddyIcon returns the first icon in the order big, regular, small
+// that isn't cleared. If every icon is cleared it returns the first cleared
+// one in that order. It reports false when ids holds no buddy icon.
+func PreferredBuddyIcon(ids []BARTID) (BARTID, bool) {
+	var cleared BARTID
+	hasCleared := false
+	for _, bartType := range buddyIconPreference {
+		for _, id := range ids {
+			if id.Type != bartType {
+				continue
+			}
+			if !id.HasClearedIcon() {
+				return id, true
+			}
+			if !hasCleared {
+				cleared, hasCleared = id, true
+			}
+		}
+	}
+	return cleared, hasCleared
 }
 
 // maxStatusMsgLen is the longest status message that fits in a BART item, whose
@@ -1707,6 +1774,28 @@ func (b *BARTID) IsBuddyIcon() bool {
 	return b.Type == BARTTypesBuddyIcon ||
 		b.Type == BARTTypesBuddyIconSmall ||
 		b.Type == BARTTypesBuddyIconBig
+}
+
+// BuddyIconLimit is the largest width and height in pixels and the largest
+// file size in bytes an uploaded buddy icon may have.
+type BuddyIconLimit struct {
+	MaxDim   int
+	MaxBytes int
+}
+
+// buddyIconLimits holds the upload limits for each buddy icon BART type. The
+// big icon's pixel limit also rejects decompression bombs, small files whose
+// header claims enormous dimensions.
+var buddyIconLimits = map[uint16]BuddyIconLimit{
+	BARTTypesBuddyIconSmall: {MaxDim: 32, MaxBytes: 2 << 10},
+	BARTTypesBuddyIcon:      {MaxDim: 64, MaxBytes: 7 << 10},
+	BARTTypesBuddyIconBig:   {MaxDim: 1024, MaxBytes: 64 << 10},
+}
+
+// BuddyIconLimit returns the upload limits for b's buddy icon type, or the zero
+// BuddyIconLimit if b isn't a buddy icon.
+func (b *BARTID) BuddyIconLimit() BuddyIconLimit {
+	return buddyIconLimits[b.Type]
 }
 
 type BartQueryReplyID struct {

@@ -2273,14 +2273,30 @@ func TestAuthService_RegisterBOSSession(t *testing.T) {
 					},
 				},
 				bartItemManagerParams: bartItemManagerParams{
-					buddyIconMetadataParams: buddyIconMetadataParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
 						{
 							screenName: screenName.IdentScreenName(),
-							result: &wire.BARTID{
-								Type: wire.BARTTypesBuddyIcon,
-								BARTInfo: wire.BARTInfo{
-									Flags: wire.BARTFlagsKnown,
-									Hash:  []byte{'m', 'y', 'i', 'c', 'o', 'n'},
+							result: []wire.BARTID{
+								{
+									Type: wire.BARTTypesBuddyIcon,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsKnown,
+										Hash:  []byte{'m', 'y', 'i', 'c', 'o', 'n'},
+									},
+								},
+								{
+									Type: wire.BARTTypesArriveSound,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte{'s', 'o', 'u', 'n', 'd'},
+									},
+								},
+								{
+									Type: wire.BARTTypesBuddyIconBig,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte{'b', 'i', 'g', 'i', 'c', 'o', 'n'},
+									},
 								},
 							},
 						},
@@ -2288,15 +2304,112 @@ func TestAuthService_RegisterBOSSession(t *testing.T) {
 				},
 			},
 			wantSess: func(instance *state.SessionInstance) bool {
-				want := wire.BARTID{
-					Type: wire.BARTTypesBuddyIcon,
-					BARTInfo: wire.BARTInfo{
-						Flags: wire.BARTFlagsKnown,
-						Hash:  []byte{'m', 'y', 'i', 'c', 'o', 'n'},
+				want := []wire.BARTID{
+					{
+						Type: wire.BARTTypesBuddyIcon,
+						BARTInfo: wire.BARTInfo{
+							Flags: wire.BARTFlagsKnown,
+							Hash:  []byte{'m', 'y', 'i', 'c', 'o', 'n'},
+						},
+					},
+					{
+						Type: wire.BARTTypesArriveSound,
+						BARTInfo: wire.BARTInfo{
+							Flags: wire.BARTFlagsCustom,
+							Hash:  []byte{'s', 'o', 'u', 'n', 'd'},
+						},
+					},
+					{
+						Type: wire.BARTTypesBuddyIconBig,
+						BARTInfo: wire.BARTInfo{
+							Flags: wire.BARTFlagsCustom,
+							Hash:  []byte{'b', 'i', 'g', 'i', 'c', 'o', 'n'},
+						},
 					},
 				}
-				has, hasIcon := instance.Session().BuddyIcon()
-				return assert.True(t, hasIcon) && assert.Equal(t, want, has)
+				return assert.Equal(t, want, instance.Session().BARTItems())
+			},
+		},
+		{
+			name:   "register another instance, keeping the icon the session already has",
+			cookie: aimAuthCookie,
+			mockParams: mockParams{
+				sessionRegistryParams: sessionRegistryParams{
+					addSessionParams: addSessionParams{
+						{
+							screenName:  screenName,
+							doMultiSess: false,
+							result: newTestInstance(screenName, sessOptBARTItem(wire.BARTID{
+								Type: wire.BARTTypesBuddyIcon,
+								BARTInfo: wire.BARTInfo{
+									Flags: wire.BARTFlagsCustom,
+									Hash:  []byte{'n', 'e', 'w', 'i', 'c', 'o', 'n'},
+								},
+							})),
+						},
+					},
+				},
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result: &state.User{
+								IdentScreenName:   screenName.IdentScreenName(),
+								DisplayScreenName: screenName,
+							},
+						},
+					},
+				},
+				accountManagerParams: accountManagerParams{
+					accountManagerConfirmStatusParams: accountManagerConfirmStatusParams{
+						{
+							screenName:    screenName.IdentScreenName(),
+							confirmStatus: true,
+						},
+					},
+				},
+				bartItemManagerParams: bartItemManagerParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result: []wire.BARTID{
+								{
+									Type: wire.BARTTypesBuddyIcon,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsKnown,
+										Hash:  []byte{'o', 'l', 'd', 'i', 'c', 'o', 'n'},
+									},
+								},
+								{
+									Type: wire.BARTTypesBuddyIconBig,
+									BARTInfo: wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte{'b', 'i', 'g', 'i', 'c', 'o', 'n'},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			wantSess: func(instance *state.SessionInstance) bool {
+				want := []wire.BARTID{
+					{
+						Type: wire.BARTTypesBuddyIcon,
+						BARTInfo: wire.BARTInfo{
+							Flags: wire.BARTFlagsCustom,
+							Hash:  []byte{'n', 'e', 'w', 'i', 'c', 'o', 'n'},
+						},
+					},
+					{
+						Type: wire.BARTTypesBuddyIconBig,
+						BARTInfo: wire.BARTInfo{
+							Flags: wire.BARTFlagsCustom,
+							Hash:  []byte{'b', 'i', 'g', 'i', 'c', 'o', 'n'},
+						},
+					},
+				}
+				return assert.Equal(t, want, instance.Session().BARTItems())
 			},
 		},
 		{
@@ -2333,7 +2446,7 @@ func TestAuthService_RegisterBOSSession(t *testing.T) {
 					},
 				},
 				bartItemManagerParams: bartItemManagerParams{
-					buddyIconMetadataParams: buddyIconMetadataParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
 						{
 							screenName: screenName.IdentScreenName(),
 							result:     nil,
@@ -2377,7 +2490,7 @@ func TestAuthService_RegisterBOSSession(t *testing.T) {
 					},
 				},
 				bartItemManagerParams: bartItemManagerParams{
-					buddyIconMetadataParams: buddyIconMetadataParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
 						{
 							screenName: uin.IdentScreenName(),
 							result:     nil,
@@ -2468,9 +2581,9 @@ func TestAuthService_RegisterBOSSession(t *testing.T) {
 					Return(params.confirmStatus, nil)
 			}
 			bartItemManager := newMockBARTItemManager(t)
-			for _, params := range tc.mockParams.buddyIconMetadataParams {
+			for _, params := range tc.mockParams.feedbagBARTIDsParams {
 				bartItemManager.EXPECT().
-					BuddyIconMetadata(matchContext(), params.screenName).
+					FeedbagBARTIDs(matchContext(), params.screenName).
 					Return(params.result, params.err)
 			}
 

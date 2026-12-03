@@ -567,7 +567,7 @@ func TestBuddyListManager_GetBuddyListForUser_PublishesBuddyIcons(t *testing.T) 
 		got[0].Buddies[2].BuddyIcon)
 
 	// The arrivals carried every hash, so the roster costs no metadata lookups.
-	iconRetriever.AssertNotCalled(t, "BuddyIconMetadata", mock.Anything, mock.Anything)
+	iconRetriever.AssertNotCalled(t, "FeedbagBARTIDs", mock.Anything, mock.Anything)
 }
 
 // The roster is where a client first reads a buddy's status message.
