@@ -5602,6 +5602,787 @@ func TestFeedbagBuddyHandler_DELETE(t *testing.T) {
 	}
 }
 
+func TestFeedbagBARTHandler_PUT(t *testing.T) {
+	oldHash := []byte{0xaa, 0xbb, 0xcc, 0xdd}
+	newHash := []byte{0x01, 0x02, 0x03, 0x04}
+	iconItem := func(itemID uint16, hash []byte) wire.FeedbagItem {
+		return wire.FeedbagItem{
+			ClassID: wire.FeedbagClassIdBart,
+			Name:    "12",
+			ItemID:  itemID,
+			TLVLBlock: wire.TLVLBlock{
+				TLVList: wire.TLVList{
+					wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+						Flags: wire.BARTFlagsCustom,
+						Hash:  hash,
+					}),
+				},
+			},
+		}
+	}
+	bigIcon := func(hash []byte) wire.BARTID {
+		return wire.BARTID{
+			Type:     wire.BARTTypesBuddyIconBig,
+			BARTInfo: wire.BARTInfo{Flags: wire.BARTFlagsCustom, Hash: hash},
+		}
+	}
+	emoticonItem := iconItem(1000, newHash)
+	emoticonItem.Name = "1024"
+	onlineSess := newSignedOnSession("userA", bigIcon(oldHash))
+	wantUserInfo := newSignedOnSession("userA", bigIcon(newHash)).TLVUserInfo()
+	wantEmoticonUserInfo := newSignedOnSession("userA", wire.BARTID{
+		Type:     wire.BARTTypesSmileySet,
+		BARTInfo: wire.BARTInfo{Flags: wire.BARTFlagsCustom, Hash: newHash},
+	}).TLVUserInfo()
+
+	userFound := getUserParams{
+		{
+			screenName: state.NewIdentScreenName("userA"),
+			result:     &state.User{IdentScreenName: state.NewIdentScreenName("userA")},
+		},
+	}
+	assetFound := bartItemParams{
+		{
+			hash:   newHash,
+			result: []byte("icon-bytes"),
+		},
+	}
+
+	tt := []struct {
+		name           string
+		screenName     string
+		requestBody    string
+		wantStatusCode int
+		wantResponse   string
+		mockParams     mockParams
+	}{
+		{
+			name:           "set new icon for offline user",
+			screenName:     "userA",
+			requestBody:    `{"hash":"01020304","type":12}`,
+			wantStatusCode: http.StatusCreated,
+			wantResponse:   `{"hash":"01020304","type":12}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: assetFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     []wire.FeedbagItem{},
+						},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							items:      []wire.FeedbagItem{iconItem(1000, newHash)},
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionByNameParams: retrieveSessionByNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     nil,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:           "replace icon for online user",
+			screenName:     "userA",
+			requestBody:    `{"hash":"01020304","type":12}`,
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"hash":"01020304","type":12}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: assetFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     []wire.FeedbagItem{iconItem(77, oldHash)},
+						},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							items:      []wire.FeedbagItem{iconItem(77, newHash)},
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionByNameParams: retrieveSessionByNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     onlineSess,
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagUpdateItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
+									Items: []wire.FeedbagItem{iconItem(77, newHash)},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceUserInfoUpdate,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate{
+									UserInfo: []wire.TLVUserInfo{wantUserInfo},
+								},
+							},
+						},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastBuddyArrivedParams: broadcastBuddyArrivedParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							userInfo:   wantUserInfo,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:           "icon already set",
+			screenName:     "userA",
+			requestBody:    `{"hash":"01020304","type":12}`,
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"hash":"01020304","type":12}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: assetFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     []wire.FeedbagItem{iconItem(77, newHash)},
+						},
+					},
+				},
+			},
+		},
+		{
+			name:           "malformed body",
+			screenName:     "userA",
+			requestBody:    `{`,
+			wantStatusCode: http.StatusBadRequest,
+			wantResponse:   `{"message":"malformed input"}`,
+		},
+		{
+			name:           "missing type",
+			screenName:     "userA",
+			requestBody:    `{"hash":"01020304"}`,
+			wantStatusCode: http.StatusBadRequest,
+			wantResponse:   `{"message":"type is required"}`,
+		},
+		{
+			name:           "status message type is rejected",
+			screenName:     "userA",
+			requestBody:    `{"hash":"01020304","type":2}`,
+			wantStatusCode: http.StatusBadRequest,
+			wantResponse:   `{"message":"status messages can't be set as a BART item"}`,
+		},
+		{
+			name:           "set non-icon BART item for online user",
+			screenName:     "userA",
+			requestBody:    `{"hash":"01020304","type":1024}`,
+			wantStatusCode: http.StatusCreated,
+			wantResponse:   `{"hash":"01020304","type":1024}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: assetFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     []wire.FeedbagItem{},
+						},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							items:      []wire.FeedbagItem{emoticonItem},
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionByNameParams: retrieveSessionByNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     newSignedOnSession("userA"),
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagInsertItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
+									Items: []wire.FeedbagItem{emoticonItem},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceUserInfoUpdate,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate{
+									UserInfo: []wire.TLVUserInfo{wantEmoticonUserInfo},
+								},
+							},
+						},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastBuddyArrivedParams: broadcastBuddyArrivedParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							userInfo:   wantEmoticonUserInfo,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:           "invalid hash",
+			screenName:     "userA",
+			requestBody:    `{"hash":"xyz","type":12}`,
+			wantStatusCode: http.StatusBadRequest,
+			wantResponse:   `{"message":"invalid hash format"}`,
+		},
+		{
+			name:           "empty hash",
+			screenName:     "userA",
+			requestBody:    `{"hash":"","type":12}`,
+			wantStatusCode: http.StatusBadRequest,
+			wantResponse:   `{"message":"invalid hash format"}`,
+		},
+		{
+			name:           "user not found",
+			screenName:     "userA",
+			requestBody:    `{"hash":"01020304","type":12}`,
+			wantStatusCode: http.StatusNotFound,
+			wantResponse:   `{"message":"user not found"}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     nil,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:           "asset not found",
+			screenName:     "userA",
+			requestBody:    `{"hash":"01020304","type":12}`,
+			wantStatusCode: http.StatusNotFound,
+			wantResponse:   `{"message":"BART asset not found"}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: bartItemParams{
+						{
+							hash:   newHash,
+							result: nil,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:           "feedbag upsert error",
+			screenName:     "userA",
+			requestBody:    `{"hash":"01020304","type":12}`,
+			wantStatusCode: http.StatusInternalServerError,
+			wantResponse:   `{"message":"internal server error"}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: assetFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     []wire.FeedbagItem{},
+						},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							items:      []wire.FeedbagItem{iconItem(1000, newHash)},
+							err:        errors.New("database error"),
+						},
+					},
+				},
+			},
+		},
+	}
+
+	for _, tc := range tt {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPut, "/feedbag/"+tc.screenName+"/bart", strings.NewReader(tc.requestBody))
+			request.SetPathValue("screen_name", tc.screenName)
+			responseRecorder := httptest.NewRecorder()
+
+			userManager := newMockUserManager(t)
+			for _, params := range tc.mockParams.getUserParams {
+				userManager.EXPECT().
+					User(matchContext(), params.screenName).
+					Return(params.result, params.err)
+			}
+			bartAssetManager := newMockBARTAssetManager(t)
+			for _, params := range tc.mockParams.bartItemParams {
+				bartAssetManager.EXPECT().
+					BARTItem(matchContext(), params.hash).
+					Return(params.result, params.err)
+			}
+			feedbagManager := newMockFeedbagManager(t)
+			for _, params := range tc.mockParams.feedbagParams {
+				feedbagManager.EXPECT().
+					Feedbag(matchContext(), params.screenName).
+					Return(params.result, params.err)
+			}
+			for _, params := range tc.mockParams.feedbagUpsertParams {
+				feedbagManager.EXPECT().
+					FeedbagUpsert(matchContext(), params.screenName, params.items).
+					Return(params.err)
+			}
+			sessionRetriever := newMockSessionRetriever(t)
+			for _, params := range tc.mockParams.retrieveSessionByNameParams {
+				sessionRetriever.EXPECT().
+					RetrieveSession(params.screenName).
+					Return(params.result)
+			}
+			messageRelayer := newMockMessageRelayer(t)
+			for _, params := range tc.mockParams.relayToScreenNameParams {
+				messageRelayer.EXPECT().
+					RelayToScreenName(matchContext(), params.screenName, params.msg)
+			}
+			buddyBroadcaster := newMockBuddyBroadcaster(t)
+			for _, params := range tc.mockParams.broadcastBuddyArrivedParams {
+				buddyBroadcaster.EXPECT().
+					BroadcastBuddyArrived(matchContext(), params.screenName, params.userInfo).
+					Return(params.err)
+			}
+
+			deterministicItemID := func(n int) int {
+				return 1000
+			}
+			putFeedbagBARTHandler(responseRecorder, request, userManager, bartAssetManager, feedbagManager, sessionRetriever, messageRelayer, buddyBroadcaster, slog.Default(), deterministicItemID)
+
+			assert.Equal(t, tc.wantStatusCode, responseRecorder.Code)
+			assert.JSONEq(t, tc.wantResponse, responseRecorder.Body.String())
+		})
+	}
+}
+
+func TestFeedbagBARTHandler_DELETE(t *testing.T) {
+	hash := []byte{0x01, 0x02, 0x03, 0x04}
+	iconItem := wire.FeedbagItem{
+		ClassID: wire.FeedbagClassIdBart,
+		Name:    "1",
+		ItemID:  77,
+		TLVLBlock: wire.TLVLBlock{
+			TLVList: wire.TLVList{
+				wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+					Flags: wire.BARTFlagsCustom,
+					Hash:  hash,
+				}),
+			},
+		},
+	}
+	normalIcon := func(hash []byte) wire.BARTID {
+		return wire.BARTID{
+			Type:     wire.BARTTypesBuddyIcon,
+			BARTInfo: wire.BARTInfo{Flags: wire.BARTFlagsCustom, Hash: hash},
+		}
+	}
+	emoticonItem := iconItem
+	emoticonItem.Name = "1024"
+	emoticonItem.ItemID = 78
+	otherHash := []byte{0x09, 0x09}
+	wantUserInfo := newSignedOnSession("userA", normalIcon(wire.BlankGIFHash())).TLVUserInfo()
+	emoticonSet := wire.BARTID{
+		Type:     wire.BARTTypesSmileySet,
+		BARTInfo: wire.BARTInfo{Flags: wire.BARTFlagsCustom, Hash: hash},
+	}
+	wantIconOnlyUserInfo := newSignedOnSession("userA", normalIcon(hash)).TLVUserInfo()
+
+	userFound := getUserParams{
+		{
+			screenName: state.NewIdentScreenName("userA"),
+			result:     &state.User{IdentScreenName: state.NewIdentScreenName("userA")},
+		},
+	}
+	feedbagWithIcon := feedbagParams{
+		{
+			screenName: state.NewIdentScreenName("userA"),
+			result:     []wire.FeedbagItem{iconItem},
+		},
+	}
+	deleteIcon := feedbagDeleteParams{
+		{
+			screenName: state.NewIdentScreenName("userA"),
+			items:      []wire.FeedbagItem{iconItem},
+		},
+	}
+	relayDelete := relayToScreenNameParams{
+		{
+			screenName: state.NewIdentScreenName("userA"),
+			msg: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagDeleteItem,
+					RequestID: wire.ReqIDFromServer,
+				},
+				Body: wire.SNAC_0x13_0x0A_FeedbagDeleteItem{
+					Items: []wire.FeedbagItem{iconItem},
+				},
+			},
+		},
+	}
+
+	tt := []struct {
+		name           string
+		query          string
+		wantStatusCode int
+		wantResponse   string
+		mockParams     mockParams
+	}{
+		{
+			name:           "delete icon for offline user",
+			query:          "type=1",
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"message":"BART item deleted successfully."}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams:       feedbagWithIcon,
+					feedbagDeleteParams: deleteIcon,
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionByNameParams: retrieveSessionByNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     nil,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:           "delete icon for online user showing it",
+			query:          "type=1",
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"message":"BART item deleted successfully."}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams:       feedbagWithIcon,
+					feedbagDeleteParams: deleteIcon,
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionByNameParams: retrieveSessionByNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     newSignedOnSession("userA", normalIcon(hash)),
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: append(relayDelete, relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceUserInfoUpdate,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate{
+									UserInfo: []wire.TLVUserInfo{wantUserInfo},
+								},
+							},
+						},
+					}...),
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastBuddyArrivedParams: broadcastBuddyArrivedParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							userInfo:   wantUserInfo,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:           "delete icon for online user showing a different icon",
+			query:          "type=1",
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"message":"BART item deleted successfully."}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams:       feedbagWithIcon,
+					feedbagDeleteParams: deleteIcon,
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionByNameParams: retrieveSessionByNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     newSignedOnSession("userA", normalIcon(otherHash)),
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayDelete,
+				},
+			},
+		},
+		{
+			name:           "no BART item of that type",
+			query:          "type=12",
+			wantStatusCode: http.StatusNotFound,
+			wantResponse:   `{"message":"BART item not found"}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagWithIcon,
+				},
+			},
+		},
+		{
+			name:           "missing type",
+			query:          "",
+			wantStatusCode: http.StatusBadRequest,
+			wantResponse:   `{"message":"type query parameter is required"}`,
+		},
+		{
+			name:           "invalid type",
+			query:          "type=abc",
+			wantStatusCode: http.StatusBadRequest,
+			wantResponse:   `{"message":"invalid type ID"}`,
+		},
+		{
+			name:           "delete non-icon BART item for online user",
+			query:          "type=1024",
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"message":"BART item deleted successfully."}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     []wire.FeedbagItem{iconItem, emoticonItem},
+						},
+					},
+					feedbagDeleteParams: feedbagDeleteParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							items:      []wire.FeedbagItem{emoticonItem},
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionByNameParams: retrieveSessionByNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     newSignedOnSession("userA", normalIcon(hash), emoticonSet),
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagDeleteItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x0A_FeedbagDeleteItem{
+									Items: []wire.FeedbagItem{emoticonItem},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceUserInfoUpdate,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate{
+									UserInfo: []wire.TLVUserInfo{wantIconOnlyUserInfo},
+								},
+							},
+						},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastBuddyArrivedParams: broadcastBuddyArrivedParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							userInfo:   wantIconOnlyUserInfo,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:           "user not found",
+			query:          "type=1",
+			wantStatusCode: http.StatusNotFound,
+			wantResponse:   `{"message":"user not found"}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     nil,
+						},
+					},
+				},
+			},
+		},
+		{
+			name:           "feedbag delete error",
+			query:          "type=1",
+			wantStatusCode: http.StatusInternalServerError,
+			wantResponse:   `{"message":"internal server error"}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagWithIcon,
+					feedbagDeleteParams: feedbagDeleteParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							items:      []wire.FeedbagItem{iconItem},
+							err:        errors.New("database error"),
+						},
+					},
+				},
+			},
+		},
+	}
+
+	for _, tc := range tt {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodDelete, "/feedbag/userA/bart?"+tc.query, nil)
+			request.SetPathValue("screen_name", "userA")
+			responseRecorder := httptest.NewRecorder()
+
+			userManager := newMockUserManager(t)
+			for _, params := range tc.mockParams.getUserParams {
+				userManager.EXPECT().
+					User(matchContext(), params.screenName).
+					Return(params.result, params.err)
+			}
+			feedbagManager := newMockFeedbagManager(t)
+			for _, params := range tc.mockParams.feedbagParams {
+				feedbagManager.EXPECT().
+					Feedbag(matchContext(), params.screenName).
+					Return(params.result, params.err)
+			}
+			for _, params := range tc.mockParams.feedbagDeleteParams {
+				feedbagManager.EXPECT().
+					FeedbagDelete(matchContext(), params.screenName, params.items).
+					Return(params.err)
+			}
+			sessionRetriever := newMockSessionRetriever(t)
+			for _, params := range tc.mockParams.retrieveSessionByNameParams {
+				sessionRetriever.EXPECT().
+					RetrieveSession(params.screenName).
+					Return(params.result)
+			}
+			messageRelayer := newMockMessageRelayer(t)
+			for _, params := range tc.mockParams.relayToScreenNameParams {
+				messageRelayer.EXPECT().
+					RelayToScreenName(matchContext(), params.screenName, params.msg)
+			}
+			buddyBroadcaster := newMockBuddyBroadcaster(t)
+			for _, params := range tc.mockParams.broadcastBuddyArrivedParams {
+				buddyBroadcaster.EXPECT().
+					BroadcastBuddyArrived(matchContext(), params.screenName, params.userInfo).
+					Return(params.err)
+			}
+
+			deleteFeedbagBARTHandler(responseRecorder, request, userManager, feedbagManager, sessionRetriever, messageRelayer, buddyBroadcaster, slog.Default())
+
+			assert.Equal(t, tc.wantStatusCode, responseRecorder.Code)
+			assert.JSONEq(t, tc.wantResponse, responseRecorder.Body.String())
+		})
+	}
+}
+
 func TestRandItemID(t *testing.T) {
 	tt := []struct {
 		name        string

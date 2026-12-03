@@ -179,6 +179,14 @@ func NewManagementAPI(bld config.Build, listener string, userManager UserManager
 		deleteFeedbagBuddyHandler(w, r, buddyBroadcaster, feedbagManager, sessionRetriever, messageRelayer, logger)
 	})
 
+	// Handlers for '/feedbag/{screen_name}/bart' route
+	mux.HandleFunc("PUT /feedbag/{screen_name}/bart", func(w http.ResponseWriter, r *http.Request) {
+		putFeedbagBARTHandler(w, r, userManager, bartAssetManager, feedbagManager, sessionRetriever, messageRelayer, buddyBroadcaster, logger, rand.Intn)
+	})
+	mux.HandleFunc("DELETE /feedbag/{screen_name}/bart", func(w http.ResponseWriter, r *http.Request) {
+		deleteFeedbagBARTHandler(w, r, userManager, feedbagManager, sessionRetriever, messageRelayer, buddyBroadcaster, logger)
+	})
+
 	// Handlers for '/user/{screenname}/linked-account' routes
 	mux.HandleFunc("GET /user/{screenname}/linked-account", func(w http.ResponseWriter, r *http.Request) {
 		getLinkedAccountsHandler(w, r, userManager, feedbagManager)
@@ -2134,6 +2142,248 @@ func putFeedbagBuddyHandler(w http.ResponseWriter, r *http.Request, buddyBroadca
 	w.WriteHeader(http.StatusOK)
 	if err := json.NewEncoder(w).Encode(response); err != nil {
 		logger.Error("error encoding response", "err", err.Error())
+	}
+}
+
+// putFeedbagBARTHandler handles the PUT /feedbag/{screen_name}/bart endpoint.
+// It points the user's feedbag BART item for the given BART type at an asset
+// already in the BART store. If the user is online, the item is set on their
+// session, and their clients are sent the feedbag change and their buddies the
+// updated user info. The status message type is rejected.
+func putFeedbagBARTHandler(w http.ResponseWriter, r *http.Request, userManager UserManager, bartAssetManager BARTAssetManager, feedbagManager FeedbagManager, sessionRetriever SessionRetriever, messageRelayer MessageRelayer, buddyBroadcaster BuddyBroadcaster, logger *slog.Logger, randInt func(n int) int) {
+	w.Header().Set("Content-Type", "application/json")
+
+	screenName := r.PathValue("screen_name")
+	if screenName == "" {
+		errorMsg(w, "screen_name is required", http.StatusBadRequest)
+		return
+	}
+
+	var input struct {
+		Hash string  `json:"hash"`
+		Type *uint16 `json:"type"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		errorMsg(w, "malformed input", http.StatusBadRequest)
+		return
+	}
+	if input.Type == nil {
+		errorMsg(w, "type is required", http.StatusBadRequest)
+		return
+	}
+	if *input.Type == wire.BARTTypesStatusStr {
+		errorMsg(w, "status messages can't be set as a BART item", http.StatusBadRequest)
+		return
+	}
+	bartID := wire.BARTID{
+		Type: *input.Type,
+		BARTInfo: wire.BARTInfo{
+			Flags: wire.BARTFlagsCustom,
+		},
+	}
+	hash, err := hex.DecodeString(input.Hash)
+	if err != nil || len(hash) == 0 {
+		errorMsg(w, "invalid hash format", http.StatusBadRequest)
+		return
+	}
+	bartID.Hash = hash
+
+	me := state.NewIdentScreenName(screenName)
+
+	user, err := userManager.User(r.Context(), me)
+	if err != nil {
+		logger.Error("error retrieving user", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if user == nil {
+		errorMsg(w, "user not found", http.StatusNotFound)
+		return
+	}
+
+	asset, err := bartAssetManager.BARTItem(r.Context(), hash)
+	if err != nil {
+		logger.Error("error retrieving BART asset", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if len(asset) == 0 {
+		errorMsg(w, "BART asset not found", http.StatusNotFound)
+		return
+	}
+
+	items, err := feedbagManager.Feedbag(r.Context(), me)
+	if err != nil {
+		logger.Error("error retrieving feedbag", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	fbList := state.NewFeedbagList(items, randInt)
+	_, inserted := fbList.SetIcon(bartID.Type, hash)
+
+	if pending := fbList.PendingUpdates(); len(pending) > 0 {
+		if err := feedbagManager.FeedbagUpsert(r.Context(), me, pending); err != nil {
+			logger.Error("error upserting feedbag item", "err", err.Error())
+			errorMsg(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		if session := sessionRetriever.RetrieveSession(me); session != nil {
+			subGroup := wire.FeedbagUpdateItem
+			if inserted {
+				subGroup = wire.FeedbagInsertItem
+			}
+			messageRelayer.RelayToScreenName(r.Context(), me, wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  subGroup,
+					RequestID: wire.ReqIDFromServer,
+				},
+				Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
+					Items: pending,
+				},
+			})
+
+			session.SetBARTItem(bartID)
+			announceUserInfo(r.Context(), session, me, messageRelayer, buddyBroadcaster, logger)
+		}
+	}
+
+	if inserted {
+		w.WriteHeader(http.StatusCreated)
+	} else {
+		w.WriteHeader(http.StatusOK)
+	}
+	response := BARTAsset{
+		Hash: hex.EncodeToString(hash),
+		Type: bartID.Type,
+	}
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		logger.Error("error encoding response", "err", err.Error())
+	}
+}
+
+// deleteFeedbagBARTHandler handles the DELETE /feedbag/{screen_name}/bart
+// endpoint. It removes the user's feedbag BART item for the BART type given in
+// the type query parameter. The BART asset itself is kept. If the user is
+// online, their clients are sent the feedbag change. If their session holds the
+// removed item, a buddy icon is replaced by the blank icon and any other type is
+// removed, and their clients and buddies are sent the updated user info.
+func deleteFeedbagBARTHandler(w http.ResponseWriter, r *http.Request, userManager UserManager, feedbagManager FeedbagManager, sessionRetriever SessionRetriever, messageRelayer MessageRelayer, buddyBroadcaster BuddyBroadcaster, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	screenName := r.PathValue("screen_name")
+	if screenName == "" {
+		errorMsg(w, "screen_name is required", http.StatusBadRequest)
+		return
+	}
+
+	typeStr := r.URL.Query().Get("type")
+	if typeStr == "" {
+		errorMsg(w, "type query parameter is required", http.StatusBadRequest)
+		return
+	}
+	typeVal, err := strconv.ParseUint(typeStr, 10, 16)
+	if err != nil {
+		errorMsg(w, "invalid type ID", http.StatusBadRequest)
+		return
+	}
+	bartID := wire.BARTID{Type: uint16(typeVal)}
+
+	me := state.NewIdentScreenName(screenName)
+
+	user, err := userManager.User(r.Context(), me)
+	if err != nil {
+		logger.Error("error retrieving user", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if user == nil {
+		errorMsg(w, "user not found", http.StatusNotFound)
+		return
+	}
+
+	items, err := feedbagManager.Feedbag(r.Context(), me)
+	if err != nil {
+		logger.Error("error retrieving feedbag", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	var bartItem *wire.FeedbagItem
+	for i, item := range items {
+		if item.ClassID != wire.FeedbagClassIdBart {
+			continue
+		}
+		if t, err := strconv.ParseUint(item.Name, 0, 16); err == nil && uint16(t) == bartID.Type {
+			bartItem = &items[i]
+			break
+		}
+	}
+	if bartItem == nil {
+		errorMsg(w, "BART item not found", http.StatusNotFound)
+		return
+	}
+
+	if err := feedbagManager.FeedbagDelete(r.Context(), me, []wire.FeedbagItem{*bartItem}); err != nil {
+		logger.Error("error deleting feedbag item", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	if session := sessionRetriever.RetrieveSession(me); session != nil {
+		messageRelayer.RelayToScreenName(r.Context(), me, wire.SNACMessage{
+			Frame: wire.SNACFrame{
+				FoodGroup: wire.Feedbag,
+				SubGroup:  wire.FeedbagDeleteItem,
+				RequestID: wire.ReqIDFromServer,
+			},
+			Body: wire.SNAC_0x13_0x0A_FeedbagDeleteItem{
+				Items: []wire.FeedbagItem{*bartItem},
+			},
+		})
+
+		var info wire.BARTInfo
+		b, hasInfo := bartItem.Bytes(wire.FeedbagAttributesBartInfo)
+		if hasInfo && wire.UnmarshalBE(&info, bytes.NewBuffer(b)) == nil {
+			if cur, ok := session.BARTItem(bartID.Type); ok && bytes.Equal(cur.Hash, info.Hash) {
+				if bartID.IsBuddyIcon() {
+					bartID.BARTInfo = wire.BARTInfo{
+						Flags: wire.BARTFlagsCustom,
+						Hash:  wire.BlankGIFHash(),
+					}
+					session.SetBARTItem(bartID)
+				} else {
+					session.RemoveBARTItem(bartID.Type)
+				}
+				announceUserInfo(r.Context(), session, me, messageRelayer, buddyBroadcaster, logger)
+			}
+		}
+	}
+
+	msg := messageBody{Message: "BART item deleted successfully."}
+	if err := json.NewEncoder(w).Encode(msg); err != nil {
+		logger.Error("error encoding response", "err", err.Error())
+	}
+}
+
+// announceUserInfo sends the session's user info, which carries its BART items,
+// to the user's clients and to their buddies.
+func announceUserInfo(ctx context.Context, session *state.Session, me state.IdentScreenName, messageRelayer MessageRelayer, buddyBroadcaster BuddyBroadcaster, logger *slog.Logger) {
+	userInfo := session.TLVUserInfo()
+	messageRelayer.RelayToScreenName(ctx, me, wire.SNACMessage{
+		Frame: wire.SNACFrame{
+			FoodGroup: wire.OService,
+			SubGroup:  wire.OServiceUserInfoUpdate,
+			RequestID: wire.ReqIDFromServer,
+		},
+		Body: wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate{
+			UserInfo: []wire.TLVUserInfo{userInfo},
+		},
+	})
+	if err := buddyBroadcaster.BroadcastBuddyArrived(ctx, me, userInfo); err != nil {
+		logger.Error("error broadcasting user info", "err", err.Error())
 	}
 }
 

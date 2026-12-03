@@ -47,8 +47,12 @@ type BARTAssetManager interface {
 	DeleteBARTItem(ctx context.Context, hash []byte) error
 }
 
-// BuddyBroadcaster defines a method for broadcasting presence updates.
+// BuddyBroadcaster defines methods for broadcasting presence updates.
 type BuddyBroadcaster interface {
+	// BroadcastBuddyArrived sends userInfo for screenName to the users who
+	// have screenName on their buddy list.
+	BroadcastBuddyArrived(ctx context.Context, screenName state.IdentScreenName, userInfo wire.TLVUserInfo) error
+
 	// BroadcastVisibility sends presence updates to the specified filter list.
 	// If sendDepartures is true, departure events are sent as well.
 	BroadcastVisibility(ctx context.Context, you *state.SessionInstance, filter []state.IdentScreenName, sendDepartures bool) error
