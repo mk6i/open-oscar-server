@@ -2,6 +2,7 @@ package state
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"embed"
@@ -12,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"net/mail"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -2367,45 +2369,59 @@ func (f SQLiteUserStore) DeleteMessages(ctx context.Context, recip IdentScreenNa
 	return err
 }
 
-func (f SQLiteUserStore) BuddyIconMetadata(ctx context.Context, screenName IdentScreenName) (*wire.BARTID, error) {
+// FeedbagBARTIDs returns the BART items referenced by a user's feedbag BART
+// items, in ascending type order. A BART item's feedbag name holds its BART
+// type. Items whose name isn't a BART type or whose BART info is missing or
+// won't decode are skipped. When two items name the same type, the one with
+// the lowest group ID and item ID wins.
+func (f SQLiteUserStore) FeedbagBARTIDs(ctx context.Context, screenName IdentScreenName) ([]wire.BARTID, error) {
 	q := `
-		SELECT
-			groupID,
-			itemID,
-			classID,
-			name,
-			attributes
+		SELECT name, attributes
 		FROM feedBag
-		WHERE screenname = ? AND name = ? AND classID = ?
+		WHERE screenname = ? AND classID = ?
+		ORDER BY groupID, itemID
 	`
-	var item wire.FeedbagItem
-	var attrs []byte
-	err := f.db.QueryRowContext(ctx, q, screenName.String(), wire.BARTTypesBuddyIcon, wire.FeedbagClassIdBart).Scan(&item.GroupID, &item.ItemID, &item.ClassID, &item.Name, &attrs)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	rows, err := f.db.QueryContext(ctx, q, screenName.String(), wire.FeedbagClassIdBart)
 	if err != nil {
 		return nil, err
 	}
-	if err := wire.UnmarshalBE(&item.TLVLBlock, bytes.NewBuffer(attrs)); err != nil {
-		return nil, err
-	}
-	b, hasBuf := item.Bytes(wire.FeedbagAttributesBartInfo)
-	if !hasBuf {
-		return nil, errors.New("unable to extract icon payload")
-	}
-	bartInfo := wire.BARTInfo{}
-	if err := wire.UnmarshalBE(&bartInfo, bytes.NewBuffer(b)); err != nil {
-		return nil, err
-	}
-	return &wire.BARTID{
-		Type: wire.BARTTypesBuddyIcon,
-		BARTInfo: wire.BARTInfo{
-			Flags: bartInfo.Flags,
-			Hash:  bartInfo.Hash,
-		},
-	}, nil
+	defer rows.Close()
 
+	var bartIDs []wire.BARTID
+	seen := make(map[uint16]bool)
+	for rows.Next() {
+		var name string
+		var attrs []byte
+		if err := rows.Scan(&name, &attrs); err != nil {
+			return nil, err
+		}
+		bartType, err := strconv.ParseUint(name, 0, 16)
+		if err != nil || seen[uint16(bartType)] {
+			continue
+		}
+		var tlvs wire.TLVLBlock
+		if err := wire.UnmarshalBE(&tlvs, bytes.NewBuffer(attrs)); err != nil {
+			continue
+		}
+		b, hasBuf := tlvs.Bytes(wire.FeedbagAttributesBartInfo)
+		if !hasBuf {
+			continue
+		}
+		var bartInfo wire.BARTInfo
+		if err := wire.UnmarshalBE(&bartInfo, bytes.NewBuffer(b)); err != nil {
+			continue
+		}
+		seen[uint16(bartType)] = true
+		bartIDs = append(bartIDs, wire.BARTID{Type: uint16(bartType), BARTInfo: bartInfo})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	slices.SortFunc(bartIDs, func(a, b wire.BARTID) int {
+		return cmp.Compare(a.Type, b.Type)
+	})
+	return bartIDs, nil
 }
 
 func (f SQLiteUserStore) SetKeywords(ctx context.Context, screenName IdentScreenName, keywords [5]string) error {

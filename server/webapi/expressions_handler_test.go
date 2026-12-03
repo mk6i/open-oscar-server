@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
@@ -21,12 +22,12 @@ import (
 // for the clear-icon hash; distinct from iconGIF so tests can tell them apart.
 var blankIconGIF = []byte{0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0xff}
 
-// newExpressionsHandler builds a handler whose target user has the given icon,
-// or no icon when id is nil. Its BART mock mirrors the real service: the
+// newExpressionsHandler builds a handler whose target user has the given BART
+// items, or no icon when ids is nil. Its BART mock mirrors the real service: the
 // clear-icon hash resolves to the blank placeholder, any other hash to iconGIF.
-func newExpressionsHandler(t *testing.T, id *wire.BARTID) *ExpressionsHandler {
+func newExpressionsHandler(t *testing.T, ids []wire.BARTID) *ExpressionsHandler {
 	iconRetriever := newMockBuddyIconRetriever(t)
-	iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, mock.Anything).Return(id, nil).Maybe()
+	iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, mock.Anything).Return(ids, nil).Maybe()
 
 	bartService := newMockBARTService(t)
 	bartService.EXPECT().RetrieveItem(mock.Anything, mock.Anything,
@@ -43,7 +44,7 @@ func newExpressionsHandler(t *testing.T, id *wire.BARTID) *ExpressionsHandler {
 }
 
 func TestExpressionsHandler_Get_ServesIconBytes(t *testing.T) {
-	h := newExpressionsHandler(t, bartID([]byte{0xde, 0xad}))
+	h := newExpressionsHandler(t, regularIcon([]byte{0xde, 0xad}))
 
 	r := httptest.NewRequest(http.MethodGet, "/expressions/get?t=mikekelly&type=buddyIcon&bartId=dead", nil)
 	w := httptest.NewRecorder()
@@ -59,7 +60,7 @@ func TestExpressionsHandler_Get_ServesIconBytes(t *testing.T) {
 func TestExpressionsHandler_Get_IconWithoutHashIsNotCached(t *testing.T) {
 	// Without a hash the URL keeps resolving to whatever the current icon is, so
 	// caching it would pin a stale image.
-	h := newExpressionsHandler(t, bartID([]byte{0xde, 0xad}))
+	h := newExpressionsHandler(t, regularIcon([]byte{0xde, 0xad}))
 
 	r := httptest.NewRequest(http.MethodGet, "/expressions/get?t=mikekelly&type=buddyIcon", nil)
 	w := httptest.NewRecorder()
@@ -89,8 +90,8 @@ func TestExpressionsHandler_Get_BartIdServesRequestedHash(t *testing.T) {
 	// serve A's bytes and cache immutably — otherwise a cached URL could later
 	// resolve to a different image.
 	iconRetriever := newMockBuddyIconRetriever(t)
-	iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, mock.Anything).
-		Return(bartID([]byte{0xbb}), nil).Maybe()
+	iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, mock.Anything).
+		Return(regularIcon([]byte{0xbb}), nil).Maybe()
 
 	bytesA := []byte{0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0xa1}
 	bartService := newMockBARTService(t)
@@ -117,8 +118,8 @@ func TestExpressionsHandler_Get_BartIdServesRequestedHash(t *testing.T) {
 
 func TestExpressionsHandler_Get_UnknownBartIdNotFound(t *testing.T) {
 	iconRetriever := newMockBuddyIconRetriever(t)
-	iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, mock.Anything).
-		Return(bartID([]byte{0xbb}), nil).Maybe()
+	iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, mock.Anything).
+		Return(regularIcon([]byte{0xbb}), nil).Maybe()
 
 	// An empty reply means the hash is not stored.
 	bartService := newMockBARTService(t)
@@ -140,7 +141,7 @@ func TestExpressionsHandler_Get_UnknownBartIdNotFound(t *testing.T) {
 
 func TestExpressionsHandler_Get_ListsBigBuddyIcon(t *testing.T) {
 	// This is the shape the client scans for its large icon rendering.
-	h := newExpressionsHandler(t, bartID([]byte{0xde, 0xad}))
+	h := newExpressionsHandler(t, regularIcon([]byte{0xde, 0xad}))
 
 	r := httptest.NewRequest(http.MethodGet, "/expressions/get?t=mikekelly", nil)
 	r.Host = "api.example.com"
@@ -182,7 +183,7 @@ func TestExpressionsHandler_Get_ListsNothingWithoutIcon(t *testing.T) {
 }
 
 func TestExpressionsHandler_Get_Redirect(t *testing.T) {
-	h := newExpressionsHandler(t, bartID([]byte{0xde, 0xad}))
+	h := newExpressionsHandler(t, regularIcon([]byte{0xde, 0xad}))
 
 	r := httptest.NewRequest(http.MethodGet, "/expressions/get?t=mikekelly&f=redirect", nil)
 	r.Host = "api.example.com"
@@ -376,40 +377,202 @@ func TestExpressionsHandler_Upload_RejectsBadRequests(t *testing.T) {
 	}
 }
 
+func TestExpressionsHandler_Upload_MapsTypeToBARTType(t *testing.T) {
+	cases := []struct {
+		uploadType string
+		bartType   uint16
+		itemName   string
+		idPrefix   string
+	}{
+		{uploadType: "buddyIcon", bartType: wire.BARTTypesBuddyIcon, itemName: "1", idPrefix: "0001"},
+		{uploadType: "bigBuddyIcon", bartType: wire.BARTTypesBuddyIconBig, itemName: "12", idPrefix: "000c"},
+		{uploadType: "largeBuddyIcon", bartType: wire.BARTTypesBuddyIconBig, itemName: "12", idPrefix: "000c"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.uploadType, func(t *testing.T) {
+			image := []byte{0xff, 0xd8, 0xff}
+			uploader := newMockBARTService(t)
+			uploader.EXPECT().UpsertItem(mock.Anything, mock.Anything, mock.Anything,
+				wire.SNAC_0x10_0x02_BARTUploadQuery{Type: tc.bartType, Data: image},
+			).Return(wire.SNACMessage{
+				Body: wire.SNAC_0x10_0x03_BARTUploadReply{
+					Code: wire.BARTReplyCodesSuccess,
+					ID:   wire.BARTID{Type: tc.bartType, BARTInfo: wire.BARTInfo{Hash: []byte{0xab}}},
+				},
+			}, nil).Once()
+
+			fs := newMockFeedbagService(t)
+			fs.EXPECT().Query(mock.Anything, mock.Anything, mock.Anything).
+				Return(wire.SNACMessage{Body: wire.SNAC_0x13_0x06_FeedbagReply{}}, nil).Once()
+			var upserted []wire.FeedbagItem
+			fs.EXPECT().UpsertItem(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				Run(func(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, items []wire.FeedbagItem) {
+					upserted = items
+				}).Return((*wire.SNACMessage)(nil), nil).Once()
+
+			h := NewExpressionsHandler(BuddyIconSource{Logger: slog.Default()}, uploader, fs, slog.Default())
+			req := httptest.NewRequest(http.MethodPost,
+				"/expressions/upload?f=json&type="+tc.uploadType, bytes.NewReader(image))
+			rr := httptest.NewRecorder()
+			h.Upload(rr, req, newUploadSession())
+
+			assert.Equal(t, http.StatusOK, rr.Code)
+			assert.Contains(t, rr.Body.String(), `"id":"`+tc.idPrefix+`ab"`)
+			require.Len(t, upserted, 1)
+			assert.Equal(t, tc.itemName, upserted[0].Name)
+		})
+	}
+}
+
+func TestExpressionsHandler_Upload_RejectedImage(t *testing.T) {
+	cases := []struct {
+		name string
+		code uint8
+	}{
+		{name: "unsupported image", code: wire.BARTReplyCodesInvalid},
+		{name: "image over its size limit", code: wire.BARTReplyCodesTooBig},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			uploader := newMockBARTService(t)
+			uploader.EXPECT().UpsertItem(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				Return(wire.SNACMessage{
+					Body: wire.SNAC_0x10_0x03_BARTUploadReply{Code: tc.code},
+				}, nil).Once()
+			fs := newMockFeedbagService(t)
+
+			h := NewExpressionsHandler(BuddyIconSource{Logger: slog.Default()}, uploader, fs, slog.Default())
+			req := httptest.NewRequest(http.MethodPost,
+				"/expressions/upload?f=json&type=buddyIcon", bytes.NewReader([]byte{0x01}))
+			rr := httptest.NewRecorder()
+			h.Upload(rr, req, newUploadSession())
+
+			// a parameter error tells the client not to retry the upload
+			assert.Equal(t, http.StatusBadRequest, rr.Code)
+			var got struct {
+				Response struct {
+					StatusCode int `json:"statusCode"`
+				} `json:"response"`
+			}
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
+			assert.Equal(t, statusParameterError, got.Response.StatusCode)
+			// a rejected image is never published
+			fs.AssertNotCalled(t, "Query", mock.Anything, mock.Anything, mock.Anything)
+			fs.AssertNotCalled(t, "UpsertItem", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		})
+	}
+}
+
+func TestExpressionsHandler_Get_PrefersBigIcon(t *testing.T) {
+	ids := []wire.BARTID{
+		iconOfType(wire.BARTTypesBuddyIcon, []byte{0xaa}),
+		iconOfType(wire.BARTTypesBuddyIconBig, []byte{0xbb}),
+	}
+
+	t.Run("expressions list points at the big icon", func(t *testing.T) {
+		h := newExpressionsHandler(t, ids)
+		r := httptest.NewRequest(http.MethodGet, "/expressions/get?t=mikekelly", nil)
+		r.Host = "api.example.com"
+		w := httptest.NewRecorder()
+		h.Get(w, r)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		var got struct {
+			Response struct {
+				Data struct {
+					Expressions []Expression `json:"expressions"`
+				} `json:"data"`
+			} `json:"response"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		assert.Equal(t, []Expression{{
+			Type: "bigBuddyIcon",
+			URL:  "http://api.example.com/expressions/get?t=mikekelly&type=buddyIcon&bartId=bb",
+		}}, got.Response.Data.Expressions)
+	})
+
+	t.Run("redirect points at the big icon", func(t *testing.T) {
+		h := newExpressionsHandler(t, ids)
+		r := httptest.NewRequest(http.MethodGet, "/expressions/get?t=mikekelly&f=redirect", nil)
+		r.Host = "api.example.com"
+		w := httptest.NewRecorder()
+		h.Get(w, r)
+
+		assert.Equal(t, http.StatusFound, w.Code)
+		assert.Equal(t,
+			"http://api.example.com/expressions/get?t=mikekelly&type=buddyIcon&bartId=bb",
+			w.Header().Get("Location"))
+	})
+
+	for _, iconType := range []string{"buddyIcon", "bigBuddyIcon"} {
+		t.Run("type="+iconType+" without a bartId serves the big icon", func(t *testing.T) {
+			iconRetriever := newMockBuddyIconRetriever(t)
+			iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, mock.Anything).Return(ids, nil).Once()
+
+			bigBytes := []byte{0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0xbb}
+			bartService := newMockBARTService(t)
+			bartService.EXPECT().RetrieveItem(mock.Anything, mock.Anything,
+				mock.MatchedBy(func(q wire.SNAC_0x10_0x04_BARTDownloadQuery) bool {
+					return bytes.Equal(q.Hash, []byte{0xbb})
+				})).
+				Return(wire.SNACMessage{Body: wire.SNAC_0x10_0x05_BARTDownloadReply{Data: bigBytes}}, nil).Once()
+
+			h := NewExpressionsHandler(BuddyIconSource{
+				IconRetriever: iconRetriever,
+				BARTService:   bartService,
+				Logger:        slog.Default(),
+			}, nil, nil, slog.Default())
+			r := httptest.NewRequest(http.MethodGet, "/expressions/get?t=mikekelly&type="+iconType, nil)
+			w := httptest.NewRecorder()
+			h.Get(w, r)
+
+			assert.Equal(t, http.StatusOK, w.Code)
+			assert.Equal(t, bigBytes, w.Body.Bytes())
+		})
+	}
+}
+
 // iconGIF stands in for buddy icon image bytes.
 var iconGIF = []byte{0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00}
 
-func bartID(hash []byte) *wire.BARTID {
-	return &wire.BARTID{
-		Type:     wire.BARTTypesBuddyIcon,
+// iconOfType returns a buddy icon BART item of the given type.
+func iconOfType(bartType uint16, hash []byte) wire.BARTID {
+	return wire.BARTID{
+		Type:     bartType,
 		BARTInfo: wire.BARTInfo{Flags: wire.BARTFlagsCustom, Hash: hash},
 	}
+}
+
+// regularIcon returns the feedbag BART items of a user whose only icon is a
+// regular buddy icon with the given hash.
+func regularIcon(hash []byte) []wire.BARTID {
+	return []wire.BARTID{iconOfType(wire.BARTTypesBuddyIcon, hash)}
 }
 
 func TestBuddyIconSource_URL(t *testing.T) {
 	tests := []struct {
 		name    string
 		baseURL string
-		id      *wire.BARTID
+		ids     []wire.BARTID
 		idErr   error
 		want    string
 	}{
 		{
 			name:    "user with an icon gets a URL carrying the icon hash",
 			baseURL: "http://api.example.com",
-			id:      bartID([]byte{0xde, 0xad, 0xbe, 0xef}),
+			ids:     regularIcon([]byte{0xde, 0xad, 0xbe, 0xef}),
 			want:    "http://api.example.com/expressions/get?t=mikekelly&type=buddyIcon&bartId=deadbeef",
 		},
 		{
 			name:    "user without an icon gets no URL",
 			baseURL: "http://api.example.com",
-			id:      nil,
+			ids:     nil,
 			want:    "",
 		},
 		{
 			name:    "a cleared icon is not published",
 			baseURL: "http://api.example.com",
-			id:      bartID(wire.ClearIconHash()),
+			ids:     regularIcon(wire.ClearIconHash()),
 			want:    "",
 		},
 		{
@@ -423,8 +586,8 @@ func TestBuddyIconSource_URL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			iconRetriever := newMockBuddyIconRetriever(t)
-			iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, state.NewIdentScreenName("mikekelly")).
-				Return(tt.id, tt.idErr).Once()
+			iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, state.NewIdentScreenName("mikekelly")).
+				Return(tt.ids, tt.idErr).Once()
 
 			s := BuddyIconSource{IconRetriever: iconRetriever, Logger: slog.Default()}
 			got := s.URL(context.Background(), tt.baseURL, state.NewIdentScreenName("mikekelly"))
@@ -443,15 +606,15 @@ func TestBuddyIconSource_URL_NoBaseURLSkipsLookup(t *testing.T) {
 	got := s.URL(context.Background(), "", state.NewIdentScreenName("mikekelly"))
 
 	assert.Empty(t, got)
-	iconRetriever.AssertNotCalled(t, "BuddyIconMetadata", mock.Anything, mock.Anything)
+	iconRetriever.AssertNotCalled(t, "FeedbagBARTIDs", mock.Anything, mock.Anything)
 }
 
 func TestBuddyIconSource_URL_UsesNormalizedScreenName(t *testing.T) {
 	// The URL targets the normalized screen name, which is what the endpoint
 	// resolves against and what the client keys users by.
 	iconRetriever := newMockBuddyIconRetriever(t)
-	iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, mock.Anything).
-		Return(bartID([]byte{0x01}), nil).Once()
+	iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, mock.Anything).
+		Return(regularIcon([]byte{0x01}), nil).Once()
 
 	s := BuddyIconSource{IconRetriever: iconRetriever, Logger: slog.Default()}
 	got := s.URL(context.Background(), "http://api.example.com", state.NewIdentScreenName("Mike Kelly"))
@@ -463,8 +626,8 @@ func TestBuddyIconSource_Image(t *testing.T) {
 	hash := []byte{0xde, 0xad}
 
 	iconRetriever := newMockBuddyIconRetriever(t)
-	iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, state.NewIdentScreenName("mikekelly")).
-		Return(bartID(hash), nil).Once()
+	iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, state.NewIdentScreenName("mikekelly")).
+		Return(regularIcon(hash), nil).Once()
 
 	// Image resolves the current hash from metadata, then downloads that exact
 	// hash. The download query is keyed by hash; flags are irrelevant to the
@@ -519,26 +682,26 @@ func TestBuddyIconSource_PublishedURL(t *testing.T) {
 	tests := []struct {
 		name    string
 		baseURL string
-		id      *wire.BARTID
+		ids     []wire.BARTID
 		idErr   error
 		want    string
 	}{
 		{
 			name:    "an icon yields a content-addressed URL",
 			baseURL: "http://api.example.com",
-			id:      bartID([]byte{0xde, 0xad, 0xbe, 0xef}),
+			ids:     regularIcon([]byte{0xde, 0xad, 0xbe, 0xef}),
 			want:    "http://api.example.com/expressions/get?t=mikekelly&type=buddyIcon&bartId=deadbeef",
 		},
 		{
 			name:    "no icon still yields a hash-less placeholder URL",
 			baseURL: "http://api.example.com",
-			id:      nil,
+			ids:     nil,
 			want:    "http://api.example.com/expressions/get?t=mikekelly&type=buddyIcon",
 		},
 		{
 			name:    "a cleared icon yields the placeholder URL",
 			baseURL: "http://api.example.com",
-			id:      bartID(wire.ClearIconHash()),
+			ids:     regularIcon(wire.ClearIconHash()),
 			want:    "http://api.example.com/expressions/get?t=mikekelly&type=buddyIcon",
 		},
 		{
@@ -550,7 +713,7 @@ func TestBuddyIconSource_PublishedURL(t *testing.T) {
 		{
 			name:    "no base URL yields no URL",
 			baseURL: "",
-			id:      bartID([]byte{0x01}),
+			ids:     regularIcon([]byte{0x01}),
 			want:    "",
 		},
 	}
@@ -558,8 +721,8 @@ func TestBuddyIconSource_PublishedURL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			iconRetriever := newMockBuddyIconRetriever(t)
-			iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, state.NewIdentScreenName("mikekelly")).
-				Return(tt.id, tt.idErr).Maybe()
+			iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, state.NewIdentScreenName("mikekelly")).
+				Return(tt.ids, tt.idErr).Maybe()
 
 			s := BuddyIconSource{IconRetriever: iconRetriever, Logger: slog.Default()}
 			got := s.PublishedURL(context.Background(), tt.baseURL, state.NewIdentScreenName("mikekelly"))
@@ -571,7 +734,7 @@ func TestBuddyIconSource_PublishedURL(t *testing.T) {
 
 func TestBuddyIconSource_Image_NoIcon(t *testing.T) {
 	iconRetriever := newMockBuddyIconRetriever(t)
-	iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, mock.Anything).Return(nil, nil).Once()
+	iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, mock.Anything).Return(nil, nil).Once()
 
 	bartService := newMockBARTService(t)
 
@@ -607,8 +770,8 @@ func TestBuddyIconSource_URLForHash(t *testing.T) {
 
 func TestBuddyIconSource_Image_RetrieveFails(t *testing.T) {
 	iconRetriever := newMockBuddyIconRetriever(t)
-	iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, mock.Anything).
-		Return(bartID([]byte{0x01}), nil).Once()
+	iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, mock.Anything).
+		Return(regularIcon([]byte{0x01}), nil).Once()
 
 	bartService := newMockBARTService(t)
 	bartService.EXPECT().RetrieveItem(mock.Anything, mock.Anything, mock.Anything).

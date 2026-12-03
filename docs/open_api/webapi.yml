@@ -895,6 +895,9 @@ paths:
           expressions. This server publishes a single icon per user, offered as
           `bigBuddyIcon`.
 
+        Without a `bartId`, every shape resolves to the same icon: the user's big buddy
+        icon if they have one, otherwise their regular icon, otherwise their small icon.
+
         The endpoint is unauthenticated: the `buddyIcon` URLs it serves are published to
         clients and loaded as plain `<img>` sources, which carry neither an `aimsid` nor an
         API key. Buddy icons are public assets.
@@ -1056,7 +1059,11 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/ExpressionType'
-          description: 'The type of expression being uploaded. This server accepts buddyIcon and bigBuddyIcon.'
+          description: |-
+            The type of expression being uploaded. This server accepts `buddyIcon`, stored
+            as a regular buddy icon (at most 64x64 pixels and 7 KB), and `bigBuddyIcon` or
+            `largeBuddyIcon`, stored as a big buddy icon (at most 1024x1024 pixels and 64 KB).
+            Icons must be GIF, JPEG, BMP, or PNG images.
       requestBody:
         required: true
         description: The raw image bytes.
@@ -1090,8 +1097,10 @@ paths:
         '400':
           description: |-
             The envelope carries a `statusCode` of `460` when the `type` parameter is
-            missing, and `462` when it names an unsupported type or the body is empty or
-            larger than 64 KB. Also returned when no `aimsid` or `k` is supplied at all.
+            missing, and `462` when it names an unsupported type, the body is empty or
+            larger than 64 KB, or the image is not a supported format or exceeds the size
+            or dimension limits for its type. Also returned when no `aimsid` or `k` is
+            supplied at all.
         '401':
           description: Authorization required - the session named by `aimsid` is invalid or expired.
         '500':
@@ -2289,6 +2298,7 @@ components:
         - miniIcon
         - buddyIcon
         - bigBuddyIcon
+        - largeBuddyIcon
         - arriveSound
         - departSound
         - imSound

@@ -239,14 +239,14 @@ type keywordsByCategoryParams []struct {
 // feedBagRetrieverParams is a helper struct that contains mock parameters for
 // FeedBagRetriever methods
 type feedBagRetrieverParams struct {
-	buddyIconMetadataParams
+	feedbagBARTIDsParams
 }
 
-// buddyIconMetadataParams is the list of parameters passed at the mock
-// FeedBagRetriever.BuddyIconMetadataParams call site
-type buddyIconMetadataParams []struct {
+// feedbagBARTIDsParams is the list of parameters passed at the mock
+// FeedBagRetriever.FeedbagBARTIDs call site
+type feedbagBARTIDsParams []struct {
 	screenName state.IdentScreenName
-	result     *wire.BARTID
+	result     []wire.BARTID
 	err        error
 }
 

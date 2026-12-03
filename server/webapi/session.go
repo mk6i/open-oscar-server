@@ -739,15 +739,14 @@ func bartIDs(info wire.TLVUserInfo) []wire.BARTID {
 	return ids
 }
 
-// buddyIconHash returns the buddy icon hash carried in a user info block, or nil
-// when it carries none.
+// buddyIconHash returns the hash of the buddy icon wire.PreferredBuddyIcon picks from
+// a user info block, or nil when it carries none.
 func buddyIconHash(info wire.TLVUserInfo) []byte {
-	for _, id := range bartIDs(info) {
-		if id.IsBuddyIcon() {
-			return id.Hash
-		}
+	id, hasIcon := wire.PreferredBuddyIcon(bartIDs(info))
+	if !hasIcon {
+		return nil
 	}
-	return nil
+	return id.Hash
 }
 
 // userStatusMsg returns the status message carried in a user info block, or ""
@@ -767,7 +766,7 @@ func userStatusMsg(info wire.TLVUserInfo) string {
 
 // sessionStatusMsg returns the status message a session currently advertises.
 func sessionStatusMsg(instance *state.SessionInstance) string {
-	status, _ := instance.Session().Status()
+	status, _ := instance.Session().BARTItem(wire.BARTTypesStatusStr)
 	msg, err := status.StatusText()
 	if err != nil {
 		return ""

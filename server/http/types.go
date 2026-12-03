@@ -108,9 +108,9 @@ type DirectoryManager interface {
 
 // FeedBagRetriever defines methods for retrieving buddy list metadata.
 type FeedBagRetriever interface {
-	// BuddyIconMetadata retrieves a user's buddy icon metadata. It returns nil
-	// if the user does not have a buddy icon.
-	BuddyIconMetadata(ctx context.Context, screenName state.IdentScreenName) (*wire.BARTID, error)
+	// FeedbagBARTIDs returns the BART items referenced by a user's feedbag, at
+	// most one per type, in ascending type order.
+	FeedbagBARTIDs(ctx context.Context, screenName state.IdentScreenName) ([]wire.BARTID, error)
 }
 
 // FeedbagManager defines methods for managing feedbag (buddy list) entries.

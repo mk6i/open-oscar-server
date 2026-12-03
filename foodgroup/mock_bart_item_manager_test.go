@@ -116,74 +116,6 @@ func (_c *mockBARTItemManager_BARTItem_Call) RunAndReturn(run func(ctx context.C
 	return _c
 }
 
-// BuddyIconMetadata provides a mock function for the type mockBARTItemManager
-func (_mock *mockBARTItemManager) BuddyIconMetadata(ctx context.Context, screenName state.IdentScreenName) (*wire.BARTID, error) {
-	ret := _mock.Called(ctx, screenName)
-
-	if len(ret) == 0 {
-		panic("no return value specified for BuddyIconMetadata")
-	}
-
-	var r0 *wire.BARTID
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName) (*wire.BARTID, error)); ok {
-		return returnFunc(ctx, screenName)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName) *wire.BARTID); ok {
-		r0 = returnFunc(ctx, screenName)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*wire.BARTID)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, state.IdentScreenName) error); ok {
-		r1 = returnFunc(ctx, screenName)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// mockBARTItemManager_BuddyIconMetadata_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BuddyIconMetadata'
-type mockBARTItemManager_BuddyIconMetadata_Call struct {
-	*mock.Call
-}
-
-// BuddyIconMetadata is a helper method to define mock.On call
-//   - ctx context.Context
-//   - screenName state.IdentScreenName
-func (_e *mockBARTItemManager_Expecter) BuddyIconMetadata(ctx any, screenName any) *mockBARTItemManager_BuddyIconMetadata_Call {
-	return &mockBARTItemManager_BuddyIconMetadata_Call{Call: _e.mock.On("BuddyIconMetadata", ctx, screenName)}
-}
-
-func (_c *mockBARTItemManager_BuddyIconMetadata_Call) Run(run func(ctx context.Context, screenName state.IdentScreenName)) *mockBARTItemManager_BuddyIconMetadata_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 state.IdentScreenName
-		if args[1] != nil {
-			arg1 = args[1].(state.IdentScreenName)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *mockBARTItemManager_BuddyIconMetadata_Call) Return(bARTID *wire.BARTID, err error) *mockBARTItemManager_BuddyIconMetadata_Call {
-	_c.Call.Return(bARTID, err)
-	return _c
-}
-
-func (_c *mockBARTItemManager_BuddyIconMetadata_Call) RunAndReturn(run func(ctx context.Context, screenName state.IdentScreenName) (*wire.BARTID, error)) *mockBARTItemManager_BuddyIconMetadata_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // DeleteBARTItem provides a mock function for the type mockBARTItemManager
 func (_mock *mockBARTItemManager) DeleteBARTItem(ctx context.Context, hash []byte) error {
 	ret := _mock.Called(ctx, hash)
@@ -237,6 +169,74 @@ func (_c *mockBARTItemManager_DeleteBARTItem_Call) Return(err error) *mockBARTIt
 }
 
 func (_c *mockBARTItemManager_DeleteBARTItem_Call) RunAndReturn(run func(ctx context.Context, hash []byte) error) *mockBARTItemManager_DeleteBARTItem_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// FeedbagBARTIDs provides a mock function for the type mockBARTItemManager
+func (_mock *mockBARTItemManager) FeedbagBARTIDs(ctx context.Context, screenName state.IdentScreenName) ([]wire.BARTID, error) {
+	ret := _mock.Called(ctx, screenName)
+
+	if len(ret) == 0 {
+		panic("no return value specified for FeedbagBARTIDs")
+	}
+
+	var r0 []wire.BARTID
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName) ([]wire.BARTID, error)); ok {
+		return returnFunc(ctx, screenName)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName) []wire.BARTID); ok {
+		r0 = returnFunc(ctx, screenName)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]wire.BARTID)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, state.IdentScreenName) error); ok {
+		r1 = returnFunc(ctx, screenName)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockBARTItemManager_FeedbagBARTIDs_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FeedbagBARTIDs'
+type mockBARTItemManager_FeedbagBARTIDs_Call struct {
+	*mock.Call
+}
+
+// FeedbagBARTIDs is a helper method to define mock.On call
+//   - ctx context.Context
+//   - screenName state.IdentScreenName
+func (_e *mockBARTItemManager_Expecter) FeedbagBARTIDs(ctx any, screenName any) *mockBARTItemManager_FeedbagBARTIDs_Call {
+	return &mockBARTItemManager_FeedbagBARTIDs_Call{Call: _e.mock.On("FeedbagBARTIDs", ctx, screenName)}
+}
+
+func (_c *mockBARTItemManager_FeedbagBARTIDs_Call) Run(run func(ctx context.Context, screenName state.IdentScreenName)) *mockBARTItemManager_FeedbagBARTIDs_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.IdentScreenName
+		if args[1] != nil {
+			arg1 = args[1].(state.IdentScreenName)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *mockBARTItemManager_FeedbagBARTIDs_Call) Return(bARTIDs []wire.BARTID, err error) *mockBARTItemManager_FeedbagBARTIDs_Call {
+	_c.Call.Return(bARTIDs, err)
+	return _c
+}
+
+func (_c *mockBARTItemManager_FeedbagBARTIDs_Call) RunAndReturn(run func(ctx context.Context, screenName state.IdentScreenName) ([]wire.BARTID, error)) *mockBARTItemManager_FeedbagBARTIDs_Call {
 	_c.Call.Return(run)
 	return _c
 }

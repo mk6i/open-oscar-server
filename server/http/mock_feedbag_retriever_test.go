@@ -48,24 +48,24 @@ func (_m *mockFeedBagRetriever) EXPECT() *mockFeedBagRetriever_Expecter {
 	return &mockFeedBagRetriever_Expecter{mock: &_m.Mock}
 }
 
-// BuddyIconMetadata provides a mock function for the type mockFeedBagRetriever
-func (_mock *mockFeedBagRetriever) BuddyIconMetadata(ctx context.Context, screenName state.IdentScreenName) (*wire.BARTID, error) {
+// FeedbagBARTIDs provides a mock function for the type mockFeedBagRetriever
+func (_mock *mockFeedBagRetriever) FeedbagBARTIDs(ctx context.Context, screenName state.IdentScreenName) ([]wire.BARTID, error) {
 	ret := _mock.Called(ctx, screenName)
 
 	if len(ret) == 0 {
-		panic("no return value specified for BuddyIconMetadata")
+		panic("no return value specified for FeedbagBARTIDs")
 	}
 
-	var r0 *wire.BARTID
+	var r0 []wire.BARTID
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName) (*wire.BARTID, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName) ([]wire.BARTID, error)); ok {
 		return returnFunc(ctx, screenName)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName) *wire.BARTID); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName) []wire.BARTID); ok {
 		r0 = returnFunc(ctx, screenName)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*wire.BARTID)
+			r0 = ret.Get(0).([]wire.BARTID)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, state.IdentScreenName) error); ok {
@@ -76,19 +76,19 @@ func (_mock *mockFeedBagRetriever) BuddyIconMetadata(ctx context.Context, screen
 	return r0, r1
 }
 
-// mockFeedBagRetriever_BuddyIconMetadata_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BuddyIconMetadata'
-type mockFeedBagRetriever_BuddyIconMetadata_Call struct {
+// mockFeedBagRetriever_FeedbagBARTIDs_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FeedbagBARTIDs'
+type mockFeedBagRetriever_FeedbagBARTIDs_Call struct {
 	*mock.Call
 }
 
-// BuddyIconMetadata is a helper method to define mock.On call
+// FeedbagBARTIDs is a helper method to define mock.On call
 //   - ctx context.Context
 //   - screenName state.IdentScreenName
-func (_e *mockFeedBagRetriever_Expecter) BuddyIconMetadata(ctx any, screenName any) *mockFeedBagRetriever_BuddyIconMetadata_Call {
-	return &mockFeedBagRetriever_BuddyIconMetadata_Call{Call: _e.mock.On("BuddyIconMetadata", ctx, screenName)}
+func (_e *mockFeedBagRetriever_Expecter) FeedbagBARTIDs(ctx any, screenName any) *mockFeedBagRetriever_FeedbagBARTIDs_Call {
+	return &mockFeedBagRetriever_FeedbagBARTIDs_Call{Call: _e.mock.On("FeedbagBARTIDs", ctx, screenName)}
 }
 
-func (_c *mockFeedBagRetriever_BuddyIconMetadata_Call) Run(run func(ctx context.Context, screenName state.IdentScreenName)) *mockFeedBagRetriever_BuddyIconMetadata_Call {
+func (_c *mockFeedBagRetriever_FeedbagBARTIDs_Call) Run(run func(ctx context.Context, screenName state.IdentScreenName)) *mockFeedBagRetriever_FeedbagBARTIDs_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -106,12 +106,12 @@ func (_c *mockFeedBagRetriever_BuddyIconMetadata_Call) Run(run func(ctx context.
 	return _c
 }
 
-func (_c *mockFeedBagRetriever_BuddyIconMetadata_Call) Return(bARTID *wire.BARTID, err error) *mockFeedBagRetriever_BuddyIconMetadata_Call {
-	_c.Call.Return(bARTID, err)
+func (_c *mockFeedBagRetriever_FeedbagBARTIDs_Call) Return(bARTIDs []wire.BARTID, err error) *mockFeedBagRetriever_FeedbagBARTIDs_Call {
+	_c.Call.Return(bARTIDs, err)
 	return _c
 }
 
-func (_c *mockFeedBagRetriever_BuddyIconMetadata_Call) RunAndReturn(run func(ctx context.Context, screenName state.IdentScreenName) (*wire.BARTID, error)) *mockFeedBagRetriever_BuddyIconMetadata_Call {
+func (_c *mockFeedBagRetriever_FeedbagBARTIDs_Call) RunAndReturn(run func(ctx context.Context, screenName state.IdentScreenName) ([]wire.BARTID, error)) *mockFeedBagRetriever_FeedbagBARTIDs_Call {
 	_c.Call.Return(run)
 	return _c
 }

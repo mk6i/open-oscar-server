@@ -1846,7 +1846,7 @@ func TestOServiceService_SetUserInfoFields(t *testing.T) {
 				},
 			},
 			checkSession: func(t *testing.T, session *state.Session) {
-				status, hasStatus := session.Status()
+				status, hasStatus := session.BARTItem(wire.BARTTypesStatusStr)
 				assert.True(t, hasStatus)
 				assert.Equal(t, "out to lunch", statusMsgOf(t, status))
 				instance := session.Instances()[0]
@@ -1860,7 +1860,7 @@ func TestOServiceService_SetUserInfoFields(t *testing.T) {
 			// riding in the BART TLV: a client drops the status it shows for a buddy
 			// only when it is sent an empty one.
 			name:     "clear status message",
-			instance: newTestInstance("me", sessOptSignonComplete, sessOptStatus(newTestStatusBARTID(t, "old"))),
+			instance: newTestInstance("me", sessOptSignonComplete, sessOptBARTItem(newTestStatusBARTID(t, "old"))),
 			inputSNAC: wire.SNACMessage{
 				Frame: wire.SNACFrame{
 					RequestID: 1234,
@@ -1907,7 +1907,7 @@ func TestOServiceService_SetUserInfoFields(t *testing.T) {
 				},
 			},
 			checkSession: func(t *testing.T, session *state.Session) {
-				status, hasStatus := session.Status()
+				status, hasStatus := session.BARTItem(wire.BARTTypesStatusStr)
 				assert.True(t, hasStatus)
 				assert.Empty(t, statusMsgOf(t, status))
 			},
@@ -1957,7 +1957,7 @@ func TestOServiceService_SetUserInfoFields(t *testing.T) {
 				},
 			},
 			checkSession: func(t *testing.T, session *state.Session) {
-				status, hasStatus := session.Status()
+				status, hasStatus := session.BARTItem(wire.BARTTypesStatusStr)
 				assert.True(t, hasStatus)
 				assert.Equal(t, "on a call", statusMsgOf(t, status))
 			},
@@ -2010,9 +2010,11 @@ func TestOServiceService_SetUserInfoFields(t *testing.T) {
 				},
 			},
 			checkSession: func(t *testing.T, session *state.Session) {
-				status, hasStatus := session.Status()
+				status, hasStatus := session.BARTItem(wire.BARTTypesStatusStr)
 				assert.True(t, hasStatus)
 				assert.Equal(t, "on a call", statusMsgOf(t, status))
+				_, hasIcon := session.BARTItem(wire.BARTTypesBuddyIcon)
+				assert.False(t, hasIcon)
 			},
 		},
 		{
@@ -2051,8 +2053,7 @@ func TestOServiceService_SetUserInfoFields(t *testing.T) {
 				},
 			},
 			checkSession: func(t *testing.T, session *state.Session) {
-				_, hasStatus := session.Status()
-				assert.False(t, hasStatus)
+				assert.Empty(t, session.BARTItems())
 			},
 		},
 		{
@@ -2072,7 +2073,7 @@ func TestOServiceService_SetUserInfoFields(t *testing.T) {
 			},
 			expectErr: io.ErrUnexpectedEOF,
 			checkSession: func(t *testing.T, session *state.Session) {
-				_, hasStatus := session.Status()
+				_, hasStatus := session.BARTItem(wire.BARTTypesStatusStr)
 				assert.False(t, hasStatus)
 			},
 		},
@@ -3178,7 +3179,7 @@ func TestOServiceService_UserInfoQuery_UserInfoBlocks(t *testing.T) {
 		}
 		session := newTestInstance("me",
 			sessOptSetFoodGroupVersion(wire.OService, 4),
-			sessOptBuddyIcon(icon),
+			sessOptBARTItem(icon),
 			sessOptProfile(state.UserProfile{UpdateTime: profileUpdated}))
 		session.Session().AddInstance()
 
@@ -3205,8 +3206,8 @@ func TestOServiceService_UserInfoQuery_UserInfoBlocks(t *testing.T) {
 		status := newTestStatusBARTID(t, "at lunch")
 		session := newTestInstance("me",
 			sessOptSetFoodGroupVersion(wire.OService, 4),
-			sessOptBuddyIcon(icon),
-			sessOptStatus(status))
+			sessOptBARTItem(icon),
+			sessOptBARTItem(status))
 
 		got := userInfoBlocks(session)
 
@@ -3228,7 +3229,7 @@ func TestOServiceService_UserInfoQuery_UserInfoBlocks(t *testing.T) {
 		status := newTestStatusBARTID(t, "at lunch")
 		session := newTestInstance("me",
 			sessOptSetFoodGroupVersion(wire.OService, 4),
-			sessOptStatus(status))
+			sessOptBARTItem(status))
 
 		got := userInfoBlocks(session)
 
@@ -3241,21 +3242,27 @@ func TestOServiceService_UserInfoQuery_UserInfoBlocks(t *testing.T) {
 		require.Equal(t, status, gotID)
 	})
 
-	t.Run("does not add buddy icon when icon type is zero", func(t *testing.T) {
+	t.Run("sends a small buddy icon, whose BART type is zero", func(t *testing.T) {
+		smallIcon := wire.BARTID{
+			Type: wire.BARTTypesBuddyIconSmall,
+			BARTInfo: wire.BARTInfo{
+				Flags: 1,
+				Hash:  []byte{0x10, 0x20, 0x30},
+			},
+		}
 		session := newTestInstance("me",
 			sessOptSetFoodGroupVersion(wire.OService, 4),
-			sessOptBuddyIcon(wire.BARTID{
-				Type: 0,
-				BARTInfo: wire.BARTInfo{
-					Flags: 1,
-					Hash:  []byte{0x10, 0x20, 0x30},
-				},
-			}))
+			sessOptBARTItem(smallIcon))
 
 		got := userInfoBlocks(session)
 
 		require.Len(t, got.UserInfo, 2)
-		require.False(t, got.UserInfo[1].HasTag(wire.OServiceUserInfoBARTInfo))
+		b, hasBART := got.UserInfo[1].Bytes(wire.OServiceUserInfoBARTInfo)
+		require.True(t, hasBART)
+
+		var gotID wire.BARTID
+		require.NoError(t, wire.UnmarshalBE(&gotID, bytes.NewReader(b)))
+		require.Equal(t, smallIcon, gotID)
 	})
 }
 
@@ -4579,7 +4586,7 @@ func TestInstanceUserInfo(t *testing.T) {
 
 	t.Run("the buddy icon and status message are shared by every connection", func(t *testing.T) {
 		icon := wire.BARTID{Type: wire.BARTTypesBuddyIcon, BARTInfo: wire.BARTInfo{Hash: []byte{0xAA}}}
-		instance := newTestInstance("me", sessOptBuddyIcon(icon))
+		instance := newTestInstance("me", sessOptBARTItem(icon))
 		second := instance.Session().AddInstance()
 
 		first := instanceUserInfo(instance)
@@ -4587,45 +4594,6 @@ func TestInstanceUserInfo(t *testing.T) {
 		other := instanceUserInfo(second)
 		assert.True(t, other.HasTag(wire.OServiceUserInfoBARTInfo))
 	})
-}
-
-func TestSessionBARTIDs(t *testing.T) {
-	icon := wire.BARTID{Type: wire.BARTTypesBuddyIcon, BARTInfo: wire.BARTInfo{Hash: []byte{0xAA}}}
-	status := newTestStatusBARTID(t, "out to lunch")
-
-	tests := []struct {
-		name    string
-		options []func(*state.SessionInstance)
-		want    []wire.BARTID
-	}{
-		{
-			name: "neither",
-		},
-		{
-			name:    "icon only",
-			options: []func(*state.SessionInstance){sessOptBuddyIcon(icon)},
-			want:    []wire.BARTID{icon},
-		},
-		{
-			name:    "status message only",
-			options: []func(*state.SessionInstance){sessOptStatus(status)},
-			want:    []wire.BARTID{status},
-		},
-		{
-			// The icon comes first: a client that reads only the head of the list
-			// still finds it.
-			name:    "both",
-			options: []func(*state.SessionInstance){sessOptBuddyIcon(icon), sessOptStatus(status)},
-			want:    []wire.BARTID{icon, status},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			instance := newTestInstance("me", tt.options...)
-			assert.Equal(t, tt.want, sessionBARTIDs(instance.Session()))
-		})
-	}
 }
 
 func TestAppendExternalIP(t *testing.T) {

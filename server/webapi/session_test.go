@@ -960,6 +960,33 @@ func TestSession_PublishesBuddyIconOnPresence(t *testing.T) {
 		assert.Equal(t, "placeholder:mikekelly", lastPresence(sess).BuddyIcon)
 	})
 
+	t.Run("a small icon listed before the regular icon doesn't displace it", func(t *testing.T) {
+		sess := newSession()
+		arrivedBART(sess, "Mike Kelly", []wire.BARTID{
+			{Type: wire.BARTTypesBuddyIconSmall, BARTInfo: wire.BARTInfo{Hash: []byte{0x5a}}},
+			testIconBART,
+		})
+		assert.Equal(t, "icon:deadbeef", lastPresence(sess).BuddyIcon)
+	})
+
+	t.Run("a big icon is preferred over the regular icon", func(t *testing.T) {
+		sess := newSession()
+		arrivedBART(sess, "Mike Kelly", []wire.BARTID{
+			testIconBART,
+			{Type: wire.BARTTypesBuddyIconBig, BARTInfo: wire.BARTInfo{Hash: []byte{0xb1, 0x60}}},
+		})
+		assert.Equal(t, "icon:b160", lastPresence(sess).BuddyIcon)
+	})
+
+	t.Run("a cleared big icon falls back to the regular icon", func(t *testing.T) {
+		sess := newSession()
+		arrivedBART(sess, "Mike Kelly", []wire.BARTID{
+			testIconBART,
+			{Type: wire.BARTTypesBuddyIconBig, BARTInfo: wire.BARTInfo{Hash: wire.BlankGIFHash()}},
+		})
+		assert.Equal(t, "icon:deadbeef", lastPresence(sess).BuddyIcon)
+	})
+
 	t.Run("cleared icon yields a URL naming the sentinel hash", func(t *testing.T) {
 		sess := newSession()
 		arrived(sess, "Mike Kelly", wire.ClearIconHash())

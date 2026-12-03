@@ -18,7 +18,7 @@ import (
 // for tests that are not exercising icons.
 func newTestIconSource(t *testing.T) BuddyIconSource {
 	iconRetriever := newMockBuddyIconRetriever(t)
-	iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	iconRetriever.EXPECT().FeedbagBARTIDs(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 	return BuddyIconSource{
 		IconRetriever: iconRetriever,
 		BARTService:   newMockBARTService(t),

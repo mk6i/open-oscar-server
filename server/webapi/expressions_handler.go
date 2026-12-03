@@ -60,8 +60,10 @@ func NewExpressionsHandler(
 //     client renders it directly as an <img> source.
 //   - With no type it asks for the user's expressions as JSON, then scans the
 //     returned array for the entry typed bigBuddyIcon and uses its url to render
-//     hovercards and other large views. We have only one icon per user, so it is
-//     offered as both.
+//     hovercards and other large views.
+//
+// Both serve the icon wire.PreferredBuddyIcon picks, so the web client shows one
+// icon per user.
 func (h *ExpressionsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -167,8 +169,10 @@ func (h *ExpressionsHandler) Upload(w http.ResponseWriter, r *http.Request, sess
 
 	var bartType uint16
 	switch t := r.URL.Query().Get("type"); t {
-	case "buddyIcon", "bigBuddyIcon", "largeBuddyIcon":
+	case "buddyIcon":
 		bartType = wire.BARTTypesBuddyIcon
+	case "bigBuddyIcon", "largeBuddyIcon":
+		bartType = wire.BARTTypesBuddyIconBig
 	case "":
 		SendErrorDetail(w, r, http.StatusBadRequest, statusMissingParameter, 0,
 			"required parameter 'type' is missing")
@@ -211,9 +215,17 @@ func (h *ExpressionsHandler) Upload(w http.ResponseWriter, r *http.Request, sess
 		SendError(w, r, http.StatusInternalServerError, "failed to store expression")
 		return
 	}
-	if body.Code != wire.BARTReplyCodesSuccess {
-		h.Logger.ErrorContext(ctx, "BART store rejected upload", "code", body.Code)
-		SendError(w, r, http.StatusInternalServerError, "failed to store expression")
+	switch body.Code {
+	case wire.BARTReplyCodesSuccess:
+	case wire.BARTReplyCodesTooBig:
+		h.Logger.InfoContext(ctx, "rejected buddy icon over its size limit",
+			"type", bartType, "bytes", len(image))
+		SendErrorDetail(w, r, http.StatusBadRequest, statusParameterError, 0, "image too large")
+		return
+	default:
+		h.Logger.InfoContext(ctx, "rejected unsupported buddy icon",
+			"type", bartType, "code", body.Code)
+		SendErrorDetail(w, r, http.StatusBadRequest, statusParameterError, 0, "unsupported image")
 		return
 	}
 
@@ -405,15 +417,16 @@ func (s BuddyIconSource) ImageForHash(ctx context.Context, screenName state.Iden
 	return reply.Data, nil
 }
 
-// iconID looks up a user's buddy icon reference, translating "no icon" and
-// "icon cleared" into ErrNoBuddyIcon.
-func (s BuddyIconSource) iconID(ctx context.Context, screenName state.IdentScreenName) (*wire.BARTID, error) {
-	id, err := s.IconRetriever.BuddyIconMetadata(ctx, screenName)
+// iconID looks up the buddy icon reference web clients are shown for a user,
+// translating "no icon" and "icon cleared" into ErrNoBuddyIcon.
+func (s BuddyIconSource) iconID(ctx context.Context, screenName state.IdentScreenName) (wire.BARTID, error) {
+	bartIDs, err := s.IconRetriever.FeedbagBARTIDs(ctx, screenName)
 	if err != nil {
-		return nil, fmt.Errorf("BuddyIconMetadata: %w", err)
+		return wire.BARTID{}, fmt.Errorf("FeedbagBARTIDs: %w", err)
 	}
-	if id == nil || id.HasClearIconHash() || len(id.Hash) == 0 {
-		return nil, ErrNoBuddyIcon
+	id, hasIcon := wire.PreferredBuddyIcon(bartIDs)
+	if !hasIcon || id.HasClearedIcon() {
+		return wire.BARTID{}, ErrNoBuddyIcon
 	}
 	return id, nil
 }

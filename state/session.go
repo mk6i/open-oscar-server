@@ -1,6 +1,7 @@
 package state
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -80,11 +81,12 @@ type Session struct {
 	signonTime        time.Time
 
 	// User-level settings and profile (shared)
-	warning             uint16
-	warningCh           chan uint16
-	offlineMsgCount     int
-	chatRoomCookie      string
-	buddyIcon           wire.BARTID
+	warning         uint16
+	warningCh       chan uint16
+	offlineMsgCount int
+	chatRoomCookie  string
+	// bartItems holds at most one BART item per type, sorted by type.
+	bartItems           []wire.BARTID
 	typingEventsEnabled bool
 	// usesFeedbag is true after FeedbagService.Use completes this sign-on (server-side buddy list / SSI).
 	usesFeedbag bool
@@ -107,7 +109,6 @@ type Session struct {
 	closeCh chan struct{}
 	closed  bool
 	nowFn   func() time.Time
-	status  wire.BARTID
 }
 
 // NewSession creates a new Session for a user.
@@ -369,12 +370,55 @@ func (s *Session) AwayMessage() string {
 	return awayMsg
 }
 
-// Status returns the session's status message and reports whether one is set.
-func (s *Session) Status() (wire.BARTID, bool) {
+// BARTItem returns the session's BART item of the given type and reports
+// whether the session has one.
+func (s *Session) BARTItem(bartType uint16) (wire.BARTID, bool) {
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
-	status := s.status
-	return status, status.Type == wire.BARTTypesStatusStr
+	i, found := s.bartItemIndex(bartType)
+	if !found {
+		return wire.BARTID{}, false
+	}
+	return s.bartItems[i], true
+}
+
+// BARTItems returns a copy of the session's BART items in ascending type order.
+func (s *Session) BARTItems() []wire.BARTID {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	return slices.Clone(s.bartItems)
+}
+
+// SetBARTItem stores a BART item, replacing the session's item of the same
+// type.
+func (s *Session) SetBARTItem(item wire.BARTID) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	i, found := s.bartItemIndex(item.Type)
+	if found {
+		s.bartItems[i] = item
+		return
+	}
+	s.bartItems = slices.Insert(s.bartItems, i, item)
+}
+
+// RemoveBARTItem removes the session's BART item of the given type, if it has
+// one.
+func (s *Session) RemoveBARTItem(bartType uint16) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if i, found := s.bartItemIndex(bartType); found {
+		s.bartItems = slices.Delete(s.bartItems, i, i+1)
+	}
+}
+
+// bartItemIndex returns the position of the item of the given type in
+// bartItems, or where it would be inserted, and reports whether it exists. The
+// caller must hold the session mutex.
+func (s *Session) bartItemIndex(bartType uint16) (int, bool) {
+	return slices.BinarySearchFunc(s.bartItems, bartType, func(item wire.BARTID, t uint16) int {
+		return cmp.Compare(item.Type, t)
+	})
 }
 
 // Idle returns true if all instances are idle.
@@ -735,15 +779,6 @@ func (s *Session) AllUserStatusBitmask(flag uint32) bool {
 	return true
 }
 
-// BuddyIcon returns the session's buddy icon metadata and reports whether it
-// has been set.
-func (s *Session) BuddyIcon() (wire.BARTID, bool) {
-	s.mutex.RLock()
-	defer s.mutex.RUnlock()
-	icon := s.buddyIcon
-	return icon, icon.Type != 0
-}
-
 // Caps returns the union of all capability UUIDs from all instances in the session.
 func (s *Session) Caps() [][16]byte {
 	s.mutex.RLock()
@@ -816,20 +851,6 @@ func (s *Session) Profile() UserProfile {
 	}
 
 	return latest
-}
-
-// SetBuddyIcon stores the session's buddy icon metadata.
-func (s *Session) SetBuddyIcon(icon wire.BARTID) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	s.buddyIcon = icon
-}
-
-// SetStatus stores the session's status message.
-func (s *Session) SetStatus(status wire.BARTID) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	s.status = status
 }
 
 // SetChatRoomCookie sets the chat room cookie.
@@ -947,16 +968,7 @@ func (s *Session) userInfo() wire.TLVList {
 		tlvs.Append(wire.NewTLVBE(wire.OServiceUserInfoIdleTime, uint16(s.nowFn().Sub(mostRecentIdleTime).Minutes())))
 	}
 
-	var bartIDs []wire.BARTID
-
-	if icon, hasIcon := s.BuddyIcon(); hasIcon {
-		bartIDs = append(bartIDs, icon)
-	}
-	if status, hasStatus := s.Status(); hasStatus {
-		bartIDs = append(bartIDs, status)
-	}
-
-	if len(bartIDs) > 0 {
+	if bartIDs := s.BARTItems(); len(bartIDs) > 0 {
 		tlvs.Append(wire.NewTLVBE(wire.OServiceUserInfoBARTInfo, bartIDs))
 	}
 

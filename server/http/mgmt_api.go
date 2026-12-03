@@ -766,13 +766,14 @@ func getUserBuddyIconHandler(w http.ResponseWriter, r *http.Request, u UserManag
 		http.Error(w, "user not found", http.StatusNotFound)
 		return
 	}
-	iconRef, err := f.BuddyIconMetadata(r.Context(), screenName)
+	bartIDs, err := f.FeedbagBARTIDs(r.Context(), screenName)
 	if err != nil {
 		logger.Error("error retrieving buddy icon ref", "err", err.Error())
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	if iconRef == nil || iconRef.HasClearIconHash() {
+	iconRef, hasIcon := wire.PreferredBuddyIcon(bartIDs)
+	if !hasIcon || iconRef.HasClearedIcon() {
 		http.Error(w, "icon not found", http.StatusNotFound)
 		return
 	}

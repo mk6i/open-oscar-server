@@ -297,15 +297,15 @@ func (s OServiceService) SetUserInfoFields(ctx context.Context, instance *state.
 		if err := wire.UnmarshalBE(&ids, bytes.NewReader(b)); err != nil {
 			return err
 		}
+		// Only the status message is taken from here. Other BART items are set
+		// through the feedbag and the BART service.
 		for _, id := range ids {
 			if id.Type == wire.BARTTypesStatusStr {
-				instance.Session().SetStatus(id)
+				instance.Session().SetBARTItem(id)
 				statusMsgChanged = true
-				break
 			}
 		}
 	}
-
 	if dcBytes, hasDC := inBody.Bytes(wire.OServiceUserInfoICQDC); hasDC {
 		var dc wire.ICQDCInfo
 		if err := wire.UnmarshalBE(&dc, bytes.NewReader(dcBytes)); err != nil {
@@ -972,7 +972,7 @@ func sessionUserInfo(instance *state.SessionInstance, multiInstance bool) wire.T
 		info.Append(wire.NewTLVBE(wire.OServiceUserInfoOscarCaps, caps))
 	}
 
-	if bartIDs := sessionBARTIDs(sess); len(bartIDs) > 0 {
+	if bartIDs := sess.BARTItems(); len(bartIDs) > 0 {
 		info.Append(wire.NewTLVBE(wire.OServiceUserInfoBARTInfo, bartIDs))
 	}
 
@@ -1031,8 +1031,9 @@ func instanceUserInfo(instance *state.SessionInstance) wire.TLVUserInfo {
 		info.Append(wire.NewTLVBE(wire.OServiceUserInfoOscarCaps, caps))
 	}
 
-	// the buddy icon and status message are shared by every instance
-	if bartIDs := sessionBARTIDs(sess); len(bartIDs) > 0 {
+	// BART items such as buddy icons and the status message are shared by
+	// every instance
+	if bartIDs := sess.BARTItems(); len(bartIDs) > 0 {
 		info.Append(wire.NewTLVBE(wire.OServiceUserInfoBARTInfo, bartIDs))
 	}
 
@@ -1052,20 +1053,6 @@ func instanceUserInfo(instance *state.SessionInstance) wire.TLVUserInfo {
 	info.Append(wire.NewTLVBE(wire.OServiceUserInfoMemberSince, uint32(sess.MemberSince().Unix())))
 
 	return info
-}
-
-// sessionBARTIDs returns the account's buddy icon and status message BART IDs.
-func sessionBARTIDs(sess *state.Session) []wire.BARTID {
-	var bartIDs []wire.BARTID
-
-	if icon, hasIcon := sess.BuddyIcon(); hasIcon {
-		bartIDs = append(bartIDs, icon)
-	}
-	if status, hasStatus := sess.Status(); hasStatus {
-		bartIDs = append(bartIDs, status)
-	}
-
-	return bartIDs
 }
 
 // appendExternalIP appends the instance's IP address in both binary and string

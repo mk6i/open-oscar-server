@@ -1576,7 +1576,7 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 			},
 			expectOutput: nil,
 			instanceMatch: func(instance *state.SessionInstance) {
-				have, hasIcon := instance.Session().BuddyIcon()
+				have, hasIcon := instance.Session().BARTItem(wire.BARTTypesBuddyIcon)
 				assert.True(t, hasIcon)
 				want := wire.BARTID{
 					Type: wire.BARTTypesBuddyIcon,
@@ -1739,7 +1739,7 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 			},
 			expectOutput: nil,
 			instanceMatch: func(instance *state.SessionInstance) {
-				have, hasIcon := instance.Session().BuddyIcon()
+				have, hasIcon := instance.Session().BARTItem(wire.BARTTypesBuddyIcon)
 				assert.True(t, hasIcon)
 				want := wire.BARTID{
 					Type: wire.BARTTypesBuddyIcon,
@@ -1749,6 +1749,182 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 					},
 				}
 				assert.Equal(t, want, have)
+			},
+		},
+		{
+			name: "add big icon hash to feedbag, icon already exists in BART store, keep the regular icon",
+			instance: newTestInstance("me", sessOptBARTItem(wire.BARTID{
+				Type: wire.BARTTypesBuddyIcon,
+				BARTInfo: wire.BARTInfo{
+					Flags: wire.BARTFlagsCustom,
+					Hash:  []byte{'r', 'e', 'g', 'u', 'l', 'a', 'r'},
+				},
+			})),
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagInsertItem,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x08_FeedbagInsertItem{
+					Items: []wire.FeedbagItem{
+						{
+							Name:    fmt.Sprintf("%d", wire.BARTTypesBuddyIconBig),
+							ClassID: wire.FeedbagClassIdBart,
+							TLVLBlock: wire.TLVLBlock{
+								TLVList: wire.TLVList{
+									wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+									}),
+								},
+							},
+						},
+					},
+				},
+			},
+			mockParams: mockParams{
+				bartItemManagerParams: bartItemManagerParams{
+					bartItemManagerRetrieveParams: bartItemManagerRetrieveParams{
+						{
+							itemHash: []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+							result:   []byte{'i', 'c', 'o', 'n', 'd', 'a', 't', 'a'},
+							err:      nil,
+						},
+					},
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagUpsertParams: feedbagUpsertParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							items: []wire.FeedbagItem{
+								{
+									Name:    fmt.Sprintf("%d", wire.BARTTypesBuddyIconBig),
+									ClassID: wire.FeedbagClassIdBart,
+									TLVLBlock: wire.TLVLBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+												Flags: wire.BARTFlagsCustom,
+												Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+											}),
+										},
+									},
+								},
+							},
+						},
+					},
+					adjacentUsersParams: adjacentUsersParams{},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToOtherInstancesParams: relayToOtherInstancesParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagInsertItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
+									Items: []wire.FeedbagItem{
+										{
+											Name:    fmt.Sprintf("%d", wire.BARTTypesBuddyIconBig),
+											ClassID: wire.FeedbagClassIdBart,
+											TLVLBlock: wire.TLVLBlock{
+												TLVList: wire.TLVList{
+													wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+														Flags: wire.BARTFlagsCustom,
+														Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+													}),
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+					relayToSelfParams: relayToSelfParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceUserInfoUpdate,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: func(val any) bool {
+									snac, ok := val.(wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate)
+									if !ok {
+										return false
+									}
+									bartID, exists := snac.UserInfo[0].Bytes(wire.OServiceUserInfoBARTInfo)
+									return assert.True(t, exists) &&
+										assert.Equal(t, "me", snac.UserInfo[0].ScreenName) &&
+										assert.True(t, bytes.Contains(bartID, []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'}), "user info BART hash doesn't match")
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceBartReply,
+								},
+								Body: wire.SNAC_0x01_0x21_OServiceBARTReply{
+									BARTID: wire.BARTID{
+										Type: wire.BARTTypesBuddyIconBig,
+										BARTInfo: wire.BARTInfo{
+											Flags: wire.BARTFlagsCustom | wire.BARTFlagsKnown,
+											Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagStatus,
+									RequestID: 1234,
+								},
+								Body: wire.SNAC_0x13_0x0E_FeedbagStatus{
+									Results: []uint16{0x0000},
+								},
+							},
+						},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastBuddyArrivedParams: broadcastBuddyArrivedParams{
+						{
+							screenName: state.DisplayScreenName("me"),
+						},
+					},
+				},
+			},
+			expectOutput: nil,
+			instanceMatch: func(instance *state.SessionInstance) {
+				want := []wire.BARTID{
+					{
+						Type: wire.BARTTypesBuddyIcon,
+						BARTInfo: wire.BARTInfo{
+							Flags: wire.BARTFlagsCustom,
+							Hash:  []byte{'r', 'e', 'g', 'u', 'l', 'a', 'r'},
+						},
+					},
+					{
+						Type: wire.BARTTypesBuddyIconBig,
+						BARTInfo: wire.BARTInfo{
+							Flags: wire.BARTFlagsCustom | wire.BARTFlagsKnown,
+							Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+						},
+					},
+				}
+				assert.Equal(t, want, instance.Session().BARTItems())
 			},
 		},
 		{
@@ -1891,13 +2067,13 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 			},
 			expectOutput: nil,
 			instanceMatch: func(instance *state.SessionInstance) {
-				bartInfo, hasIcon := instance.Session().BuddyIcon()
+				bartInfo, hasIcon := instance.Session().BARTItem(wire.BARTTypesBuddyIcon)
 				assert.True(t, hasIcon)
 				assert.Equal(t, wire.ClearIconHash(), bartInfo.Hash)
 			},
 		},
 		{
-			name:     "add non-icon to feedbag, icon doesn't exist in BART store, don't broadcast change",
+			name:     "add non-icon to feedbag, item already exists in BART store, notify buddies about the change",
 			instance: newTestInstance("me"),
 			inputSNAC: wire.SNACMessage{
 				Frame: wire.SNACFrame{
@@ -1927,7 +2103,8 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 					bartItemManagerRetrieveParams: bartItemManagerRetrieveParams{
 						{
 							itemHash: []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
-							result:   []byte{}, // icon doesn't exist
+							result:   []byte{'i', 'c', 'o', 'n', 'd', 'a', 't', 'a'},
+							err:      nil,
 						},
 					},
 				},
@@ -1951,6 +2128,7 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 							},
 						},
 					},
+					adjacentUsersParams: adjacentUsersParams{},
 				},
 				messageRelayerParams: messageRelayerParams{
 					relayToOtherInstancesParams: relayToOtherInstancesParams{
@@ -1987,13 +2165,33 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 							message: wire.SNACMessage{
 								Frame: wire.SNACFrame{
 									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceUserInfoUpdate,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: func(val any) bool {
+									snac, ok := val.(wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate)
+									if !ok {
+										return false
+									}
+									bartID, exists := snac.UserInfo[0].Bytes(wire.OServiceUserInfoBARTInfo)
+									return assert.True(t, exists) &&
+										assert.Equal(t, "me", snac.UserInfo[0].ScreenName) &&
+										assert.True(t, bytes.Contains(bartID, []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'}), "user info BART hash doesn't match")
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
 									SubGroup:  wire.OServiceBartReply,
 								},
 								Body: wire.SNAC_0x01_0x21_OServiceBARTReply{
 									BARTID: wire.BARTID{
 										Type: wire.BARTTypesArriveSound,
 										BARTInfo: wire.BARTInfo{
-											Flags: wire.BARTFlagsCustom | wire.BARTFlagsUnknown,
+											Flags: wire.BARTFlagsCustom | wire.BARTFlagsKnown,
 											Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
 										},
 									},
@@ -2015,11 +2213,278 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 						},
 					},
 				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastBuddyArrivedParams: broadcastBuddyArrivedParams{
+						{
+							screenName: state.DisplayScreenName("me"),
+						},
+					},
+				},
 			},
 			expectOutput: nil,
 			instanceMatch: func(instance *state.SessionInstance) {
-				_, hasIcon := instance.Session().BuddyIcon()
-				assert.False(t, hasIcon)
+				have, hasItem := instance.Session().BARTItem(wire.BARTTypesArriveSound)
+				assert.True(t, hasItem)
+				want := wire.BARTID{
+					Type: wire.BARTTypesArriveSound,
+					BARTInfo: wire.BARTInfo{
+						Flags: wire.BARTFlagsCustom | wire.BARTFlagsKnown,
+						Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+					},
+				}
+				assert.Equal(t, want, have)
+			},
+		},
+		{
+			name:     "add non-icon to feedbag, item doesn't exist in BART store, reject it without storing it",
+			instance: newTestInstance("me"),
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagInsertItem,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x08_FeedbagInsertItem{
+					Items: []wire.FeedbagItem{
+						{
+							Name:    fmt.Sprintf("%d", wire.BARTTypesArriveSound),
+							ClassID: wire.FeedbagClassIdBart,
+							TLVLBlock: wire.TLVLBlock{
+								TLVList: wire.TLVList{
+									wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+									}),
+								},
+							},
+						},
+					},
+				},
+			},
+			mockParams: mockParams{
+				bartItemManagerParams: bartItemManagerParams{
+					bartItemManagerRetrieveParams: bartItemManagerRetrieveParams{
+						{
+							itemHash: []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+							result:   []byte{}, // item doesn't exist
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToOtherInstancesParams: relayToOtherInstancesParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagInsertItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{},
+							},
+						},
+					},
+					relayToSelfParams: relayToSelfParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagStatus,
+									RequestID: 1234,
+								},
+								Body: wire.SNAC_0x13_0x0E_FeedbagStatus{
+									Results: []uint16{0x000A},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectOutput: nil,
+			instanceMatch: func(instance *state.SessionInstance) {
+				assert.Empty(t, instance.Session().BARTItems())
+			},
+		},
+		{
+			name:     "add a missing non-icon and an existing non-icon to feedbag, reject only the missing one",
+			instance: newTestInstance("me"),
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagInsertItem,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x08_FeedbagInsertItem{
+					Items: []wire.FeedbagItem{
+						{
+							Name:    fmt.Sprintf("%d", wire.BARTTypesImBackground),
+							ClassID: wire.FeedbagClassIdBart,
+							TLVLBlock: wire.TLVLBlock{
+								TLVList: wire.TLVList{
+									wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte{'m', 'i', 's', 's', 'i', 'n', 'g'},
+									}),
+								},
+							},
+						},
+						{
+							Name:    fmt.Sprintf("%d", wire.BARTTypesArriveSound),
+							ClassID: wire.FeedbagClassIdBart,
+							TLVLBlock: wire.TLVLBlock{
+								TLVList: wire.TLVList{
+									wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+									}),
+								},
+							},
+						},
+					},
+				},
+			},
+			mockParams: mockParams{
+				bartItemManagerParams: bartItemManagerParams{
+					bartItemManagerRetrieveParams: bartItemManagerRetrieveParams{
+						{
+							itemHash: []byte{'m', 'i', 's', 's', 'i', 'n', 'g'},
+							result:   []byte{}, // item doesn't exist
+						},
+						{
+							itemHash: []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+							result:   []byte{'i', 'c', 'o', 'n', 'd', 'a', 't', 'a'},
+							err:      nil,
+						},
+					},
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagUpsertParams: feedbagUpsertParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							items: []wire.FeedbagItem{
+								{
+									Name:    fmt.Sprintf("%d", wire.BARTTypesArriveSound),
+									ClassID: wire.FeedbagClassIdBart,
+									TLVLBlock: wire.TLVLBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+												Flags: wire.BARTFlagsCustom,
+												Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+											}),
+										},
+									},
+								},
+							},
+						},
+					},
+					adjacentUsersParams: adjacentUsersParams{},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToOtherInstancesParams: relayToOtherInstancesParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagInsertItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
+									Items: []wire.FeedbagItem{
+										{
+											Name:    fmt.Sprintf("%d", wire.BARTTypesArriveSound),
+											ClassID: wire.FeedbagClassIdBart,
+											TLVLBlock: wire.TLVLBlock{
+												TLVList: wire.TLVList{
+													wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+														Flags: wire.BARTFlagsCustom,
+														Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+													}),
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+					relayToSelfParams: relayToSelfParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceUserInfoUpdate,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: func(val any) bool {
+									snac, ok := val.(wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate)
+									if !ok {
+										return false
+									}
+									bartID, exists := snac.UserInfo[0].Bytes(wire.OServiceUserInfoBARTInfo)
+									return assert.True(t, exists) &&
+										assert.Equal(t, "me", snac.UserInfo[0].ScreenName) &&
+										assert.True(t, bytes.Contains(bartID, []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'}), "user info BART hash doesn't match")
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceBartReply,
+								},
+								Body: wire.SNAC_0x01_0x21_OServiceBARTReply{
+									BARTID: wire.BARTID{
+										Type: wire.BARTTypesArriveSound,
+										BARTInfo: wire.BARTInfo{
+											Flags: wire.BARTFlagsCustom | wire.BARTFlagsKnown,
+											Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagStatus,
+									RequestID: 1234,
+								},
+								Body: wire.SNAC_0x13_0x0E_FeedbagStatus{
+									Results: []uint16{0x000A, 0x0000},
+								},
+							},
+						},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastBuddyArrivedParams: broadcastBuddyArrivedParams{
+						{
+							screenName: state.DisplayScreenName("me"),
+						},
+					},
+				},
+			},
+			expectOutput: nil,
+			instanceMatch: func(instance *state.SessionInstance) {
+				have, hasItem := instance.Session().BARTItem(wire.BARTTypesArriveSound)
+				assert.True(t, hasItem)
+				want := wire.BARTID{
+					Type: wire.BARTTypesArriveSound,
+					BARTInfo: wire.BARTInfo{
+						Flags: wire.BARTFlagsCustom | wire.BARTFlagsKnown,
+						Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+					},
+				}
+				assert.Equal(t, want, have)
+				_, hasBackground := instance.Session().BARTItem(wire.BARTTypesImBackground)
+				assert.False(t, hasBackground)
 			},
 		},
 		{
@@ -5364,9 +5829,16 @@ func TestFeedbagService_DeleteItem_BARTItem(t *testing.T) {
 			Hash:  []byte("current icon...."),
 		},
 	}
-	bartItem := func(hash []byte) wire.FeedbagItem {
+	bigIcon := wire.BARTID{
+		Type: wire.BARTTypesBuddyIconBig,
+		BARTInfo: wire.BARTInfo{
+			Flags: wire.BARTFlagsCustom,
+			Hash:  []byte("big icon........"),
+		},
+	}
+	bartItem := func(name string, hash []byte) wire.FeedbagItem {
 		return wire.FeedbagItem{
-			Name:    fmt.Sprintf("%d", wire.BARTTypesBuddyIcon),
+			Name:    name,
 			ItemID:  10,
 			ClassID: wire.FeedbagClassIdBart,
 			TLVLBlock: wire.TLVLBlock{
@@ -5379,6 +5851,21 @@ func TestFeedbagService_DeleteItem_BARTItem(t *testing.T) {
 			},
 		}
 	}
+	regularItem := func(hash []byte) wire.FeedbagItem {
+		return bartItem(fmt.Sprintf("%d", wire.BARTTypesBuddyIcon), hash)
+	}
+	bigItem := func(hash []byte) wire.FeedbagItem {
+		return bartItem(fmt.Sprintf("%d", wire.BARTTypesBuddyIconBig), hash)
+	}
+	blankIcon := func(bartType uint16) wire.BARTID {
+		return wire.BARTID{
+			Type: bartType,
+			BARTInfo: wire.BARTInfo{
+				Flags: wire.BARTFlagsCustom,
+				Hash:  wire.BlankGIFHash(),
+			},
+		}
+	}
 	buddyItem := wire.FeedbagItem{
 		Name:    "friend",
 		GroupID: 1,
@@ -5387,71 +5874,126 @@ func TestFeedbagService_DeleteItem_BARTItem(t *testing.T) {
 	}
 	hasBlankIcon := func(info wire.TLVUserInfo) bool {
 		b, ok := info.Bytes(wire.OServiceUserInfoBARTInfo)
-		return ok && bytes.Contains(b, blankGIFHash[:])
+		return ok && bytes.Contains(b, wire.BlankGIFHash())
 	}
 	bartItemNoInfo := wire.FeedbagItem{
 		Name:    fmt.Sprintf("%d", wire.BARTTypesBuddyIcon),
 		ItemID:  10,
 		ClassID: wire.FeedbagClassIdBart,
 	}
+	sound := wire.BARTID{
+		Type: wire.BARTTypesArriveSound,
+		BARTInfo: wire.BARTInfo{
+			Flags: wire.BARTFlagsCustom,
+			Hash:  []byte("arrive sound...."),
+		},
+	}
+	soundItem := func(hash []byte) wire.FeedbagItem {
+		return bartItem(fmt.Sprintf("%d", wire.BARTTypesArriveSound), hash)
+	}
+	lacksSound := func(info wire.TLVUserInfo) bool {
+		b, ok := info.Bytes(wire.OServiceUserInfoBARTInfo)
+		return ok && !bytes.Contains(b, sound.Hash)
+	}
 
 	tests := []struct {
-		name          string
-		instance      *state.SessionInstance
-		items         []wire.FeedbagItem
-		wantFilter    []state.IdentScreenName
-		wantBlankIcon bool
-		wantIcon      wire.BARTID
-		wantNoIcon    bool
+		name       string
+		instance   *state.SessionInstance
+		items      []wire.FeedbagItem
+		wantFilter []state.IdentScreenName
+		// wantAnnounce matches the user info sent to the user's clients and
+		// buddies; nil means no user info is sent
+		wantAnnounce func(wire.TLVUserInfo) bool
+		// want is the session's BART items after the delete
+		want []wire.BARTID
 	}{
 		{
-			name:          "deleting the BART item that holds the current icon advertises the blank icon",
-			instance:      newTestInstance("me", sessOptBuddyIcon(currentIcon)),
-			items:         []wire.FeedbagItem{bartItem(currentIcon.Hash)},
-			wantBlankIcon: true,
-			wantIcon:      blankGIFBARTItem,
+			name:         "deleting the BART item that holds the current icon advertises the blank icon",
+			instance:     newTestInstance("me", sessOptBARTItem(currentIcon)),
+			items:        []wire.FeedbagItem{regularItem(currentIcon.Hash)},
+			wantAnnounce: hasBlankIcon,
+			want:         []wire.BARTID{blankIcon(wire.BARTTypesBuddyIcon)},
 		},
 		{
-			name:          "deleting the BART item that holds the current icon with a buddy advertises the blank icon",
-			instance:      newTestInstance("me", sessOptBuddyIcon(currentIcon)),
-			items:         []wire.FeedbagItem{buddyItem, bartItem(currentIcon.Hash)},
-			wantFilter:    []state.IdentScreenName{state.NewIdentScreenName("friend")},
-			wantBlankIcon: true,
-			wantIcon:      blankGIFBARTItem,
+			name:         "deleting the BART item that holds the current icon with a buddy advertises the blank icon",
+			instance:     newTestInstance("me", sessOptBARTItem(currentIcon)),
+			items:        []wire.FeedbagItem{buddyItem, regularItem(currentIcon.Hash)},
+			wantFilter:   []state.IdentScreenName{state.NewIdentScreenName("friend")},
+			wantAnnounce: hasBlankIcon,
+			want:         []wire.BARTID{blankIcon(wire.BARTTypesBuddyIcon)},
 		},
 		{
-			name:          "deleting two BART items that hold the current icon advertises the blank icon once",
-			instance:      newTestInstance("me", sessOptBuddyIcon(currentIcon)),
-			items:         []wire.FeedbagItem{bartItem(currentIcon.Hash), bartItem(currentIcon.Hash)},
-			wantBlankIcon: true,
-			wantIcon:      blankGIFBARTItem,
+			name:         "deleting two BART items that hold the current icon advertises the blank icon once",
+			instance:     newTestInstance("me", sessOptBARTItem(currentIcon)),
+			items:        []wire.FeedbagItem{regularItem(currentIcon.Hash), regularItem(currentIcon.Hash)},
+			wantAnnounce: hasBlankIcon,
+			want:         []wire.BARTID{blankIcon(wire.BARTTypesBuddyIcon)},
+		},
+		{
+			name:         "deleting the big icon's BART item blanks only the big icon",
+			instance:     newTestInstance("me", sessOptBARTItem(currentIcon), sessOptBARTItem(bigIcon)),
+			items:        []wire.FeedbagItem{bigItem(bigIcon.Hash)},
+			wantAnnounce: hasBlankIcon,
+			want:         []wire.BARTID{currentIcon, blankIcon(wire.BARTTypesBuddyIconBig)},
+		},
+		{
+			name:         "deleting the regular and big icons' BART items blanks both and advertises once",
+			instance:     newTestInstance("me", sessOptBARTItem(currentIcon), sessOptBARTItem(bigIcon)),
+			items:        []wire.FeedbagItem{regularItem(currentIcon.Hash), bigItem(bigIcon.Hash)},
+			wantAnnounce: hasBlankIcon,
+			want:         []wire.BARTID{blankIcon(wire.BARTTypesBuddyIcon), blankIcon(wire.BARTTypesBuddyIconBig)},
+		},
+		{
+			name:     "deleting a regular icon BART item that holds the big icon's hash keeps both icons",
+			instance: newTestInstance("me", sessOptBARTItem(currentIcon), sessOptBARTItem(bigIcon)),
+			items:    []wire.FeedbagItem{regularItem(bigIcon.Hash)},
+			want:     []wire.BARTID{currentIcon, bigIcon},
+		},
+		{
+			name:     "deleting a BART item whose name isn't a BART type keeps the current icon",
+			instance: newTestInstance("me", sessOptBARTItem(currentIcon)),
+			items:    []wire.FeedbagItem{bartItem("icon", currentIcon.Hash)},
+			want:     []wire.BARTID{currentIcon},
 		},
 		{
 			name:     "deleting a BART item that holds another icon keeps the current icon",
-			instance: newTestInstance("me", sessOptBuddyIcon(currentIcon)),
-			items:    []wire.FeedbagItem{bartItem([]byte("replaced icon..."))},
-			wantIcon: currentIcon,
+			instance: newTestInstance("me", sessOptBARTItem(currentIcon)),
+			items:    []wire.FeedbagItem{regularItem([]byte("replaced icon..."))},
+			want:     []wire.BARTID{currentIcon},
 		},
 		{
 			name:     "deleting a BART item without BART info keeps the current icon",
-			instance: newTestInstance("me", sessOptBuddyIcon(currentIcon)),
+			instance: newTestInstance("me", sessOptBARTItem(currentIcon)),
 			items:    []wire.FeedbagItem{bartItemNoInfo},
-			wantIcon: currentIcon,
+			want:     []wire.BARTID{currentIcon},
 		},
 		{
 			name:     "deleting a buddy keeps the current icon",
-			instance: newTestInstance("me", sessOptBuddyIcon(currentIcon)),
+			instance: newTestInstance("me", sessOptBARTItem(currentIcon)),
 			items:    []wire.FeedbagItem{buddyItem},
 			wantFilter: []state.IdentScreenName{
 				state.NewIdentScreenName("friend"),
 			},
-			wantIcon: currentIcon,
+			want: []wire.BARTID{currentIcon},
 		},
 		{
-			name:       "deleting a BART item without a session icon doesn't set one",
-			instance:   newTestInstance("me"),
-			items:      []wire.FeedbagItem{bartItem(currentIcon.Hash)},
-			wantNoIcon: true,
+			name:         "deleting the BART item that holds a non-icon item removes it from the session",
+			instance:     newTestInstance("me", sessOptBARTItem(currentIcon), sessOptBARTItem(sound)),
+			items:        []wire.FeedbagItem{soundItem(sound.Hash)},
+			wantAnnounce: lacksSound,
+			want:         []wire.BARTID{currentIcon},
+		},
+		{
+			name:     "deleting a non-icon BART item that holds another item keeps the session's item",
+			instance: newTestInstance("me", sessOptBARTItem(sound)),
+			items:    []wire.FeedbagItem{soundItem([]byte("replaced sound.."))},
+			want:     []wire.BARTID{sound},
+		},
+		{
+			name:     "deleting a BART item without a session icon doesn't set one",
+			instance: newTestInstance("me"),
+			items:    []wire.FeedbagItem{regularItem(currentIcon.Hash)},
+			want:     nil,
 		},
 	}
 	for _, tc := range tests {
@@ -5478,15 +6020,15 @@ func TestFeedbagService_DeleteItem_BARTItem(t *testing.T) {
 				RelayToOtherInstances(mock.Anything, mock.Anything, mock.Anything).
 				Once()
 
-			if tc.wantBlankIcon {
+			if tc.wantAnnounce != nil {
 				buddyBroadcaster.EXPECT().
-					BroadcastBuddyArrived(mock.Anything, sn, mock.MatchedBy(hasBlankIcon)).
+					BroadcastBuddyArrived(mock.Anything, sn, mock.MatchedBy(tc.wantAnnounce)).
 					Return(nil).
 					Once()
 				messageRelayer.EXPECT().
 					RelayToSelf(mock.Anything, mock.Anything, mock.MatchedBy(func(msg wire.SNACMessage) bool {
 						snac, ok := msg.Body.(wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate)
-						return ok && hasBlankIcon(snac.UserInfo[0])
+						return ok && tc.wantAnnounce(snac.UserInfo[0])
 					})).
 					Once()
 			}
@@ -5501,13 +6043,7 @@ func TestFeedbagService_DeleteItem_BARTItem(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Nil(t, output)
 
-			have, hasIcon := tc.instance.Session().BuddyIcon()
-			if tc.wantNoIcon {
-				assert.False(t, hasIcon)
-				return
-			}
-			assert.True(t, hasIcon)
-			assert.Equal(t, tc.wantIcon, have)
+			assert.Equal(t, tc.want, tc.instance.Session().BARTItems())
 		})
 	}
 }
