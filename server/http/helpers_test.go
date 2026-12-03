@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"net/mail"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 
@@ -120,7 +121,16 @@ type deleteBARTItemParams []struct {
 // buddyBroadcasterParams is a helper struct that contains mock parameters for
 // BuddyBroadcaster methods
 type buddyBroadcasterParams struct {
+	broadcastBuddyArrivedParams
 	broadcastVisibilityParams
+}
+
+// broadcastBuddyArrivedParams is the list of parameters passed at the mock
+// BuddyBroadcaster.BroadcastBuddyArrived call site
+type broadcastBuddyArrivedParams []struct {
+	screenName state.IdentScreenName
+	userInfo   wire.TLVUserInfo
+	err        error
 }
 
 // broadcastVisibilityParams is the list of parameters passed at the mock
@@ -367,4 +377,19 @@ func matchContext() interface{} {
 		_, ok := ctx.(context.Context)
 		return ok
 	})
+}
+
+// newSignedOnSession returns a session for screenName with one signed-on
+// instance, a fixed sign-on time, and the given BART items.
+func newSignedOnSession(screenName string, bartIDs ...wire.BARTID) *state.Session {
+	sess := state.NewSession()
+	sess.SetIdentScreenName(state.NewIdentScreenName(screenName))
+	sess.SetDisplayScreenName(state.DisplayScreenName(screenName))
+	sess.SetSignonTime(time.Unix(1700000000, 0))
+	instance := sess.AddInstance()
+	instance.SetSignonComplete()
+	for _, id := range bartIDs {
+		sess.SetBARTItem(id)
+	}
+	return sess
 }

@@ -1122,6 +1122,120 @@ paths:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
 
+  /feedbag/{screen_name}/bart:
+    put:
+      summary: Set a user's BART item
+      description: |
+        Point the user's feedbag BART item for the given type (for example a
+        buddy icon or emoticon set) at an asset already uploaded via
+        `POST /bart/{hash}`. If the user is online, their clients receive the
+        feedbag change; for buddy icon types (0, 1, 12), the buddies who have
+        them on their buddy list also receive the new icon. Setting the asset
+        the user already has is a no-op.
+      parameters:
+        - name: screen_name
+          in: path
+          description: User's AIM screen name or ICQ UIN.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hash:
+                  type: string
+                  pattern: '^[0-9a-fA-F]+$'
+                  description: The hex hash of an existing BART asset.
+                type:
+                  $ref: '#/components/schemas/BARTType'
+              required:
+                - hash
+                - type
+            example:
+              hash: "7f89286a0aa07cd8d1584f4c45c67d1a"
+              type: 12
+      responses:
+        '200':
+          description: BART item replaced, or already set to this asset.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbagBARTResponse'
+        '201':
+          description: BART item set for a user who had none of this type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbagBARTResponse'
+        '400':
+          description: Bad request. Malformed body, missing type, or invalid hash.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '404':
+          description: User or BART asset not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '500':
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+    delete:
+      summary: Remove a user's BART item
+      description: |
+        Remove the user's feedbag BART item of the given type. The BART asset
+        itself is kept; delete it with `DELETE /bart/{hash}`. If the user is
+        online, their clients receive the feedbag change; if they are showing
+        the removed buddy icon, their clients and the buddies who have them on
+        their buddy list are sent a blank icon.
+      parameters:
+        - name: screen_name
+          in: path
+          description: User's AIM screen name or ICQ UIN.
+          required: true
+          schema:
+            type: string
+        - name: type
+          in: query
+          description: The BART type ID (integer).
+          required: true
+          schema:
+            $ref: '#/components/schemas/BARTType'
+      responses:
+        '200':
+          description: BART item removed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          description: Bad request. Missing or invalid type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '404':
+          description: User not found, or the user has no BART item of this type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '500':
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+
   /feedbag/{screen_name}/group:
     get:
       summary: Get buddy list for a user
@@ -1485,6 +1599,17 @@ paths:
 
 components:
   schemas:
+    FeedbagBARTResponse:
+      type: object
+      properties:
+        hash:
+          type: string
+          description: The hex hash of the BART asset the item now points at.
+        type:
+          $ref: '#/components/schemas/BARTType'
+      required:
+        - hash
+        - type
     MessageResponse:
       type: object
       properties:
