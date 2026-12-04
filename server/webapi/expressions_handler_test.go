@@ -53,8 +53,46 @@ func TestExpressionsHandler_Get_ServesIconBytes(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, iconGIF, w.Body.Bytes())
 	assert.Equal(t, "image/gif", w.Header().Get("Content-Type"))
+	assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, "default-src 'none'; sandbox", w.Header().Get("Content-Security-Policy"))
 	// The URL pins the icon hash, so it always resolves to the same image.
 	assert.Equal(t, "public, max-age=31536000, immutable", w.Header().Get("Cache-Control"))
+}
+
+func TestExpressionsHandler_Get_NonImageNotServed(t *testing.T) {
+	// A stored BART item that doesn't sniff as an image isn't served, so a
+	// browser never renders one as a page.
+	cases := []struct {
+		name string
+		data []byte
+	}{
+		{name: "HTML", data: []byte("<html><script>alert(1)</script></html>")},
+		{name: "XML", data: []byte(`<?xml version="1.0"?><x:script xmlns:x="http://www.w3.org/1999/xhtml">alert(1)</x:script>`)},
+		{name: "plain text", data: []byte("not an image")},
+		{name: "binary", data: []byte{0x13, 0x37, 0x13, 0x37}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			iconRetriever := newMockBuddyIconRetriever(t)
+			bartService := newMockBARTService(t)
+			bartService.EXPECT().RetrieveItem(mock.Anything, mock.Anything, mock.Anything).
+				Return(wire.SNACMessage{Body: wire.SNAC_0x10_0x05_BARTDownloadReply{Data: tc.data}}, nil).Once()
+
+			h := NewExpressionsHandler(BuddyIconSource{
+				IconRetriever: iconRetriever,
+				BARTService:   bartService,
+				Logger:        slog.Default(),
+			}, nil, nil, slog.Default())
+
+			r := httptest.NewRequest(http.MethodGet, "/expressions/get?t=mikekelly&type=buddyIcon&bartId=aa", nil)
+			w := httptest.NewRecorder()
+			h.Get(w, r)
+
+			assert.Equal(t, http.StatusNotFound, w.Code)
+			assert.NotContains(t, w.Body.String(), string(tc.data))
+			assert.Empty(t, w.Header().Get("Cache-Control"))
+		})
+	}
 }
 
 func TestExpressionsHandler_Get_IconWithoutHashIsNotCached(t *testing.T) {

@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
 	"log/slog"
 
-	_ "golang.org/x/image/bmp"
+	"golang.org/x/image/bmp"
 
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
@@ -73,7 +73,8 @@ func (s BARTService) UpsertItem(ctx context.Context, instance *state.SessionInst
 		},
 	}
 
-	if code := validateBARTUpload(bartID, inBody.Data); code != wire.BARTReplyCodesSuccess {
+	data, code := s.sanitizeBARTUpload(ctx, bartID, inBody.Data)
+	if code != wire.BARTReplyCodesSuccess {
 		return wire.SNACMessage{
 			Frame: wire.SNACFrame{
 				FoodGroup: wire.BART,
@@ -87,7 +88,9 @@ func (s BARTService) UpsertItem(ctx context.Context, instance *state.SessionInst
 		}, nil
 	}
 
-	if err := s.bartItemManager.InsertBARTItem(ctx, hash, inBody.Data, inBody.Type); err != nil {
+	// The re-encoded image is stored under the hash of the uploaded bytes,
+	// since that's the hash clients advertise and download by.
+	if err := s.bartItemManager.InsertBARTItem(ctx, hash, data, inBody.Type); err != nil {
 		if !errors.Is(err, state.ErrBARTItemExists) {
 			return wire.SNACMessage{}, fmt.Errorf("failed to insert BART item: %w", err)
 		}
@@ -112,34 +115,122 @@ func (s BARTService) UpsertItem(ctx context.Context, instance *state.SessionInst
 	}, nil
 }
 
-// validateBARTUpload checks an uploaded BART item against the limits for its
-// type and returns the BART upload reply code: BARTReplyCodesBanned for a type
-// other than a buddy icon, BARTReplyCodesTooBig for an image over its byte or
-// pixel limit, BARTReplyCodesInvalid for data that isn't a JPEG, GIF, BMP, or
-// PNG image, and BARTReplyCodesSuccess otherwise.
-func validateBARTUpload(bartID wire.BARTID, data []byte) uint8 {
+// sanitizeBARTUpload checks an uploaded BART item against the limits for its
+// type and returns the image re-encoded in its own format, which drops
+// metadata, comments, and anything after the image. The pixel limit is checked
+// against the header before the image is decoded. The reply code is:
+//   - BARTReplyCodesBanned for a type other than a buddy icon
+//   - BARTReplyCodesTooBig for an image over its byte or pixel limit, before
+//     or after re-encoding
+//   - BARTReplyCodesInvalid for data that doesn't decode as a JPEG, GIF, BMP,
+//     or PNG image
+//   - BARTReplyCodesSuccess otherwise
+func (s BARTService) sanitizeBARTUpload(ctx context.Context, bartID wire.BARTID, data []byte) ([]byte, uint8) {
+	reject := func(code uint8, reason string, attrs ...any) ([]byte, uint8) {
+		attrs = append([]any{"type", bartID.Type, "code", code, "data_len", len(data)}, attrs...)
+		s.logger.InfoContext(ctx, "rejected BART upload: "+reason, attrs...)
+		return nil, code
+	}
+
 	if !bartID.IsBuddyIcon() {
-		return wire.BARTReplyCodesBanned
+		return reject(wire.BARTReplyCodesBanned, "not a buddy icon type")
 	}
 	limits := bartID.BuddyIconLimit()
 	if len(data) > limits.MaxBytes {
-		return wire.BARTReplyCodesTooBig
+		return reject(wire.BARTReplyCodesTooBig, "over the byte limit", "max_bytes", limits.MaxBytes)
 	}
 
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return wire.BARTReplyCodesInvalid
+		return reject(wire.BARTReplyCodesInvalid, "not an image", "err", err.Error())
 	}
 	switch format {
 	case "jpeg", "gif", "bmp", "png":
 	default:
-		return wire.BARTReplyCodesInvalid
+		return reject(wire.BARTReplyCodesInvalid, "unsupported image format", "format", format)
 	}
 
 	if cfg.Width > limits.MaxDim || cfg.Height > limits.MaxDim {
-		return wire.BARTReplyCodesTooBig
+		return reject(wire.BARTReplyCodesTooBig, "over the pixel limit",
+			"width", cfg.Width, "height", cfg.Height, "max_dim", limits.MaxDim)
 	}
-	return wire.BARTReplyCodesSuccess
+
+	out, err := reencodeImage(format, data, limits.MaxBytes)
+	if err != nil {
+		code := wire.BARTReplyCodesInvalid
+		if errors.Is(err, errImageTooBig) {
+			code = wire.BARTReplyCodesTooBig
+		}
+		return reject(code, "image doesn't re-encode",
+			"format", format, "width", cfg.Width, "height", cfg.Height, "err", err.Error())
+	}
+	return out, wire.BARTReplyCodesSuccess
+}
+
+// jpegQualities are the qualities a JPEG is re-encoded at, highest first. The
+// first one whose output is no larger than the upload is used, or else the
+// last one.
+var jpegQualities = []int{90, 80, 70, 60, 50, 40, 30, 20}
+
+// errImageTooBig reports an image that re-encodes to more bytes than its
+// limit.
+var errImageTooBig = errors.New("image too big")
+
+// reencodeImage decodes data as an image of the given format and encodes it
+// again in that format. Every GIF frame is kept, along with its delay and
+// disposal and the loop count. A JPEG is re-encoded at the highest of
+// jpegQualities whose output is no larger than data and maxBytes. It returns
+// errImageTooBig if the result is over maxBytes.
+func reencodeImage(format string, data []byte, maxBytes int) ([]byte, error) {
+	var buf bytes.Buffer
+	switch format {
+	case "gif":
+		g, err := gif.DecodeAll(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		if err := gif.EncodeAll(&buf, g); err != nil {
+			return nil, err
+		}
+	case "png":
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		enc := png.Encoder{CompressionLevel: png.BestCompression}
+		if err := enc.Encode(&buf, img); err != nil {
+			return nil, err
+		}
+	case "bmp":
+		img, err := bmp.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		if err := bmp.Encode(&buf, img); err != nil {
+			return nil, err
+		}
+	case "jpeg":
+		img, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		target := min(len(data), maxBytes)
+		for _, quality := range jpegQualities {
+			buf.Reset()
+			if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+				return nil, err
+			}
+			if buf.Len() <= target {
+				return buf.Bytes(), nil
+			}
+		}
+	default:
+		return nil, fmt.Errorf("unsupported image format %q", format)
+	}
+	if buf.Len() > maxBytes {
+		return nil, fmt.Errorf("%w: re-encoded to %d bytes", errImageTooBig, buf.Len())
+	}
+	return buf.Bytes(), nil
 }
 
 func (s BARTService) updateBuddyIcon(ctx context.Context, instance *state.SessionInstance, newID wire.BARTID) error {

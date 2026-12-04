@@ -144,14 +144,34 @@ func (h *ExpressionsHandler) serveIcon(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
+	contentType, ok := iconContentType(icon)
+	if !ok {
+		h.Logger.WarnContext(ctx, "refusing to serve BART item that isn't an image",
+			"screenName", screenName.String(), "contentType", http.DetectContentType(icon))
+		http.Error(w, "icon not found", http.StatusNotFound)
+		return
+	}
+
 	if immutable {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 
-	w.Header().Set("Content-Type", http.DetectContentType(icon))
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	_, _ = w.Write(icon)
+}
+
+// iconContentType returns the content type sniffed from icon if it's one of
+// the image formats buddy icons are uploaded in.
+func iconContentType(icon []byte) (string, bool) {
+	switch ct := http.DetectContentType(icon); ct {
+	case "image/gif", "image/jpeg", "image/png", "image/bmp":
+		return ct, true
+	}
+	return "", false
 }
 
 // UploadData is the payload of an expressions/upload response. The id is the

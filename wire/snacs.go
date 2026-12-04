@@ -1787,9 +1787,9 @@ type BuddyIconLimit struct {
 // big icon's pixel limit also rejects decompression bombs, small files whose
 // header claims enormous dimensions.
 var buddyIconLimits = map[uint16]BuddyIconLimit{
-	BARTTypesBuddyIconSmall: {MaxDim: 32, MaxBytes: 2 << 10},
-	BARTTypesBuddyIcon:      {MaxDim: 64, MaxBytes: 7 << 10},
-	BARTTypesBuddyIconBig:   {MaxDim: 1024, MaxBytes: 64 << 10},
+	BARTTypesBuddyIconSmall: {MaxDim: 32, MaxBytes: 2048},
+	BARTTypesBuddyIcon:      {MaxDim: 64, MaxBytes: 7168},
+	BARTTypesBuddyIconBig:   {MaxDim: 600, MaxBytes: 65536},
 }
 
 // BuddyIconLimit returns the upload limits for b's buddy icon type, or the zero

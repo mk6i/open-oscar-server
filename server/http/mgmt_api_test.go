@@ -901,11 +901,11 @@ func TestUserBuddyIconHandler_GET(t *testing.T) {
 			},
 		},
 		{
-			name:              "account with unknown format buddy icon",
+			name:              "account with buddy icon that isn't an image is not served",
 			requestScreenName: state.NewIdentScreenName("userA"),
-			want:              string([]byte{0x13, 0x37, 0x13, 0x37, 0x13, 0x37}),
-			statusCode:        http.StatusOK,
-			contentType:       "application/octet-stream",
+			want:              `icon not found`,
+			statusCode:        http.StatusNotFound,
+			contentType:       "text/plain; charset=utf-8",
 			mockParams: mockParams{
 				userManagerParams: userManagerParams{
 					getUserParams: getUserParams{
@@ -937,6 +937,48 @@ func TestUserBuddyIconHandler_GET(t *testing.T) {
 						{
 							hash:   []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
 							result: []byte{0x13, 0x37, 0x13, 0x37, 0x13, 0x37},
+						},
+					},
+				},
+			},
+		},
+		{
+			name:              "account with HTML stored as its buddy icon is not served",
+			requestScreenName: state.NewIdentScreenName("userA"),
+			want:              `icon not found`,
+			statusCode:        http.StatusNotFound,
+			contentType:       "text/plain; charset=utf-8",
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: &state.User{
+								DisplayScreenName: "userA",
+								IdentScreenName:   state.NewIdentScreenName("userA"),
+							},
+						},
+					},
+				},
+				feedBagRetrieverParams: feedBagRetrieverParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: []wire.BARTID{{
+								Type: wire.BARTTypesBuddyIcon,
+								BARTInfo: wire.BARTInfo{
+									Flags: 0x00,
+									Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+								},
+							}},
+						},
+					},
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: bartItemParams{
+						{
+							hash:   []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+							result: []byte("<html><script>alert(1)</script>"),
 						},
 					},
 				},
@@ -1315,6 +1357,11 @@ func TestUserBuddyIconHandler_GET(t *testing.T) {
 
 			if strings.TrimSpace(responseRecorder.Body.String()) != tc.want {
 				t.Errorf("Want '%s', got '%s'", tc.want, responseRecorder.Body)
+			}
+
+			if tc.statusCode == http.StatusOK {
+				assert.Equal(t, "nosniff", responseRecorder.Header().Get("X-Content-Type-Options"))
+				assert.Equal(t, "default-src 'none'; sandbox", responseRecorder.Header().Get("Content-Security-Policy"))
 			}
 		})
 	}

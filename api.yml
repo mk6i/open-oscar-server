@@ -1639,7 +1639,7 @@ components:
         - 4: rich_text (byte array of rich text codes; DATA flag is always set)
         - 5: superbuddy_icon (XML)
         - 6: radio_station (Opaque struct; DATA flag is always set)
-        - 12: buddy_icon_big (GIF/JPEG/BMP/PNG, <= 1024x1024 pixels and 64 KiB)
+        - 12: buddy_icon_big (GIF/JPEG/BMP/PNG, <= 600x600 pixels and 64 KiB)
         - 13: status_str_tod (Time when the status string is set)
         - 15: current_av_track (XML file; Data flag should not be set)
         - 96: depart_sound (WAV/MP3/MID, <= 10K)

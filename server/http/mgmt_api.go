@@ -791,8 +791,25 @@ func getUserBuddyIconHandler(w http.ResponseWriter, r *http.Request, u UserManag
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", http.DetectContentType(icon))
+	contentType, ok := iconContentType(icon)
+	if !ok {
+		http.Error(w, "icon not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	_, _ = w.Write(icon)
+}
+
+// iconContentType returns the content type sniffed from icon if it's one of
+// the image formats buddy icons are uploaded in.
+func iconContentType(icon []byte) (string, bool) {
+	switch ct := http.DetectContentType(icon); ct {
+	case "image/gif", "image/jpeg", "image/png", "image/bmp":
+		return ct, true
+	}
+	return "", false
 }
 
 // getUserAccountHandler handles the GET /user/{screenname}/account endpoint.
