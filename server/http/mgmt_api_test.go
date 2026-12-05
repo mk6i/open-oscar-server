@@ -5816,6 +5816,100 @@ func TestFeedbagBARTHandler_PUT(t *testing.T) {
 			},
 		},
 		{
+			name:           "replace icon for online user, deleting a duplicate item of the same type",
+			screenName:     "userA",
+			requestBody:    `{"hash":"01020304","type":12}`,
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"hash":"01020304","type":12}`,
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: userFound,
+				},
+				bartAssetManagerParams: bartAssetManagerParams{
+					bartItemParams: assetFound,
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     []wire.FeedbagItem{iconItem(77, oldHash), iconItem(88, oldHash)},
+						},
+					},
+					feedbagDeleteParams: feedbagDeleteParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							items:      []wire.FeedbagItem{iconItem(88, oldHash)},
+						},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							items:      []wire.FeedbagItem{iconItem(77, newHash)},
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionByNameParams: retrieveSessionByNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     onlineSess,
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagDeleteItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x0A_FeedbagDeleteItem{
+									Items: []wire.FeedbagItem{iconItem(88, oldHash)},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagUpdateItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
+									Items: []wire.FeedbagItem{iconItem(77, newHash)},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceUserInfoUpdate,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate{
+									UserInfo: []wire.TLVUserInfo{wantUserInfo},
+								},
+							},
+						},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastBuddyArrivedParams: broadcastBuddyArrivedParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							userInfo:   wantUserInfo,
+						},
+					},
+				},
+			},
+		},
+		{
 			name:           "icon already set",
 			screenName:     "userA",
 			requestBody:    `{"hash":"01020304","type":12}`,
@@ -6044,6 +6138,11 @@ func TestFeedbagBARTHandler_PUT(t *testing.T) {
 			for _, params := range tc.mockParams.feedbagUpsertParams {
 				feedbagManager.EXPECT().
 					FeedbagUpsert(matchContext(), params.screenName, params.items).
+					Return(params.err)
+			}
+			for _, params := range tc.mockParams.feedbagDeleteParams {
+				feedbagManager.EXPECT().
+					FeedbagDelete(matchContext(), params.screenName, params.items).
 					Return(params.err)
 			}
 			sessionRetriever := newMockSessionRetriever(t)

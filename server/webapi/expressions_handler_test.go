@@ -5,7 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
 	"log/slog"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -396,6 +402,7 @@ func TestExpressionsHandler_Upload_RejectsBadRequests(t *testing.T) {
 		{"unsupported type", "/expressions/upload?type=wallpaper", []byte{0x01}},
 		{"empty body", "/expressions/upload?type=buddyIcon", nil},
 		{"oversized body", "/expressions/upload?type=buddyIcon", make([]byte, bartUploadMaxBytes+1)},
+		{"bmp image", "/expressions/upload?type=bigBuddyIcon", []byte("BM\x36\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -419,12 +426,15 @@ func TestExpressionsHandler_Upload_MapsTypeToBARTType(t *testing.T) {
 	cases := []struct {
 		uploadType string
 		bartType   uint16
-		itemName   string
-		idPrefix   string
+		// itemNames are the feedbag BART items published. The undecodable
+		// test image yields no rendition, so a big icon's regular icon is
+		// published cleared.
+		itemNames []string
+		idPrefix  string
 	}{
-		{uploadType: "buddyIcon", bartType: wire.BARTTypesBuddyIcon, itemName: "1", idPrefix: "0001"},
-		{uploadType: "bigBuddyIcon", bartType: wire.BARTTypesBuddyIconBig, itemName: "12", idPrefix: "000c"},
-		{uploadType: "largeBuddyIcon", bartType: wire.BARTTypesBuddyIconBig, itemName: "12", idPrefix: "000c"},
+		{uploadType: "buddyIcon", bartType: wire.BARTTypesBuddyIcon, itemNames: []string{"1"}, idPrefix: "0001"},
+		{uploadType: "bigBuddyIcon", bartType: wire.BARTTypesBuddyIconBig, itemNames: []string{"12", "1"}, idPrefix: "000c"},
+		{uploadType: "largeBuddyIcon", bartType: wire.BARTTypesBuddyIconBig, itemNames: []string{"12", "1"}, idPrefix: "000c"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.uploadType, func(t *testing.T) {
@@ -456,8 +466,11 @@ func TestExpressionsHandler_Upload_MapsTypeToBARTType(t *testing.T) {
 
 			assert.Equal(t, http.StatusOK, rr.Code)
 			assert.Contains(t, rr.Body.String(), `"id":"`+tc.idPrefix+`ab"`)
-			require.Len(t, upserted, 1)
-			assert.Equal(t, tc.itemName, upserted[0].Name)
+			var names []string
+			for _, item := range upserted {
+				names = append(names, item.Name)
+			}
+			assert.Equal(t, tc.itemNames, names)
 		})
 	}
 }
@@ -820,4 +833,318 @@ func TestBuddyIconSource_Image_RetrieveFails(t *testing.T) {
 
 	assert.ErrorContains(t, err, "item missing")
 	assert.NotErrorIs(t, err, ErrNoBuddyIcon)
+}
+
+// noisyImage returns a width x height image of random opaque pixels, which
+// compresses poorly.
+func noisyImage(width, height int) *image.RGBA {
+	rng := rand.New(rand.NewSource(1))
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for i := range img.Pix {
+		img.Pix[i] = byte(rng.Intn(256))
+	}
+	for i := 3; i < len(img.Pix); i += 4 {
+		img.Pix[i] = 0xff
+	}
+	return img
+}
+
+// solidImage returns a width x height image of one opaque color.
+func solidImage(width, height int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = 0x20, 0x80, 0xc0, 0xff
+	}
+	return img
+}
+
+func encodePNG(t *testing.T, img image.Image) []byte {
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, img))
+	return buf.Bytes()
+}
+
+func encodeJPEG(t *testing.T, img image.Image) []byte {
+	var buf bytes.Buffer
+	require.NoError(t, jpeg.Encode(&buf, img, &jpeg.Options{Quality: 95}))
+	return buf.Bytes()
+}
+
+// staticGIF returns the first frame of animatedGIF as a single-frame GIF.
+func staticGIF(t *testing.T, width, height int) []byte {
+	g, err := gif.DecodeAll(bytes.NewReader(animatedGIF(t, width, height)))
+	require.NoError(t, err)
+	var buf bytes.Buffer
+	require.NoError(t, gif.Encode(&buf, g.Image[0], nil))
+	return buf.Bytes()
+}
+
+// animatedGIF returns a two-frame width x height GIF. Palette index 0 is
+// transparent; the first frame is transparent on its left half and the second
+// frame covers only the bottom-right quarter of the screen.
+func animatedGIF(t *testing.T, width, height int) []byte {
+	pal := color.Palette{color.RGBA{}, color.RGBA{R: 0xff, A: 0xff}, color.RGBA{B: 0xff, A: 0xff}}
+	first := image.NewPaletted(image.Rect(0, 0, width, height), pal)
+	for y := 0; y < height; y++ {
+		for x := width / 2; x < width; x++ {
+			first.SetColorIndex(x, y, 1)
+		}
+	}
+	second := image.NewPaletted(image.Rect(width/2, height/2, width, height), pal)
+	for i := range second.Pix {
+		second.Pix[i] = 2
+	}
+	var buf bytes.Buffer
+	require.NoError(t, gif.EncodeAll(&buf, &gif.GIF{
+		Image:     []*image.Paletted{first, second},
+		Delay:     []int{10, 20},
+		Disposal:  []byte{gif.DisposalNone, gif.DisposalBackground},
+		LoopCount: 3,
+		Config:    image.Config{ColorModel: pal, Width: width, Height: height},
+	}))
+	return buf.Bytes()
+}
+
+func TestScaleBuddyIcon(t *testing.T) {
+	const maxDim, maxBytes = 64, 7168
+
+	small := encodePNG(t, solidImage(48, 48))
+
+	cases := []struct {
+		name       string
+		data       []byte
+		wantFormat string
+		wantWidth  int
+		wantHeight int
+		wantSame   bool
+		wantErr    bool
+	}{
+		{name: "png", data: encodePNG(t, solidImage(300, 300)), wantFormat: "png", wantWidth: 64, wantHeight: 64},
+		{name: "jpeg", data: encodeJPEG(t, noisyImage(300, 300)), wantFormat: "jpeg", wantWidth: 64, wantHeight: 64},
+		{name: "keeps the aspect ratio", data: encodePNG(t, solidImage(200, 100)), wantFormat: "png", wantWidth: 64, wantHeight: 32},
+		{name: "never scales below a pixel", data: encodePNG(t, solidImage(600, 2)), wantFormat: "png", wantWidth: 64, wantHeight: 1},
+		{name: "gif", data: staticGIF(t, 300, 200), wantFormat: "gif", wantWidth: 64, wantHeight: 43},
+		{name: "animated gif", data: animatedGIF(t, 300, 200), wantErr: true},
+		{name: "animated gif that already fits is unchanged", data: animatedGIF(t, 32, 32), wantSame: true},
+		{name: "an image that already fits is unchanged", data: small, wantSame: true},
+		{name: "small but too many bytes is re-encoded", data: encodePNG(t, noisyImage(64, 64)), wantFormat: "jpeg", wantWidth: 64, wantHeight: 64},
+		{name: "png too big for the limit becomes jpeg", data: encodePNG(t, noisyImage(300, 300)), wantFormat: "jpeg", wantWidth: 64, wantHeight: 64},
+		{name: "not an image", data: []byte("not an image"), wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := scaleBuddyIcon(tc.data, maxDim, maxBytes)
+			if tc.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			if tc.wantSame {
+				assert.Equal(t, tc.data, out)
+				return
+			}
+			assert.LessOrEqual(t, len(out), maxBytes)
+			cfg, format, err := image.DecodeConfig(bytes.NewReader(out))
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantFormat, format)
+			assert.Equal(t, tc.wantWidth, cfg.Width)
+			assert.Equal(t, tc.wantHeight, cfg.Height)
+		})
+	}
+}
+
+// A transparent PNG too big for the limit becomes a JPEG with its transparent
+// pixels on white.
+func TestScaleBuddyIcon_PNGFallbackDrawsTransparencyOnWhite(t *testing.T) {
+	// Noise everywhere but a transparent top-left corner, so the PNG doesn't
+	// fit.
+	img := noisyImage(300, 300)
+	for y := 0; y < 50; y++ {
+		for x := 0; x < 50; x++ {
+			img.SetRGBA(x, y, color.RGBA{})
+		}
+	}
+
+	out, err := scaleBuddyIcon(encodePNG(t, img), 64, 7168)
+	require.NoError(t, err)
+
+	decoded, format, err := image.Decode(bytes.NewReader(out))
+	require.NoError(t, err)
+	require.Equal(t, "jpeg", format)
+	r, g, b, _ := decoded.At(0, 0).RGBA()
+	assert.Greater(t, r>>8, uint32(0xf0), "red")
+	assert.Greater(t, g>>8, uint32(0xf0), "green")
+	assert.Greater(t, b>>8, uint32(0xf0), "blue")
+}
+
+func TestScaleBuddyIcon_GIFKeepsTransparency(t *testing.T) {
+	out, err := scaleBuddyIcon(staticGIF(t, 300, 200), 64, 7168)
+	require.NoError(t, err)
+
+	img, err := gif.Decode(bytes.NewReader(out))
+	require.NoError(t, err)
+	p, ok := img.(*image.Paletted)
+	require.True(t, ok)
+	assert.Equal(t, uint8(0), p.ColorIndexAt(0, 0), "left half stays transparent")
+	assert.Equal(t, uint8(1), p.ColorIndexAt(63, 41), "right half stays red")
+}
+
+// A big icon upload also uploads a regular icon scaled down from it and
+// publishes both, inserting the new big icon and updating the existing
+// regular one.
+func TestExpressionsHandler_Upload_BigIconUploadsRendition(t *testing.T) {
+	big := encodePNG(t, solidImage(200, 100))
+	bigHash := []byte{0xb1}
+	smallHash := []byte{0x51}
+
+	var rendition []byte
+	uploader := newMockBARTService(t)
+	uploader.EXPECT().UpsertItem(mock.Anything, mock.Anything, mock.Anything,
+		wire.SNAC_0x10_0x02_BARTUploadQuery{Type: wire.BARTTypesBuddyIconBig, Data: big},
+	).Return(wire.SNACMessage{Body: wire.SNAC_0x10_0x03_BARTUploadReply{
+		Code: wire.BARTReplyCodesSuccess,
+		ID:   wire.BARTID{Type: wire.BARTTypesBuddyIconBig, BARTInfo: wire.BARTInfo{Hash: bigHash}},
+	}}, nil).Once()
+	uploader.EXPECT().UpsertItem(mock.Anything, mock.Anything, mock.Anything,
+		mock.MatchedBy(func(q wire.SNAC_0x10_0x02_BARTUploadQuery) bool { return q.Type == wire.BARTTypesBuddyIcon }),
+	).Run(func(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.SNAC_0x10_0x02_BARTUploadQuery) {
+		rendition = inBody.Data
+	}).Return(wire.SNACMessage{Body: wire.SNAC_0x10_0x03_BARTUploadReply{
+		Code: wire.BARTReplyCodesSuccess,
+		ID:   wire.BARTID{Type: wire.BARTTypesBuddyIcon, BARTInfo: wire.BARTInfo{Hash: smallHash}},
+	}}, nil).Once()
+
+	fs := newMockFeedbagService(t)
+	fs.EXPECT().Query(mock.Anything, mock.Anything, mock.Anything).
+		Return(wire.SNACMessage{Body: wire.SNAC_0x13_0x06_FeedbagReply{
+			Items: []wire.FeedbagItem{
+				{ClassID: wire.FeedbagClassIdGroup},
+				{ItemID: 9, ClassID: wire.FeedbagClassIdBart, Name: "1"},
+			},
+		}}, nil).Once()
+	upserts := map[uint16][]wire.FeedbagItem{}
+	fs.EXPECT().UpsertItem(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Run(func(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, items []wire.FeedbagItem) {
+			upserts[inFrame.SubGroup] = items
+		}).Return((*wire.SNACMessage)(nil), nil).Times(2)
+
+	h := NewExpressionsHandler(BuddyIconSource{Logger: slog.Default()}, uploader, fs, slog.Default())
+	req := httptest.NewRequest(http.MethodPost,
+		"/expressions/upload?f=json&type=bigBuddyIcon", bytes.NewReader(big))
+	rr := httptest.NewRecorder()
+	h.Upload(rr, req, newUploadSession())
+
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), `"id":"000cb1"`)
+
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(rendition))
+	require.NoError(t, err)
+	assert.Equal(t, "png", format)
+	assert.Equal(t, 64, cfg.Width)
+	assert.Equal(t, 32, cfg.Height)
+
+	require.Len(t, upserts[wire.FeedbagInsertItem], 1)
+	assert.Equal(t, "12", upserts[wire.FeedbagInsertItem][0].Name)
+	assert.Equal(t, bigHash, feedbagItemBARTInfo(t, upserts[wire.FeedbagInsertItem][0]).Hash)
+
+	require.Len(t, upserts[wire.FeedbagUpdateItem], 1)
+	assert.Equal(t, "1", upserts[wire.FeedbagUpdateItem][0].Name)
+	assert.Equal(t, uint16(9), upserts[wire.FeedbagUpdateItem][0].ItemID)
+	assert.Equal(t, smallHash, feedbagItemBARTInfo(t, upserts[wire.FeedbagUpdateItem][0]).Hash)
+}
+
+// When the BART service rejects the rendition, the regular icon is published
+// cleared and the big icon upload still succeeds.
+func TestExpressionsHandler_Upload_RejectedRenditionClearsRegularIcon(t *testing.T) {
+	big := encodePNG(t, solidImage(200, 200))
+
+	uploader := newMockBARTService(t)
+	uploader.EXPECT().UpsertItem(mock.Anything, mock.Anything, mock.Anything,
+		mock.MatchedBy(func(q wire.SNAC_0x10_0x02_BARTUploadQuery) bool { return q.Type == wire.BARTTypesBuddyIconBig }),
+	).Return(wire.SNACMessage{Body: wire.SNAC_0x10_0x03_BARTUploadReply{
+		Code: wire.BARTReplyCodesSuccess,
+		ID:   wire.BARTID{Type: wire.BARTTypesBuddyIconBig, BARTInfo: wire.BARTInfo{Hash: []byte{0xb1}}},
+	}}, nil).Once()
+	uploader.EXPECT().UpsertItem(mock.Anything, mock.Anything, mock.Anything,
+		mock.MatchedBy(func(q wire.SNAC_0x10_0x02_BARTUploadQuery) bool { return q.Type == wire.BARTTypesBuddyIcon }),
+	).Return(wire.SNACMessage{Body: wire.SNAC_0x10_0x03_BARTUploadReply{
+		Code: wire.BARTReplyCodesInvalid,
+	}}, nil).Once()
+
+	fs := newMockFeedbagService(t)
+	fs.EXPECT().Query(mock.Anything, mock.Anything, mock.Anything).
+		Return(wire.SNACMessage{Body: wire.SNAC_0x13_0x06_FeedbagReply{
+			Items: []wire.FeedbagItem{{ClassID: wire.FeedbagClassIdGroup}},
+		}}, nil).Once()
+	var upserted []wire.FeedbagItem
+	fs.EXPECT().UpsertItem(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Run(func(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, items []wire.FeedbagItem) {
+			upserted = items
+		}).Return((*wire.SNACMessage)(nil), nil).Once()
+
+	h := NewExpressionsHandler(BuddyIconSource{Logger: slog.Default()}, uploader, fs, slog.Default())
+	req := httptest.NewRequest(http.MethodPost,
+		"/expressions/upload?f=json&type=bigBuddyIcon", bytes.NewReader(big))
+	rr := httptest.NewRecorder()
+	h.Upload(rr, req, newUploadSession())
+
+	assert.Equal(t, http.StatusOK, rr.Code)
+	require.Len(t, upserted, 2)
+	assert.Equal(t, "1", upserted[1].Name)
+	assert.True(t, feedbagItemBARTInfo(t, upserted[1]).HasClearIconHash())
+}
+
+// feedbagItemBARTInfo returns the BART info a feedbag BART item holds.
+func feedbagItemBARTInfo(t *testing.T, item wire.FeedbagItem) wire.BARTInfo {
+	b, ok := item.Bytes(wire.FeedbagAttributesBartInfo)
+	require.True(t, ok)
+	var info wire.BARTInfo
+	require.NoError(t, wire.UnmarshalBE(&info, bytes.NewBuffer(b)))
+	return info
+}
+
+// A duplicate item of an icon's BART type is deleted before the icon is
+// published, so the feedbag ends up with one item per type.
+func TestExpressionsHandler_Upload_DeletesDuplicateIconItems(t *testing.T) {
+	uploader := newMockBARTService(t)
+	uploader.EXPECT().UpsertItem(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Return(wire.SNACMessage{Body: wire.SNAC_0x10_0x03_BARTUploadReply{
+			Code: wire.BARTReplyCodesSuccess,
+			ID:   wire.BARTID{Type: wire.BARTTypesBuddyIcon, BARTInfo: wire.BARTInfo{Hash: []byte{0x01}}},
+		}}, nil).Once()
+
+	dupe := wire.FeedbagItem{ItemID: 7247, ClassID: wire.FeedbagClassIdBart, Name: "1"}
+	fs := newMockFeedbagService(t)
+	fs.EXPECT().Query(mock.Anything, mock.Anything, mock.Anything).
+		Return(wire.SNACMessage{Body: wire.SNAC_0x13_0x06_FeedbagReply{
+			Items: []wire.FeedbagItem{
+				{ItemID: 889, ClassID: wire.FeedbagClassIdBart, Name: "1"},
+				dupe,
+			},
+		}}, nil).Once()
+
+	var calls []string
+	fs.EXPECT().DeleteItem(mock.Anything, mock.Anything,
+		wire.SNACFrame{FoodGroup: wire.Feedbag, SubGroup: wire.FeedbagDeleteItem},
+		wire.SNAC_0x13_0x0A_FeedbagDeleteItem{Items: []wire.FeedbagItem{dupe}},
+	).Run(func(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.SNAC_0x13_0x0A_FeedbagDeleteItem) {
+		calls = append(calls, "delete")
+	}).Return((*wire.SNACMessage)(nil), nil).Once()
+	var upserted []wire.FeedbagItem
+	fs.EXPECT().UpsertItem(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Run(func(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, items []wire.FeedbagItem) {
+			calls = append(calls, "upsert")
+			upserted = items
+		}).Return((*wire.SNACMessage)(nil), nil).Once()
+
+	h := NewExpressionsHandler(BuddyIconSource{Logger: slog.Default()}, uploader, fs, slog.Default())
+	req := httptest.NewRequest(http.MethodPost,
+		"/expressions/upload?type=buddyIcon", bytes.NewReader([]byte{0x01, 0x02}))
+	rr := httptest.NewRecorder()
+	h.Upload(rr, req, newUploadSession())
+
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.Equal(t, []string{"delete", "upsert"}, calls)
+	require.Len(t, upserted, 1)
+	assert.Equal(t, uint16(889), upserted[0].ItemID)
 }

@@ -1792,10 +1792,10 @@ var buddyIconLimits = map[uint16]BuddyIconLimit{
 	BARTTypesBuddyIconBig:   {MaxDim: 600, MaxBytes: 65536},
 }
 
-// BuddyIconLimit returns the upload limits for b's buddy icon type, or the zero
-// BuddyIconLimit if b isn't a buddy icon.
-func (b *BARTID) BuddyIconLimit() BuddyIconLimit {
-	return buddyIconLimits[b.Type]
+// BuddyIconLimitFor returns the upload limits for the buddy icon BART type
+// bartType, or the zero BuddyIconLimit if bartType isn't a buddy icon type.
+func BuddyIconLimitFor(bartType uint16) BuddyIconLimit {
+	return buddyIconLimits[bartType]
 }
 
 type BartQueryReplyID struct {

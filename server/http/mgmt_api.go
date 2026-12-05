@@ -2164,9 +2164,10 @@ func putFeedbagBuddyHandler(w http.ResponseWriter, r *http.Request, buddyBroadca
 
 // putFeedbagBARTHandler handles the PUT /feedbag/{screen_name}/bart endpoint.
 // It points the user's feedbag BART item for the given BART type at an asset
-// already in the BART store. If the user is online, the item is set on their
-// session, and their clients are sent the feedbag change and their buddies the
-// updated user info. The status message type is rejected.
+// already in the BART store, and deletes any other feedbag item of that type.
+// If the user is online, the item is set on their session, and their clients
+// are sent the feedbag changes and their buddies the updated user info. The
+// status message type is rejected.
 func putFeedbagBARTHandler(w http.ResponseWriter, r *http.Request, userManager UserManager, bartAssetManager BARTAssetManager, feedbagManager FeedbagManager, sessionRetriever SessionRetriever, messageRelayer MessageRelayer, buddyBroadcaster BuddyBroadcaster, logger *slog.Logger, randInt func(n int) int) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -2237,30 +2238,55 @@ func putFeedbagBARTHandler(w http.ResponseWriter, r *http.Request, userManager U
 	}
 
 	fbList := state.NewFeedbagList(items, randInt)
-	_, inserted := fbList.SetIcon(bartID.Type, hash)
+	_, inserted := fbList.AddBARTItem(bartID)
+	dupes := fbList.PendingDeletes()
+	pending := fbList.PendingUpdates()
 
-	if pending := fbList.PendingUpdates(); len(pending) > 0 {
+	if len(dupes) > 0 {
+		if err := feedbagManager.FeedbagDelete(r.Context(), me, dupes); err != nil {
+			logger.Error("error deleting duplicate feedbag item", "err", err.Error())
+			errorMsg(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+	}
+	if len(pending) > 0 {
 		if err := feedbagManager.FeedbagUpsert(r.Context(), me, pending); err != nil {
 			logger.Error("error upserting feedbag item", "err", err.Error())
 			errorMsg(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
+	}
 
+	if len(dupes) > 0 || len(pending) > 0 {
 		if session := sessionRetriever.RetrieveSession(me); session != nil {
-			subGroup := wire.FeedbagUpdateItem
-			if inserted {
-				subGroup = wire.FeedbagInsertItem
+			if len(dupes) > 0 {
+				messageRelayer.RelayToScreenName(r.Context(), me, wire.SNACMessage{
+					Frame: wire.SNACFrame{
+						FoodGroup: wire.Feedbag,
+						SubGroup:  wire.FeedbagDeleteItem,
+						RequestID: wire.ReqIDFromServer,
+					},
+					Body: wire.SNAC_0x13_0x0A_FeedbagDeleteItem{
+						Items: dupes,
+					},
+				})
 			}
-			messageRelayer.RelayToScreenName(r.Context(), me, wire.SNACMessage{
-				Frame: wire.SNACFrame{
-					FoodGroup: wire.Feedbag,
-					SubGroup:  subGroup,
-					RequestID: wire.ReqIDFromServer,
-				},
-				Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
-					Items: pending,
-				},
-			})
+			if len(pending) > 0 {
+				subGroup := wire.FeedbagUpdateItem
+				if inserted {
+					subGroup = wire.FeedbagInsertItem
+				}
+				messageRelayer.RelayToScreenName(r.Context(), me, wire.SNACMessage{
+					Frame: wire.SNACFrame{
+						FoodGroup: wire.Feedbag,
+						SubGroup:  subGroup,
+						RequestID: wire.ReqIDFromServer,
+					},
+					Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
+						Items: pending,
+					},
+				})
+			}
 
 			session.SetBARTItem(bartID)
 			announceUserInfo(r.Context(), session, me, messageRelayer, buddyBroadcaster, logger)

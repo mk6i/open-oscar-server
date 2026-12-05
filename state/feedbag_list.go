@@ -60,24 +60,37 @@ func (f *FeedbagList) SetMode(mode uint8) {
 	})
 }
 
-// SetIcon upserts the BART reference item that points at the user's buddy
-// icon for the given BART type. Returns the stored item and true if a new item
-// was inserted, or the existing item and false if it was updated in place.
-func (f *FeedbagList) SetIcon(bartType uint16, hash []byte) (wire.FeedbagItem, bool) {
-	return f.upsertItem(wire.FeedbagItem{
+// AddBARTItem upserts the BART reference item for id's BART type, pointing it
+// at id's BARTInfo. Any other item of the same BART type is marked for
+// deletion, since a feedbag holds at most one per type; call PendingDeletes to
+// retrieve them. Returns the stored item and true if a new item was inserted,
+// or the existing item and false if it was updated in place.
+func (f *FeedbagList) AddBARTItem(id wire.BARTID) (wire.FeedbagItem, bool) {
+	item, inserted := f.upsertItem(wire.FeedbagItem{
 		ClassID: wire.FeedbagClassIdBart,
 		// The item is keyed by BART type, held as its decimal string — the
 		// shape FeedbagBARTIDs reads.
-		Name: strconv.FormatUint(uint64(bartType), 10),
+		Name: strconv.FormatUint(uint64(id.Type), 10),
 		TLVLBlock: wire.TLVLBlock{
 			TLVList: wire.TLVList{
-				wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
-					Flags: wire.BARTFlagsCustom,
-					Hash:  hash,
-				}),
+				wire.NewTLVBE(wire.FeedbagAttributesBartInfo, id.BARTInfo),
 			},
 		},
 	})
+
+	f.items = slices.DeleteFunc(f.items, func(other *wire.FeedbagItem) bool {
+		if other.ClassID != wire.FeedbagClassIdBart || (other.GroupID == item.GroupID && other.ItemID == item.ItemID) {
+			return false
+		}
+		bartType, err := strconv.ParseUint(other.Name, 0, 16)
+		if err != nil || uint16(bartType) != id.Type {
+			return false
+		}
+		f.pendingDeletes = append(f.pendingDeletes, other)
+		return true
+	})
+
+	return item, inserted
 }
 
 // AddGroup returns the existing group with the given name or creates a new

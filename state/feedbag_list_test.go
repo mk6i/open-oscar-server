@@ -1387,7 +1387,7 @@ func TestFeedbagList_SetGroupCollapsed(t *testing.T) {
 	})
 }
 
-func TestFeedbagList_SetIcon(t *testing.T) {
+func TestFeedbagList_AddBARTItem(t *testing.T) {
 	t.Run("first icon gets a nonzero ItemID", func(t *testing.T) {
 		// The feedbag is keyed by (screenName, groupID, itemID), so an icon
 		// left at 0/0 would overwrite the root group's row.
@@ -1396,7 +1396,10 @@ func TestFeedbagList_SetIcon(t *testing.T) {
 			{Name: "Buddies", ClassID: wire.FeedbagClassIdGroup, GroupID: 1},
 		}, func(n int) int { return 42 })
 
-		item, inserted := fl.SetIcon(wire.BARTTypesBuddyIcon, []byte{0xde, 0xad})
+		item, inserted := fl.AddBARTItem(wire.BARTID{
+			Type:     wire.BARTTypesBuddyIcon,
+			BARTInfo: wire.BARTInfo{Flags: wire.BARTFlagsCustom, Hash: []byte{0xde, 0xad}},
+		})
 
 		assert.True(t, inserted)
 		assert.Equal(t, uint16(42), item.ItemID)
@@ -1417,12 +1420,42 @@ func TestFeedbagList_SetIcon(t *testing.T) {
 			{Name: "1", ClassID: wire.FeedbagClassIdBart, GroupID: 0, ItemID: 9},
 		}, func(n int) int { return 42 })
 
-		item, inserted := fl.SetIcon(wire.BARTTypesBuddyIcon, []byte{0xbe, 0xef})
+		item, inserted := fl.AddBARTItem(wire.BARTID{
+			Type:     wire.BARTTypesBuddyIcon,
+			BARTInfo: wire.BARTInfo{Flags: wire.BARTFlagsCustom, Hash: []byte{0xbe, 0xef}},
+		})
 
 		assert.False(t, inserted)
 		assert.Zero(t, item.GroupID)
 		assert.Equal(t, uint16(9), item.ItemID)
 		assert.Len(t, fl.Items(), 1)
+	})
+
+	t.Run("other items of the same BART type are marked for deletion", func(t *testing.T) {
+		fl := NewFeedbagList([]wire.FeedbagItem{
+			{Name: "1", ClassID: wire.FeedbagClassIdBart, ItemID: 9},
+			{Name: "1", ClassID: wire.FeedbagClassIdBart, ItemID: 7247},
+			{Name: "0x01", ClassID: wire.FeedbagClassIdBart, ItemID: 30},
+			{Name: "12", ClassID: wire.FeedbagClassIdBart, ItemID: 31},
+		}, func(n int) int { return 42 })
+
+		item, inserted := fl.AddBARTItem(wire.BARTID{
+			Type:     wire.BARTTypesBuddyIcon,
+			BARTInfo: wire.BARTInfo{Flags: wire.BARTFlagsCustom, Hash: []byte{0xbe, 0xef}},
+		})
+
+		assert.False(t, inserted)
+		assert.Equal(t, uint16(9), item.ItemID)
+		var deleted []uint16
+		for _, d := range fl.PendingDeletes() {
+			deleted = append(deleted, d.ItemID)
+		}
+		assert.Equal(t, []uint16{7247, 30}, deleted)
+		var kept []uint16
+		for _, k := range fl.Items() {
+			kept = append(kept, k.ItemID)
+		}
+		assert.Equal(t, []uint16{9, 31}, kept)
 	})
 }
 

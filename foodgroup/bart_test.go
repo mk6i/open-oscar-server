@@ -1174,16 +1174,49 @@ func TestReencodeImage(t *testing.T) {
 		assert.LessOrEqual(t, len(out), len(in))
 	})
 
+	t.Run("JPEG without a JFIF segment keeps its quality", func(t *testing.T) {
+		in := jpegAt(noise, 90)
+		decoded, err := jpeg.Decode(bytes.NewReader(in))
+		require.NoError(t, err)
+		same := jpegAt(decoded, 90)
+		require.LessOrEqual(t, len(same), len(in), "re-encoding at the same quality should fit")
+		require.Greater(t, len(same)+18, len(in), "adding the JFIF segment should not fit")
+
+		out, err := reencodeImage("jpeg", in, 1<<16)
+		require.NoError(t, err)
+		app0 := []byte{
+			0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00,
+			0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+		}
+		assert.Equal(t, slices.Concat(same[:2], app0, same[2:]), out)
+	})
+
 	t.Run("JPEG that grows at every quality uses the lowest", func(t *testing.T) {
 		in := jpegAt(noise, 5)
 		decoded, err := jpeg.Decode(bytes.NewReader(in))
 		require.NoError(t, err)
-		lowest := jpegQualities[len(jpegQualities)-1]
+		lowest := 20 // the lowest quality reencodeImage tries
 		require.Greater(t, len(jpegAt(decoded, lowest)), len(in), "the lowest quality should grow the upload")
 
 		out, err := reencodeImage("jpeg", in, 1<<16)
 		require.NoError(t, err)
-		assert.Equal(t, jpegAt(decoded, lowest), out)
+		want := jpegAt(decoded, lowest)
+		app0 := []byte{
+			0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00,
+			0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+		}
+		assert.Equal(t, slices.Concat(want[:2], app0, want[2:]), out)
+	})
+
+	t.Run("JPEG is re-encoded as JFIF", func(t *testing.T) {
+		out, err := reencodeImage("jpeg", jpegAt(noise, 90), 1<<16)
+		require.NoError(t, err)
+		assert.Equal(t, []byte{0xFF, 0xD8}, out[:2], "SOI marker")
+		assert.Equal(t, []byte("JFIF\x00"), out[6:11], "JFIF identifier")
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(out))
+		require.NoError(t, err)
+		assert.Equal(t, "jpeg", format)
+		assert.Equal(t, 64, cfg.Width)
 	})
 }
 

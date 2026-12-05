@@ -18,23 +18,9 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
-// blankGIFBARTID returns the BART item that advertises the blank GIF as a
-// buddy icon of the given type.
-func blankGIFBARTID(bartType uint16) wire.BARTID {
-	return wire.BARTID{
-		Type: bartType,
-		BARTInfo: wire.BARTInfo{
-			Flags: wire.BARTFlagsCustom,
-			Hash:  wire.BlankGIFHash(),
-		},
-	}
-}
-
-// isBlankIconHash reports whether info's hash is served as the blank GIF: the
-// clear-icon hash or the blank GIF's own hash.
-func isBlankIconHash(info wire.BARTInfo) bool {
-	return info.HasClearIconHash() || bytes.Equal(info.Hash, wire.BlankGIFHash())
-}
+// errImageTooBig reports an image that re-encodes to more bytes than its
+// limit.
+var errImageTooBig = errors.New("image too big")
 
 func NewBARTService(
 	logger *slog.Logger,
@@ -115,149 +101,6 @@ func (s BARTService) UpsertItem(ctx context.Context, instance *state.SessionInst
 	}, nil
 }
 
-// sanitizeBARTUpload checks an uploaded BART item against the limits for its
-// type and returns the image re-encoded in its own format, which drops
-// metadata, comments, and anything after the image. The pixel limit is checked
-// against the header before the image is decoded. The reply code is:
-//   - BARTReplyCodesBanned for a type other than a buddy icon
-//   - BARTReplyCodesTooBig for an image over its byte or pixel limit, before
-//     or after re-encoding
-//   - BARTReplyCodesInvalid for data that doesn't decode as a JPEG, GIF, BMP,
-//     or PNG image
-//   - BARTReplyCodesSuccess otherwise
-func (s BARTService) sanitizeBARTUpload(ctx context.Context, bartID wire.BARTID, data []byte) ([]byte, uint8) {
-	reject := func(code uint8, reason string, attrs ...any) ([]byte, uint8) {
-		attrs = append([]any{"type", bartID.Type, "code", code, "data_len", len(data)}, attrs...)
-		s.logger.InfoContext(ctx, "rejected BART upload: "+reason, attrs...)
-		return nil, code
-	}
-
-	if !bartID.IsBuddyIcon() {
-		return reject(wire.BARTReplyCodesBanned, "not a buddy icon type")
-	}
-	limits := bartID.BuddyIconLimit()
-	if len(data) > limits.MaxBytes {
-		return reject(wire.BARTReplyCodesTooBig, "over the byte limit", "max_bytes", limits.MaxBytes)
-	}
-
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return reject(wire.BARTReplyCodesInvalid, "not an image", "err", err.Error())
-	}
-	switch format {
-	case "jpeg", "gif", "bmp", "png":
-	default:
-		return reject(wire.BARTReplyCodesInvalid, "unsupported image format", "format", format)
-	}
-
-	if cfg.Width > limits.MaxDim || cfg.Height > limits.MaxDim {
-		return reject(wire.BARTReplyCodesTooBig, "over the pixel limit",
-			"width", cfg.Width, "height", cfg.Height, "max_dim", limits.MaxDim)
-	}
-
-	out, err := reencodeImage(format, data, limits.MaxBytes)
-	if err != nil {
-		code := wire.BARTReplyCodesInvalid
-		if errors.Is(err, errImageTooBig) {
-			code = wire.BARTReplyCodesTooBig
-		}
-		return reject(code, "image doesn't re-encode",
-			"format", format, "width", cfg.Width, "height", cfg.Height, "err", err.Error())
-	}
-	return out, wire.BARTReplyCodesSuccess
-}
-
-// jpegQualities are the qualities a JPEG is re-encoded at, highest first. The
-// first one whose output is no larger than the upload is used, or else the
-// last one.
-var jpegQualities = []int{90, 80, 70, 60, 50, 40, 30, 20}
-
-// errImageTooBig reports an image that re-encodes to more bytes than its
-// limit.
-var errImageTooBig = errors.New("image too big")
-
-// reencodeImage decodes data as an image of the given format and encodes it
-// again in that format. Every GIF frame is kept, along with its delay and
-// disposal and the loop count. A JPEG is re-encoded at the highest of
-// jpegQualities whose output is no larger than data and maxBytes. It returns
-// errImageTooBig if the result is over maxBytes.
-func reencodeImage(format string, data []byte, maxBytes int) ([]byte, error) {
-	var buf bytes.Buffer
-	switch format {
-	case "gif":
-		g, err := gif.DecodeAll(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		if err := gif.EncodeAll(&buf, g); err != nil {
-			return nil, err
-		}
-	case "png":
-		img, err := png.Decode(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		enc := png.Encoder{CompressionLevel: png.BestCompression}
-		if err := enc.Encode(&buf, img); err != nil {
-			return nil, err
-		}
-	case "bmp":
-		img, err := bmp.Decode(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		if err := bmp.Encode(&buf, img); err != nil {
-			return nil, err
-		}
-	case "jpeg":
-		img, err := jpeg.Decode(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		target := min(len(data), maxBytes)
-		for _, quality := range jpegQualities {
-			buf.Reset()
-			if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
-				return nil, err
-			}
-			if buf.Len() <= target {
-				return buf.Bytes(), nil
-			}
-		}
-	default:
-		return nil, fmt.Errorf("unsupported image format %q", format)
-	}
-	if buf.Len() > maxBytes {
-		return nil, fmt.Errorf("%w: re-encoded to %d bytes", errImageTooBig, buf.Len())
-	}
-	return buf.Bytes(), nil
-}
-
-func (s BARTService) updateBuddyIcon(ctx context.Context, instance *state.SessionInstance, newID wire.BARTID) error {
-	curID, hasIcon := instance.Session().BARTItem(newID.Type)
-
-	if hasIcon && bytes.Equal(curID.Hash, newID.Hash) {
-		// client set icon metadata in prior FeedbagService call before upload
-		if err := setBARTItemState(ctx, instance, newID, s.buddyUpdateBroadcaster, s.messageRelayer); err != nil {
-			return err
-		}
-	} else {
-		// client uploads buddy icon now and sets icon metadata in subsequent
-		// call to FeedbagService
-		s.messageRelayer.RelayToSelf(ctx, instance, wire.SNACMessage{
-			Frame: wire.SNACFrame{
-				FoodGroup: wire.OService,
-				SubGroup:  wire.OServiceBartReply,
-			},
-			Body: wire.SNAC_0x01_0x21_OServiceBARTReply{
-				BARTID: newID,
-			},
-		})
-	}
-
-	return nil
-}
-
 // RetrieveItem fetches a BART item from the data store. The item is selected
 // based on inBody.Hash. It's unclear what effect inBody.Flags is supposed to
 // have on the request.
@@ -325,6 +168,188 @@ func (s BARTService) RetrieveItemV2(ctx context.Context, inFrame wire.SNACFrame,
 	}
 
 	return result, nil
+}
+
+func (s BARTService) updateBuddyIcon(ctx context.Context, instance *state.SessionInstance, newID wire.BARTID) error {
+	curID, hasIcon := instance.Session().BARTItem(newID.Type)
+
+	if hasIcon && bytes.Equal(curID.Hash, newID.Hash) {
+		// client set icon metadata in prior FeedbagService call before upload
+		if err := setBARTItemState(ctx, instance, newID, s.buddyUpdateBroadcaster, s.messageRelayer); err != nil {
+			return err
+		}
+	} else {
+		// client uploads buddy icon now and sets icon metadata in subsequent
+		// call to FeedbagService
+		s.messageRelayer.RelayToSelf(ctx, instance, wire.SNACMessage{
+			Frame: wire.SNACFrame{
+				FoodGroup: wire.OService,
+				SubGroup:  wire.OServiceBartReply,
+			},
+			Body: wire.SNAC_0x01_0x21_OServiceBARTReply{
+				BARTID: newID,
+			},
+		})
+	}
+
+	return nil
+}
+
+// sanitizeBARTUpload checks an uploaded BART item against the limits for its
+// type and returns the image re-encoded in its own format, which drops
+// metadata, comments, and anything after the image. The pixel limit is checked
+// against the header before the image is decoded. The reply code is:
+//   - BARTReplyCodesBanned for a type other than a buddy icon
+//   - BARTReplyCodesTooBig for an image over its byte or pixel limit, before
+//     or after re-encoding
+//   - BARTReplyCodesInvalid for data that doesn't decode as a JPEG, GIF, BMP,
+//     or PNG image
+//   - BARTReplyCodesSuccess otherwise
+func (s BARTService) sanitizeBARTUpload(ctx context.Context, bartID wire.BARTID, data []byte) ([]byte, uint8) {
+	reject := func(code uint8, reason string, attrs ...any) ([]byte, uint8) {
+		attrs = append([]any{"type", bartID.Type, "code", code, "data_len", len(data)}, attrs...)
+		s.logger.InfoContext(ctx, "rejected BART upload: "+reason, attrs...)
+		return nil, code
+	}
+
+	if !bartID.IsBuddyIcon() {
+		return reject(wire.BARTReplyCodesBanned, "not a buddy icon type")
+	}
+	limits := wire.BuddyIconLimitFor(bartID.Type)
+	if len(data) > limits.MaxBytes {
+		return reject(wire.BARTReplyCodesTooBig, "over the byte limit", "max_bytes", limits.MaxBytes)
+	}
+
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return reject(wire.BARTReplyCodesInvalid, "not an image", "err", err.Error())
+	}
+	switch format {
+	case "jpeg", "gif", "bmp", "png":
+	default:
+		return reject(wire.BARTReplyCodesInvalid, "unsupported image format", "format", format)
+	}
+
+	if cfg.Width > limits.MaxDim || cfg.Height > limits.MaxDim {
+		return reject(wire.BARTReplyCodesTooBig, "over the pixel limit",
+			"width", cfg.Width, "height", cfg.Height, "max_dim", limits.MaxDim)
+	}
+
+	out, err := reencodeImage(format, data, limits.MaxBytes)
+	if err != nil {
+		code := wire.BARTReplyCodesInvalid
+		if errors.Is(err, errImageTooBig) {
+			code = wire.BARTReplyCodesTooBig
+		}
+		return reject(code, "image doesn't re-encode",
+			"format", format, "width", cfg.Width, "height", cfg.Height, "err", err.Error())
+	}
+	return out, wire.BARTReplyCodesSuccess
+}
+
+// reencodeImage decodes data as an image of the given format and encodes it
+// again in that format. Every GIF frame is kept, along with its delay and
+// disposal and the loop count. A JPEG is re-encoded as JFIF at the highest
+// quality from 90 down to 20, in steps of 10, whose output is no larger than
+// data and maxBytes, or else at 20. If data has no JFIF segment, the output may
+// exceed data by the segment's 18 bytes. It returns errImageTooBig if the
+// result is over maxBytes.
+func reencodeImage(format string, data []byte, maxBytes int) ([]byte, error) {
+	var buf bytes.Buffer
+	switch format {
+	case "gif":
+		g, err := gif.DecodeAll(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		if err := gif.EncodeAll(&buf, g); err != nil {
+			return nil, err
+		}
+	case "png":
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		enc := png.Encoder{CompressionLevel: png.BestCompression}
+		if err := enc.Encode(&buf, img); err != nil {
+			return nil, err
+		}
+	case "bmp":
+		img, err := bmp.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		if err := bmp.Encode(&buf, img); err != nil {
+			return nil, err
+		}
+	case "jpeg":
+		img, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		// The output may grow by the JFIF APP0 segment encodeJFIF adds, 18
+		// bytes, when data has none, without counting as a larger image.
+		target := len(data)
+		if !bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF, 0xE0}) {
+			target += 18
+		}
+		target = min(target, maxBytes)
+		for _, quality := range []int{90, 80, 70, 60, 50, 40, 30, 20} {
+			if err := encodeJFIF(&buf, img, quality); err != nil {
+				return nil, err
+			}
+			if buf.Len() <= target {
+				return buf.Bytes(), nil
+			}
+		}
+	default:
+		return nil, fmt.Errorf("unsupported image format %q", format)
+	}
+	if buf.Len() > maxBytes {
+		return nil, fmt.Errorf("%w: re-encoded to %d bytes", errImageTooBig, buf.Len())
+	}
+	return buf.Bytes(), nil
+}
+
+// encodeJFIF replaces buf's contents with img encoded as a JPEG at the given
+// quality, with a JFIF APP0 segment after the SOI marker. image/jpeg writes no
+// APP0 segment, and some clients recognize a JPEG only by its JFIF identifier.
+func encodeJFIF(buf *bytes.Buffer, img image.Image, quality int) error {
+	buf.Reset()
+	if err := jpeg.Encode(buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		return err
+	}
+	// A JFIF APP0 segment: version 1.01, 1:1 pixel aspect ratio, no
+	// thumbnail.
+	app0 := []byte{
+		0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00,
+		0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+	}
+	// Grow buf by the segment's length, shift everything after SOI to make
+	// room, then write the segment there.
+	buf.Write(app0)
+	b := buf.Bytes()
+	copy(b[2+len(app0):], b[2:len(b)-len(app0)])
+	copy(b[2:], app0)
+	return nil
+}
+
+// blankGIFBARTID returns the BART item that advertises the blank GIF as a
+// buddy icon of the given type.
+func blankGIFBARTID(bartType uint16) wire.BARTID {
+	return wire.BARTID{
+		Type: bartType,
+		BARTInfo: wire.BARTInfo{
+			Flags: wire.BARTFlagsCustom,
+			Hash:  wire.BlankGIFHash(),
+		},
+	}
+}
+
+// isBlankIconHash reports whether info's hash is served as the blank GIF: the
+// clear-icon hash or the blank GIF's own hash.
+func isBlankIconHash(info wire.BARTInfo) bool {
+	return info.HasClearIconHash() || bytes.Equal(info.Hash, wire.BlankGIFHash())
 }
 
 // setBARTItemState stores bid as the session's BART item of its type, then

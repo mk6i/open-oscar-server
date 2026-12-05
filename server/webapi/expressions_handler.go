@@ -1,15 +1,23 @@
 package webapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"log/slog"
+	"math"
 	"math/rand"
 	"net/http"
 	"net/url"
+
+	"golang.org/x/image/draw"
 
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
@@ -204,24 +212,27 @@ func (h *ExpressionsHandler) Upload(w http.ResponseWriter, r *http.Request, sess
 	}
 
 	// One byte past the cap distinguishes "exactly at the limit" from "over it".
-	image, err := io.ReadAll(io.LimitReader(r.Body, bartUploadMaxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(r.Body, bartUploadMaxBytes+1))
 	if err != nil {
 		h.Logger.ErrorContext(ctx, "failed to read upload body", "err", err.Error())
 		SendError(w, r, http.StatusBadRequest, "failed to read request body")
 		return
 	}
 	switch {
-	case len(image) == 0:
+	case len(data) == 0:
 		SendErrorDetail(w, r, http.StatusBadRequest, statusParameterError, 0, "empty image")
 		return
-	case len(image) > bartUploadMaxBytes:
+	case len(data) > bartUploadMaxBytes:
 		SendErrorDetail(w, r, http.StatusBadRequest, statusParameterError, 0, "image too large")
+		return
+	case http.DetectContentType(data) == "image/bmp":
+		SendErrorDetail(w, r, http.StatusBadRequest, statusParameterError, 0, "unsupported image")
 		return
 	}
 
 	uploadReply, err := h.BARTService.UpsertItem(ctx, session.OSCARSession,
 		wire.SNACFrame{FoodGroup: wire.BART, SubGroup: wire.BARTUploadQuery},
-		wire.SNAC_0x10_0x02_BARTUploadQuery{Type: bartType, Data: image})
+		wire.SNAC_0x10_0x02_BARTUploadQuery{Type: bartType, Data: data})
 	if err != nil {
 		h.Logger.ErrorContext(ctx, "failed to store BART item", "err", err.Error())
 		SendError(w, r, http.StatusInternalServerError, "failed to store expression")
@@ -239,7 +250,7 @@ func (h *ExpressionsHandler) Upload(w http.ResponseWriter, r *http.Request, sess
 	case wire.BARTReplyCodesSuccess:
 	case wire.BARTReplyCodesTooBig:
 		h.Logger.InfoContext(ctx, "rejected buddy icon over its size limit",
-			"type", bartType, "bytes", len(image))
+			"type", bartType, "bytes", len(data))
 		SendErrorDetail(w, r, http.StatusBadRequest, statusParameterError, 0, "image too large")
 		return
 	default:
@@ -249,7 +260,21 @@ func (h *ExpressionsHandler) Upload(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 
-	if err := h.publishIcon(ctx, session.OSCARSession, bartType, body.ID.Hash); err != nil {
+	ids := []wire.BARTID{{
+		Type:     bartType,
+		BARTInfo: wire.BARTInfo{Flags: wire.BARTFlagsCustom, Hash: body.ID.Hash},
+	}}
+	if bartType == wire.BARTTypesBuddyIconBig {
+		small, err := h.uploadRendition(ctx, session.OSCARSession, data)
+		if err != nil {
+			h.Logger.ErrorContext(ctx, "failed to store buddy icon rendition", "err", err.Error())
+			SendError(w, r, http.StatusInternalServerError, "failed to store expression")
+			return
+		}
+		ids = append(ids, small)
+	}
+
+	if err := h.publishIcon(ctx, session.OSCARSession, ids); err != nil {
 		h.Logger.ErrorContext(ctx, "failed to publish buddy icon",
 			"screenName", session.OSCARSession.IdentScreenName().String(), "err", err.Error())
 		SendError(w, r, http.StatusInternalServerError, "failed to publish expression")
@@ -258,23 +283,60 @@ func (h *ExpressionsHandler) Upload(w http.ResponseWriter, r *http.Request, sess
 
 	h.Logger.InfoContext(ctx, "stored buddy icon",
 		"screenName", session.OSCARSession.IdentScreenName().String(),
-		"bytes", len(image),
+		"bytes", len(data),
 		"hash", fmt.Sprintf("%x", body.ID.Hash))
 
 	SendOK(w, r, &UploadData{ID: fmt.Sprintf("%04x%x", bartType, body.ID.Hash)}, h.Logger)
 }
 
-// publishIcon points the user's feedbag BART reference at hash, which is what
-// makes the icon visible to buddies and to expressions/get.
+// uploadRendition stores big, a big buddy icon, scaled down to the limits of
+// a regular buddy icon, and returns the regular icon's BART ID. If the image
+// can't be scaled to fit or the BART service rejects it, the returned ID holds
+// the clear-icon hash so no stale regular icon stays visible.
+func (h *ExpressionsHandler) uploadRendition(ctx context.Context, instance *state.SessionInstance, big []byte) (wire.BARTID, error) {
+	cleared := wire.BARTID{
+		Type:     wire.BARTTypesBuddyIcon,
+		BARTInfo: wire.BARTInfo{Flags: wire.BARTFlagsCustom, Hash: wire.ClearIconHash()},
+	}
+	limit := wire.BuddyIconLimitFor(wire.BARTTypesBuddyIcon)
+
+	data, err := scaleBuddyIcon(big, limit.MaxDim, limit.MaxBytes)
+	if err != nil {
+		h.Logger.InfoContext(ctx, "can't scale big buddy icon, clearing regular icon", "err", err.Error())
+		return cleared, nil
+	}
+
+	reply, err := h.BARTService.UpsertItem(ctx, instance,
+		wire.SNACFrame{FoodGroup: wire.BART, SubGroup: wire.BARTUploadQuery},
+		wire.SNAC_0x10_0x02_BARTUploadQuery{Type: wire.BARTTypesBuddyIcon, Data: data})
+	if err != nil {
+		return wire.BARTID{}, err
+	}
+	body, ok := reply.Body.(wire.SNAC_0x10_0x03_BARTUploadReply)
+	if !ok {
+		return wire.BARTID{}, fmt.Errorf("unexpected BART upload reply %T", reply.Body)
+	}
+	if body.Code != wire.BARTReplyCodesSuccess {
+		h.Logger.InfoContext(ctx, "rendition rejected, clearing regular icon",
+			"code", body.Code, "bytes", len(data))
+		return cleared, nil
+	}
+	return wire.BARTID{
+		Type:     wire.BARTTypesBuddyIcon,
+		BARTInfo: wire.BARTInfo{Flags: wire.BARTFlagsCustom, Hash: body.ID.Hash},
+	}, nil
+}
+
+// publishIcon points the user's feedbag BART references at ids, which is what
+// makes the icons visible to buddies and to expressions/get.
 //
-// Upserting the item runs the same path an OSCAR client takes when it sets an
+// Upserting the items runs the same path an OSCAR client takes when it sets an
 // icon: the feedbag service sees the asset already in the BART store, stamps it
 // on the session and broadcasts the change to buddies.
 func (h *ExpressionsHandler) publishIcon(
 	ctx context.Context,
 	instance *state.SessionInstance,
-	bartType uint16,
-	hash []byte,
+	ids []wire.BARTID,
 ) error {
 	msg, err := h.FeedbagService.Query(ctx, instance,
 		wire.SNACFrame{FoodGroup: wire.Feedbag, SubGroup: wire.FeedbagQuery})
@@ -287,17 +349,132 @@ func (h *ExpressionsHandler) publishIcon(
 	}
 
 	fl := state.NewFeedbagList(reply.Items, rand.Intn)
-	item, inserted := fl.SetIcon(bartType, hash)
-
-	subGroup := wire.FeedbagUpdateItem
-	if inserted {
-		subGroup = wire.FeedbagInsertItem
+	var inserts, updates []wire.FeedbagItem
+	for _, id := range ids {
+		if item, inserted := fl.AddBARTItem(id); inserted {
+			inserts = append(inserts, item)
+		} else {
+			updates = append(updates, item)
+		}
 	}
 
-	_, err = h.FeedbagService.UpsertItem(ctx, instance,
-		wire.SNACFrame{FoodGroup: wire.Feedbag, SubGroup: subGroup},
-		[]wire.FeedbagItem{item})
-	return err
+	// Delete duplicates of the icon items first: deleting an item that holds
+	// the session's current icon blanks it, which the upserts then replace.
+	if dupes := fl.PendingDeletes(); len(dupes) > 0 {
+		if _, err := h.FeedbagService.DeleteItem(ctx, instance,
+			wire.SNACFrame{FoodGroup: wire.Feedbag, SubGroup: wire.FeedbagDeleteItem},
+			wire.SNAC_0x13_0x0A_FeedbagDeleteItem{Items: dupes}); err != nil {
+			return err
+		}
+	}
+
+	if len(inserts) > 0 {
+		if _, err := h.FeedbagService.UpsertItem(ctx, instance,
+			wire.SNACFrame{FoodGroup: wire.Feedbag, SubGroup: wire.FeedbagInsertItem},
+			inserts); err != nil {
+			return err
+		}
+	}
+	if len(updates) > 0 {
+		if _, err := h.FeedbagService.UpsertItem(ctx, instance,
+			wire.SNACFrame{FoodGroup: wire.Feedbag, SubGroup: wire.FeedbagUpdateItem},
+			updates); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fitWithin returns a rectangle of width x height scaled down to fit within
+// maxDim x maxDim, keeping their ratio and at least 1 pixel on each side.
+// Sizes that already fit are kept.
+func fitWithin(width, height, maxDim int) image.Rectangle {
+	longest := max(width, height)
+	if longest <= maxDim {
+		return image.Rect(0, 0, width, height)
+	}
+	scale := func(n int) int {
+		return max(1, int(math.Round(float64(n)*float64(maxDim)/float64(longest))))
+	}
+	return image.Rect(0, 0, scale(width), scale(height))
+}
+
+// errAnimatedGIF reports an animated GIF, which isn't scaled.
+var errAnimatedGIF = errors.New("animated GIFs aren't scaled")
+
+// scaleBuddyIcon returns data scaled down to fit within maxDim x maxDim
+// pixels, keeping its aspect ratio, and encoded in no more than maxBytes. GIF,
+// JPEG, and PNG images keep their format, except that a PNG too big for
+// maxBytes becomes a JPEG. An image that already fits is returned unchanged;
+// an animated GIF that doesn't fit returns errAnimatedGIF.
+func scaleBuddyIcon(data []byte, maxDim, maxBytes int) ([]byte, error) {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Width <= maxDim && cfg.Height <= maxDim && len(data) <= maxBytes {
+		return data, nil
+	}
+
+	var src image.Image
+	switch format {
+	case "gif":
+		g, err := gif.DecodeAll(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		if len(g.Image) > 1 {
+			return nil, errAnimatedGIF
+		}
+		src = g.Image[0]
+	case "jpeg", "png":
+		if src, _, err = image.Decode(bytes.NewReader(data)); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("unsupported image format %q", format)
+	}
+	scaled := image.NewRGBA(fitWithin(src.Bounds().Dx(), src.Bounds().Dy(), maxDim))
+	draw.CatmullRom.Scale(scaled, scaled.Bounds(), src, src.Bounds(), draw.Src, nil)
+
+	var buf bytes.Buffer
+	switch format {
+	case "gif":
+		// Keep the GIF's own palette, which holds its transparent color.
+		out := image.NewPaletted(scaled.Bounds(), src.(*image.Paletted).Palette)
+		draw.Draw(out, out.Bounds(), scaled, image.Point{}, draw.Src)
+		if err := gif.Encode(&buf, out, nil); err != nil {
+			return nil, err
+		}
+	case "png":
+		enc := png.Encoder{CompressionLevel: png.BestCompression}
+		if err := enc.Encode(&buf, scaled); err != nil {
+			return nil, err
+		}
+	}
+
+	// Encode JPEGs, and PNGs too big for maxBytes, as JPEG.
+	if format == "jpeg" || (format == "png" && buf.Len() > maxBytes) {
+		// JPEG has no transparency, so transparent pixels are drawn on white.
+		opaque := image.NewRGBA(scaled.Bounds())
+		draw.Draw(opaque, opaque.Bounds(), image.White, image.Point{}, draw.Src)
+		draw.Draw(opaque, opaque.Bounds(), scaled, image.Point{}, draw.Over)
+		// JPEG at the highest quality that fits, or else the lowest.
+		for _, quality := range []int{90, 80, 70, 60, 50, 40, 30, 20} {
+			buf.Reset()
+			if err := jpeg.Encode(&buf, opaque, &jpeg.Options{Quality: quality}); err != nil {
+				return nil, err
+			}
+			if buf.Len() <= maxBytes {
+				break
+			}
+		}
+	}
+
+	if buf.Len() > maxBytes {
+		return nil, fmt.Errorf("rendition is %d bytes, over the %d byte limit", buf.Len(), maxBytes)
+	}
+	return buf.Bytes(), nil
 }
 
 // ErrNoBuddyIcon indicates that a user has not set a buddy icon.

@@ -1025,7 +1025,14 @@ paths:
                 $ref: '#/components/schemas/MessageResponse'
     post:
       summary: Upload a BART asset
-      description: Upload a Buddy ART asset with the specified hash and type.
+      description: |
+        Upload a Buddy ART asset with the specified hash and type.
+
+        The asset is stored exactly as sent. The server does not validate it:
+        it doesn't check that the body is a well-formed image of a supported
+        format, that it fits the type's size limits, or that the hash matches
+        the body. The client must do that validation before uploading, since
+        the stored bytes are served to every client that downloads the asset.
       parameters:
         - name: hash
           in: path
@@ -1132,11 +1139,13 @@ paths:
       description: |
         Point the user's feedbag BART item for the given type (for example a
         buddy icon or emoticon set) at an asset already uploaded via
-        `POST /bart/{hash}`. The status message type (2) is rejected. If the
-        user is online, the item is set on their session, their clients
-        receive the feedbag change, and their clients and the buddies who have
-        them on their buddy list receive their updated user info. Setting the
-        asset the user already has is a no-op.
+        `POST /bart/{hash}`. Any other feedbag item of the same type is
+        deleted, so the user keeps one item per type. The status message type
+        (2) is rejected. If the user is online, the item is set on their
+        session, their clients receive the feedbag changes, and their clients
+        and the buddies who have them on their buddy list receive their
+        updated user info. Setting the asset the user already has, with no
+        other item of that type, is a no-op.
       parameters:
         - name: screen_name
           in: path
