@@ -1183,7 +1183,19 @@ func TestReencodeImage(t *testing.T) {
 
 		out, err := reencodeImage("jpeg", in, 1<<16)
 		require.NoError(t, err)
-		assert.Equal(t, jpegAt(decoded, lowest), out)
+		want := jpegAt(decoded, lowest)
+		assert.Equal(t, slices.Concat(want[:2], jfifAPP0, want[2:]), out)
+	})
+
+	t.Run("JPEG is re-encoded as JFIF", func(t *testing.T) {
+		out, err := reencodeImage("jpeg", jpegAt(noise, 90), 1<<16)
+		require.NoError(t, err)
+		assert.Equal(t, []byte{0xFF, 0xD8}, out[:2], "SOI marker")
+		assert.Equal(t, []byte("JFIF\x00"), out[6:11], "JFIF identifier")
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(out))
+		require.NoError(t, err)
+		assert.Equal(t, "jpeg", format)
+		assert.Equal(t, 64, cfg.Width)
 	})
 }
 

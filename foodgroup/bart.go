@@ -176,9 +176,31 @@ var jpegQualities = []int{90, 80, 70, 60, 50, 40, 30, 20}
 // limit.
 var errImageTooBig = errors.New("image too big")
 
+// jfifAPP0 is a JFIF APP0 segment: version 1.01, 1:1 pixel aspect ratio, no
+// thumbnail.
+var jfifAPP0 = []byte{
+	0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00,
+	0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+}
+
+// encodeJFIF writes img to buf as a JPEG at the given quality with a JFIF
+// APP0 segment after the SOI marker. image/jpeg writes no APP0 segment, and
+// some clients recognize a JPEG only by its JFIF identifier.
+func encodeJFIF(buf *bytes.Buffer, img image.Image, quality int) error {
+	var enc bytes.Buffer
+	if err := jpeg.Encode(&enc, img, &jpeg.Options{Quality: quality}); err != nil {
+		return err
+	}
+	out := enc.Bytes()
+	buf.Write(out[:2])
+	buf.Write(jfifAPP0)
+	buf.Write(out[2:])
+	return nil
+}
+
 // reencodeImage decodes data as an image of the given format and encodes it
 // again in that format. Every GIF frame is kept, along with its delay and
-// disposal and the loop count. A JPEG is re-encoded at the highest of
+// disposal and the loop count. A JPEG is re-encoded as JFIF at the highest of
 // jpegQualities whose output is no larger than data and maxBytes. It returns
 // errImageTooBig if the result is over maxBytes.
 func reencodeImage(format string, data []byte, maxBytes int) ([]byte, error) {
@@ -217,7 +239,7 @@ func reencodeImage(format string, data []byte, maxBytes int) ([]byte, error) {
 		target := min(len(data), maxBytes)
 		for _, quality := range jpegQualities {
 			buf.Reset()
-			if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+			if err := encodeJFIF(&buf, img, quality); err != nil {
 				return nil, err
 			}
 			if buf.Len() <= target {

@@ -60,21 +60,18 @@ func (f *FeedbagList) SetMode(mode uint8) {
 	})
 }
 
-// SetIcon upserts the BART reference item that points at the user's buddy
-// icon for the given BART type. Returns the stored item and true if a new item
-// was inserted, or the existing item and false if it was updated in place.
-func (f *FeedbagList) SetIcon(bartType uint16, hash []byte) (wire.FeedbagItem, bool) {
+// AddBARTItem upserts the BART reference item for id's BART type, pointing it
+// at id's BARTInfo. Returns the stored item and true if a new item was
+// inserted, or the existing item and false if it was updated in place.
+func (f *FeedbagList) AddBARTItem(id wire.BARTID) (wire.FeedbagItem, bool) {
 	return f.upsertItem(wire.FeedbagItem{
 		ClassID: wire.FeedbagClassIdBart,
 		// The item is keyed by BART type, held as its decimal string — the
 		// shape FeedbagBARTIDs reads.
-		Name: strconv.FormatUint(uint64(bartType), 10),
+		Name: strconv.FormatUint(uint64(id.Type), 10),
 		TLVLBlock: wire.TLVLBlock{
 			TLVList: wire.TLVList{
-				wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
-					Flags: wire.BARTFlagsCustom,
-					Hash:  hash,
-				}),
+				wire.NewTLVBE(wire.FeedbagAttributesBartInfo, id.BARTInfo),
 			},
 		},
 	})

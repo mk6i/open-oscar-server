@@ -178,8 +178,10 @@ func (s AuthService) RegisterBOSSession(ctx context.Context, authCookie state.Se
 		return nil, fmt.Errorf("FeedbagBARTIDs: %w", err)
 	}
 	for _, bartID := range bartIDs {
-		if _, alreadySet := sess.Session().BARTItem(bartID.Type); !alreadySet {
-			sess.Session().SetBARTItem(bartID)
+		if bartID.Type == wire.BARTTypesBuddyIcon {
+			if _, alreadySet := sess.Session().BARTItem(bartID.Type); !alreadySet {
+				sess.Session().SetBARTItem(bartID)
+			}
 		}
 	}
 

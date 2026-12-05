@@ -1063,7 +1063,9 @@ paths:
             The type of expression being uploaded. This server accepts `buddyIcon`, stored
             as a regular buddy icon (at most 64x64 pixels and 7 KB), and `bigBuddyIcon` or
             `largeBuddyIcon`, stored as a big buddy icon (at most 600x600 pixels and 64 KB).
-            Icons must be GIF, JPEG, BMP, or PNG images.
+            Icons must be GIF, JPEG, BMP, or PNG images. A big buddy icon also replaces
+            the regular buddy icon with a copy scaled down to fit it, so clients that only
+            show regular icons see the same picture.
       requestBody:
         required: true
         description: The raw image bytes.

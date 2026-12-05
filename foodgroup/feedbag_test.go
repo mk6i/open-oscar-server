@@ -455,6 +455,21 @@ func TestFeedbagService_RightsQuery(t *testing.T) {
 }
 
 func TestFeedbagService_UpsertItem(t *testing.T) {
+	// replacedIconItem is a stored buddy icon item that a client replaces by
+	// inserting a buddy icon item under a different item ID.
+	replacedIconItem := wire.FeedbagItem{
+		Name:    fmt.Sprintf("%d", wire.BARTTypesBuddyIcon),
+		ClassID: wire.FeedbagClassIdBart,
+		ItemID:  7247,
+		TLVLBlock: wire.TLVLBlock{
+			TLVList: wire.TLVList{
+				wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+					Flags: wire.BARTFlagsCustom,
+					Hash:  []byte{'o', 'l', 'd', 'h', 'a', 's', 'h'},
+				}),
+			},
+		},
+	}
 	cases := []struct {
 		// name is the unit test name
 		name string
@@ -1470,6 +1485,9 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 					},
 				},
 				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: state.NewIdentScreenName("me")},
+					},
 					feedbagUpsertParams: feedbagUpsertParams{
 						{
 							screenName: state.NewIdentScreenName("me"),
@@ -1625,6 +1643,9 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 					},
 				},
 				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: state.NewIdentScreenName("me")},
+					},
 					feedbagUpsertParams: feedbagUpsertParams{
 						{
 							screenName: state.NewIdentScreenName("me"),
@@ -1660,6 +1681,213 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 									Items: []wire.FeedbagItem{
 										{
 											Name:    fmt.Sprintf("%d", wire.BARTTypesBuddyIcon),
+											ClassID: wire.FeedbagClassIdBart,
+											TLVLBlock: wire.TLVLBlock{
+												TLVList: wire.TLVList{
+													wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+														Flags: wire.BARTFlagsCustom,
+														Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+													}),
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+					relayToSelfParams: relayToSelfParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceUserInfoUpdate,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: func(val any) bool {
+									snac, ok := val.(wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate)
+									if !ok {
+										return false
+									}
+									bartID, exists := snac.UserInfo[0].Bytes(wire.OServiceUserInfoBARTInfo)
+									return assert.True(t, exists) &&
+										assert.Equal(t, "me", snac.UserInfo[0].ScreenName) &&
+										assert.True(t, bytes.Contains(bartID, []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'}), "user info BART hash doesn't match")
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.OService,
+									SubGroup:  wire.OServiceBartReply,
+								},
+								Body: wire.SNAC_0x01_0x21_OServiceBARTReply{
+									BARTID: wire.BARTID{
+										Type: wire.BARTTypesBuddyIcon,
+										BARTInfo: wire.BARTInfo{
+											Flags: wire.BARTFlagsCustom | wire.BARTFlagsKnown,
+											Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagStatus,
+									RequestID: 1234,
+								},
+								Body: wire.SNAC_0x13_0x0E_FeedbagStatus{
+									Results: []uint16{0x0000},
+								},
+							},
+						},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastBuddyArrivedParams: broadcastBuddyArrivedParams{
+						{
+							screenName: state.DisplayScreenName("me"),
+						},
+					},
+				},
+			},
+			expectOutput: nil,
+			instanceMatch: func(instance *state.SessionInstance) {
+				have, hasIcon := instance.Session().BARTItem(wire.BARTTypesBuddyIcon)
+				assert.True(t, hasIcon)
+				want := wire.BARTID{
+					Type: wire.BARTTypesBuddyIcon,
+					BARTInfo: wire.BARTInfo{
+						Flags: wire.BARTFlagsCustom | wire.BARTFlagsKnown,
+						Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+					},
+				}
+				assert.Equal(t, want, have)
+			},
+		},
+		{
+			name:     "add icon under a new item ID, delete the stored item of the same BART type",
+			instance: newTestInstance("me"),
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagInsertItem,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x08_FeedbagInsertItem{
+					Items: []wire.FeedbagItem{
+						{
+							Name:    fmt.Sprintf("%d", wire.BARTTypesBuddyIcon),
+							ItemID:  889,
+							ClassID: wire.FeedbagClassIdBart,
+							TLVLBlock: wire.TLVLBlock{
+								TLVList: wire.TLVList{
+									wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+										Flags: wire.BARTFlagsCustom,
+										Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+									}),
+								},
+							},
+						},
+					},
+				},
+			},
+			mockParams: mockParams{
+				bartItemManagerParams: bartItemManagerParams{
+					bartItemManagerRetrieveParams: bartItemManagerRetrieveParams{
+						{
+							itemHash: []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+							result:   []byte{'i', 'c', 'o', 'n', 'd', 'a', 't', 'a'},
+							err:      nil,
+						},
+					},
+				},
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							results: []wire.FeedbagItem{
+								{ClassID: wire.FeedbagClassIdGroup},
+								replacedIconItem,
+								{
+									Name:    fmt.Sprintf("%d", wire.BARTTypesBuddyIconBig),
+									ClassID: wire.FeedbagClassIdBart,
+									ItemID:  29563,
+								},
+								{
+									Name:    "889",
+									ClassID: wire.FeedbagClassIdBuddy,
+									GroupID: 1,
+									ItemID:  12,
+								},
+							},
+						},
+					},
+					feedbagDeleteParams: feedbagDeleteParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							items:      []wire.FeedbagItem{replacedIconItem},
+						},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							items: []wire.FeedbagItem{
+								{
+									Name:    fmt.Sprintf("%d", wire.BARTTypesBuddyIcon),
+									ItemID:  889,
+									ClassID: wire.FeedbagClassIdBart,
+									TLVLBlock: wire.TLVLBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{
+												Flags: wire.BARTFlagsCustom,
+												Hash:  []byte{'t', 'h', 'e', 'h', 'a', 's', 'h'},
+											}),
+										},
+									},
+								},
+							},
+						},
+					},
+					adjacentUsersParams: adjacentUsersParams{},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagDeleteItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x0A_FeedbagDeleteItem{
+									Items: []wire.FeedbagItem{replacedIconItem},
+								},
+							},
+						},
+					},
+					relayToOtherInstancesParams: relayToOtherInstancesParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagInsertItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
+									Items: []wire.FeedbagItem{
+										{
+											Name:    fmt.Sprintf("%d", wire.BARTTypesBuddyIcon),
+											ItemID:  889,
 											ClassID: wire.FeedbagClassIdBart,
 											TLVLBlock: wire.TLVLBlock{
 												TLVList: wire.TLVList{
@@ -1794,6 +2022,9 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 					},
 				},
 				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: state.NewIdentScreenName("me")},
+					},
 					feedbagUpsertParams: feedbagUpsertParams{
 						{
 							screenName: state.NewIdentScreenName("me"),
@@ -1955,6 +2186,9 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 			},
 			mockParams: mockParams{
 				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: state.NewIdentScreenName("me")},
+					},
 					feedbagUpsertParams: feedbagUpsertParams{
 						{
 							screenName: state.NewIdentScreenName("me"),
@@ -2109,6 +2343,9 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 					},
 				},
 				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: state.NewIdentScreenName("me")},
+					},
 					feedbagUpsertParams: feedbagUpsertParams{
 						{
 							screenName: state.NewIdentScreenName("me"),
@@ -2359,6 +2596,9 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 					},
 				},
 				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: state.NewIdentScreenName("me")},
+					},
 					feedbagUpsertParams: feedbagUpsertParams{
 						{
 							screenName: state.NewIdentScreenName("me"),
@@ -3182,6 +3422,16 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 			for _, params := range tc.mockParams.feedbagUpsertParams {
 				feedbagManager.EXPECT().
 					FeedbagUpsert(matchContext(), params.screenName, params.items).
+					Return(nil)
+			}
+			for _, params := range tc.mockParams.feedbagParams {
+				feedbagManager.EXPECT().
+					Feedbag(matchContext(), params.screenName).
+					Return(params.results, params.err)
+			}
+			for _, params := range tc.mockParams.feedbagDeleteParams {
+				feedbagManager.EXPECT().
+					FeedbagDelete(matchContext(), params.screenName, params.items).
 					Return(nil)
 			}
 			messageRelayer := newMockMessageRelayer(t)

@@ -311,8 +311,18 @@ func (s *FeedbagService) UpsertItem(ctx context.Context, instance *state.Session
 		toUpsert = append(toUpsert, item)
 	}
 
+	replaced, err := s.replacedBARTItems(ctx, instance.IdentScreenName(), toUpsert)
+	if err != nil {
+		return nil, err
+	}
+
 	if len(toUpsert) > 0 {
 		if err := s.feedbagManager.FeedbagUpsert(ctx, instance.IdentScreenName(), toUpsert); err != nil {
+			return nil, err
+		}
+	}
+	if len(replaced) > 0 {
+		if err := s.feedbagManager.FeedbagDelete(ctx, instance.IdentScreenName(), replaced); err != nil {
 			return nil, err
 		}
 	}
@@ -354,6 +364,19 @@ func (s *FeedbagService) UpsertItem(ctx context.Context, instance *state.Session
 			Items: toUpsert,
 		},
 	})
+
+	if len(replaced) > 0 {
+		s.messageRelayer.RelayToScreenName(ctx, instance.IdentScreenName(), wire.SNACMessage{
+			Frame: wire.SNACFrame{
+				FoodGroup: wire.Feedbag,
+				SubGroup:  wire.FeedbagDeleteItem,
+				RequestID: wire.ReqIDFromServer,
+			},
+			Body: wire.SNAC_0x13_0x0A_FeedbagDeleteItem{
+				Items: replaced,
+			},
+		})
+	}
 
 	var filter []state.IdentScreenName
 	var alertAll bool
@@ -432,6 +455,42 @@ func (s *FeedbagService) UpsertItem(ctx context.Context, instance *state.Session
 	}
 
 	return nil, nil
+}
+
+// replacedBARTItems returns the stored BART items that items replace: those of
+// a BART type in items but stored under a different group or item ID. A
+// feedbag holds at most one BART item per type.
+func (s *FeedbagService) replacedBARTItems(ctx context.Context, me state.IdentScreenName, items []wire.FeedbagItem) ([]wire.FeedbagItem, error) {
+	type itemKey struct{ groupID, itemID uint16 }
+	upserted := make(map[itemKey]bool)
+	types := make(map[uint64]bool)
+	for _, item := range items {
+		if item.ClassID != wire.FeedbagClassIdBart {
+			continue
+		}
+		if bartType, err := strconv.ParseUint(item.Name, 0, 16); err == nil {
+			types[bartType] = true
+			upserted[itemKey{item.GroupID, item.ItemID}] = true
+		}
+	}
+	if len(types) == 0 {
+		return nil, nil
+	}
+
+	stored, err := s.feedbagManager.Feedbag(ctx, me)
+	if err != nil {
+		return nil, err
+	}
+	var replaced []wire.FeedbagItem
+	for _, item := range stored {
+		if item.ClassID != wire.FeedbagClassIdBart || upserted[itemKey{item.GroupID, item.ItemID}] {
+			continue
+		}
+		if bartType, err := strconv.ParseUint(item.Name, 0, 16); err == nil && types[bartType] {
+			replaced = append(replaced, item)
+		}
+	}
+	return replaced, nil
 }
 
 // feedbagBARTUpdate is a BART item from a feedbag upsert and whether the BART

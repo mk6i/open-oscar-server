@@ -2237,7 +2237,7 @@ func putFeedbagBARTHandler(w http.ResponseWriter, r *http.Request, userManager U
 	}
 
 	fbList := state.NewFeedbagList(items, randInt)
-	_, inserted := fbList.SetIcon(bartID.Type, hash)
+	_, inserted := fbList.AddBARTItem(bartID)
 
 	if pending := fbList.PendingUpdates(); len(pending) > 0 {
 		if err := feedbagManager.FeedbagUpsert(r.Context(), me, pending); err != nil {
