@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/csv"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -2183,17 +2182,57 @@ func (s OSCARProxy) newHTTPAuthToken(me state.IdentScreenName) (string, error) {
 // assigned to its corresponding args pointer. It returns the remaining
 // arguments as varargs.
 func parseArgs(payload []byte, args ...*string) (varArgs []string, err error) {
-	if len(payload) == 0 && len(args) == 0 {
-		return []string{}, nil
-	}
-	reader := csv.NewReader(bytes.NewReader(payload))
-	reader.Comma = ' '
-	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = true
+	segs := []string{}
+	var buf strings.Builder
+	inToken := false
+	inQuotes := false
 
-	segs, err := reader.Read()
-	if err != nil {
-		return []string{}, fmt.Errorf("CSV reader error: %w", err)
+	for i := 0; i < len(payload); i++ {
+		b := payload[i]
+		if inQuotes {
+			switch b {
+			case '\\':
+				buf.WriteByte(b)
+				if i+1 < len(payload) {
+					i++
+					buf.WriteByte(payload[i])
+				}
+			case '"':
+				inQuotes = false
+			default:
+				buf.WriteByte(b)
+			}
+			continue
+		}
+
+		switch b {
+		case ' ':
+			if inToken {
+				segs = append(segs, buf.String())
+				buf.Reset()
+				inToken = false
+			}
+		case '"':
+			inToken = true
+			inQuotes = true
+		case '\\':
+			inToken = true
+			buf.WriteByte(b)
+			if i+1 < len(payload) {
+				i++
+				buf.WriteByte(payload[i])
+			}
+		default:
+			inToken = true
+			buf.WriteByte(b)
+		}
+	}
+
+	if inQuotes {
+		return []string{}, errors.New("unterminated quoted argument")
+	}
+	if inToken {
+		segs = append(segs, buf.String())
 	}
 
 	if len(segs) < len(args) {
@@ -2208,7 +2247,7 @@ func parseArgs(payload []byte, args ...*string) (varArgs []string, err error) {
 	}
 
 	// dump remaining arguments as varargs
-	return segs[len(args):], err
+	return segs[len(args):], nil
 }
 
 // runtimeErr is a convenience function that logs an error and returns a TOC
