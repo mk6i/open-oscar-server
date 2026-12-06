@@ -430,6 +430,15 @@ type ICQHomepageCategory struct {
 	Description string
 }
 
+// ICQEmailFor returns u's ICQ email address as viewer may see it: the address
+// if u publishes it or viewer is u, otherwise "".
+func (u *User) ICQEmailFor(viewer IdentScreenName) string {
+	if u.ICQInfo.Basic.PublishEmail || viewer == u.IdentScreenName {
+		return u.ICQInfo.Basic.EmailAddress
+	}
+	return ""
+}
+
 // Age returns the user's age relative to their birthday and timeNow.
 func (u *User) Age(timeNow func() time.Time) uint16 {
 	now := timeNow().UTC()

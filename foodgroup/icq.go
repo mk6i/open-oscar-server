@@ -106,7 +106,7 @@ func (s *ICQService) FindByICQName(ctx context.Context, instance *state.SessionI
 
 	for i := 0; i < len(res); i++ {
 		last := i == len(res)-1
-		resp := s.createResult(res[i])
+		resp := s.createResult(res[i], instance.IdentScreenName())
 		if err := s.replySearchHit(ctx, instance, resp, inFrame.RequestID, last, seq); err != nil {
 			return err
 		}
@@ -124,7 +124,7 @@ func (s *ICQService) FindByICQEmail(ctx context.Context, instance *state.Session
 	case err != nil:
 		return s.reportSearchFailure(ctx, instance, seq, inFrame.RequestID)
 	default:
-		return s.replySearchHit(ctx, instance, s.createResult(res), inFrame.RequestID, true, seq)
+		return s.replySearchHit(ctx, instance, s.createResult(res, instance.IdentScreenName()), inFrame.RequestID, true, seq)
 	}
 }
 
@@ -147,7 +147,7 @@ func (s *ICQService) FindByEmail3(ctx context.Context, instance *state.SessionIn
 		s.logger.Error("FindByICQEmail failed", "err", err.Error())
 		return s.reportSearchFailure(ctx, instance, seq, inFrame.RequestID)
 	default:
-		return s.replySearchHit(ctx, instance, s.createResult(res), inFrame.RequestID, true, seq)
+		return s.replySearchHit(ctx, instance, s.createResult(res, instance.IdentScreenName()), inFrame.RequestID, true, seq)
 	}
 }
 
@@ -165,7 +165,7 @@ func (s *ICQService) FindByICQInterests(ctx context.Context, instance *state.Ses
 
 	for i := 0; i < len(res); i++ {
 		last := i == len(res)-1
-		resp := s.createResult(res[i])
+		resp := s.createResult(res[i], instance.IdentScreenName())
 		if err := s.replySearchHit(ctx, instance, resp, inFrame.RequestID, last, seq); err != nil {
 			return err
 		}
@@ -325,7 +325,7 @@ func (s *ICQService) FindByWhitePages2(ctx context.Context, instance *state.Sess
 
 	for i := 0; i < len(users); i++ {
 		isLast := i == len(users)-1
-		details := s.createResult(users[i])
+		details := s.createResult(users[i], instance.IdentScreenName())
 		if err := s.replySearchHit(ctx, instance, details, inFrame.RequestID, isLast, seq); err != nil {
 			return err
 		}
@@ -344,7 +344,7 @@ func (s *ICQService) FindByUIN(ctx context.Context, instance *state.SessionInsta
 		s.logger.Error("FindByUIN failed", "err", err.Error())
 		return s.reportSearchFailure(ctx, instance, seq, inFrame.RequestID)
 	default:
-		return s.replySearchHit(ctx, instance, s.createResult(res), inFrame.RequestID, true, seq)
+		return s.replySearchHit(ctx, instance, s.createResult(res, instance.IdentScreenName()), inFrame.RequestID, true, seq)
 	}
 }
 
@@ -363,7 +363,7 @@ func (s *ICQService) FindByUIN2(ctx context.Context, instance *state.SessionInst
 		s.logger.Error("FindByUIN failed", "err", err.Error())
 		return s.reportSearchFailure(ctx, instance, seq, inFrame.RequestID)
 	default:
-		return s.replySearchHit(ctx, instance, s.createResult(res), inFrame.RequestID, true, seq)
+		return s.replySearchHit(ctx, instance, s.createResult(res, instance.IdentScreenName()), inFrame.RequestID, true, seq)
 	}
 }
 
@@ -1013,7 +1013,7 @@ func (s *ICQService) ShortUserInfo(ctx context.Context, instance *state.SessionI
 		Nickname:   user.ICQInfo.Basic.Nickname,
 		FirstName:  user.ICQInfo.Basic.FirstName,
 		LastName:   user.ICQInfo.Basic.LastName,
-		Email:      user.ICQInfo.Basic.EmailAddress,
+		Email:      user.ICQEmailFor(instance.IdentScreenName()),
 		Gender:     uint8(user.ICQInfo.More.Gender),
 	}
 	if !user.ICQInfo.Permissions.AuthRequired {
@@ -1054,7 +1054,7 @@ func (s *ICQService) userInfo(ctx context.Context, instance *state.SessionInstan
 		Nickname:    user.ICQInfo.Basic.Nickname,
 		FirstName:   user.ICQInfo.Basic.FirstName,
 		LastName:    user.ICQInfo.Basic.LastName,
-		Email:       user.ICQInfo.Basic.EmailAddress,
+		Email:       user.ICQEmailFor(instance.IdentScreenName()),
 		City:        user.ICQInfo.Basic.City,
 		State:       user.ICQInfo.Basic.State,
 		Phone:       user.ICQInfo.Basic.Phone,
@@ -1401,7 +1401,8 @@ func (s *ICQService) reqAckStatus(ctx context.Context, instance *state.SessionIn
 	return s.reply(ctx, instance, msg, requestID, 0)
 }
 
-func (s *ICQService) createResult(res state.User) wire.ICQUserSearchRecord {
+// createResult builds the search record for res as viewer sees it.
+func (s *ICQService) createResult(res state.User, viewer state.IdentScreenName) wire.ICQUserSearchRecord {
 	uin, _ := strconv.Atoi(res.IdentScreenName.String())
 
 	searchRecord := wire.ICQUserSearchRecord{
@@ -1409,7 +1410,7 @@ func (s *ICQService) createResult(res state.User) wire.ICQUserSearchRecord {
 		Nickname:  res.ICQInfo.Basic.Nickname,
 		FirstName: res.ICQInfo.Basic.FirstName,
 		LastName:  res.ICQInfo.Basic.LastName,
-		Email:     res.ICQInfo.Basic.EmailAddress,
+		Email:     res.ICQEmailFor(viewer),
 		Gender:    uint8(res.ICQInfo.More.Gender),
 		Age:       res.Age(s.timeNow),
 	}
@@ -1580,8 +1581,8 @@ func (s *ICQService) directorySearch(ctx context.Context, instance *state.Sessio
 		if u.ICQInfo.Basic.Nickname != "" {
 			tlvs.Append(wire.NewTLVBE(wire.ICQDirTLVTagsNickname, u.ICQInfo.Basic.Nickname))
 		}
-		if u.ICQInfo.Basic.EmailAddress != "" {
-			tlvs.Append(wire.NewTLVBE(wire.ICQDirTLVTagsVerifiedEmail, u.ICQInfo.Basic.EmailAddress))
+		if email := u.ICQEmailFor(instance.IdentScreenName()); email != "" {
+			tlvs.Append(wire.NewTLVBE(wire.ICQDirTLVTagsVerifiedEmail, email))
 		}
 		if u.ICQInfo.More.Gender != 0 {
 			tlvs.Append(wire.NewTLVBE(wire.ICQDirTLVTagsGender, uint8(u.ICQInfo.More.Gender)))

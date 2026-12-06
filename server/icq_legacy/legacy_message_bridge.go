@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
@@ -241,7 +242,7 @@ func (b *LegacyMessageBridge) handleBuddyDeparted(session *LegacySession, msg wi
 
 // buildLegacyAuthFields looks up a user's profile and returns FE-delimited
 // fields (nick, first, last, email) truncated to legacy ICQ limits.
-func (b *LegacyMessageBridge) buildLegacyAuthFields(uin uint32) (nick, firstName, lastName, email string) {
+func (b *LegacyMessageBridge) buildLegacyAuthFields(viewerUIN uint32, uin uint32) (nick, firstName, lastName, email string) {
 	nick = fmt.Sprintf("%d", uin)
 	if user, err := b.userFinder.FindByUIN(context.Background(), uin); err == nil {
 		if user.ICQInfo.Basic.Nickname != "" {
@@ -249,7 +250,7 @@ func (b *LegacyMessageBridge) buildLegacyAuthFields(uin uint32) (nick, firstName
 		}
 		firstName = user.ICQInfo.Basic.FirstName
 		lastName = user.ICQInfo.Basic.LastName
-		email = user.ICQInfo.Basic.EmailAddress
+		email = user.ICQEmailFor(state.NewIdentScreenName(strconv.FormatUint(uint64(viewerUIN), 10)))
 	}
 	if len(nick) > 20 {
 		nick = nick[:20]
@@ -279,7 +280,7 @@ func (b *LegacyMessageBridge) handleAuthRequest(session *LegacySession, msg wire
 		return
 	}
 
-	nick, first, last, email := b.buildLegacyAuthFields(fromUIN)
+	nick, first, last, email := b.buildLegacyAuthFields(session.UIN, fromUIN)
 	reason := utf8ToLatin1(body.Reason)
 	text := fmt.Sprintf("%s\xFE%s\xFE%s\xFE%s\xFE1\xFE%s", nick, first, last, email, reason)
 
@@ -310,7 +311,7 @@ func (b *LegacyMessageBridge) handleAuthResponse(session *LegacySession, msg wir
 		return
 	}
 
-	nick, first, last, email := b.buildLegacyAuthFields(fromUIN)
+	nick, first, last, email := b.buildLegacyAuthFields(session.UIN, fromUIN)
 
 	var msgType uint16
 	var text string

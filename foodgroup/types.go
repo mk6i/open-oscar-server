@@ -273,7 +273,7 @@ type ICQUserFinder interface {
 	// FindByUIN returns the user with a matching UIN.
 	FindByUIN(ctx context.Context, UIN uint32) (state.User, error)
 
-	// FindByICQEmail returns the user with a matching ICQ-registered email address.
+	// FindByICQEmail returns the user with a matching published ICQ email address.
 	FindByICQEmail(ctx context.Context, email string) (state.User, error)
 
 	// FindByICQName returns users matching the given first name, last name, and/or nickname.

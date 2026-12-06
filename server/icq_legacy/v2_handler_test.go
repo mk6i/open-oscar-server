@@ -564,7 +564,7 @@ func TestV2Handler_HandleUserAdd(t *testing.T) {
 			setup: v2CaseSetup(func(e v2HandleEnv) {
 				e.Service.EXPECT().ProcessUserAdd(mock.Anything, mock.Anything, mock.Anything).
 					Return(&UserAddResult{}, nil).Once()
-				e.Service.EXPECT().GetUserInfoForProtocol(mock.Anything, uint32(99999)).Return(nil, nil).Once()
+				e.Service.EXPECT().GetUserInfoForProtocol(mock.Anything, testV2UIN, uint32(99999)).Return(nil, nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 			}, func(e v2HandleEnv, err error) {
 				assert.Contains(e.T, e.Session.GetContactList(), uint32(99999))
@@ -587,7 +587,7 @@ func TestV2Handler_HandleSearchUIN(t *testing.T) {
 			session: v2Session(testV2UIN),
 			pkt:     buildV2ClientPacket(defaultV2Pkt(ICQLegacyCmdSearchUIN, v2SearchUINData(1, 99999))),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().SearchByUIN(mock.Anything, uint32(99999)).
+				e.Service.EXPECT().SearchByUIN(mock.Anything, testV2UIN, uint32(99999)).
 					Return(&LegacyUserSearchResult{UIN: 99999}, nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(3)
 			}, nil),
@@ -597,7 +597,7 @@ func TestV2Handler_HandleSearchUIN(t *testing.T) {
 			session: v2Session(testV2UIN),
 			pkt:     buildV2ClientPacket(defaultV2Pkt(ICQLegacyCmdSearchUIN, v2SearchUINData(1, 99999))),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().SearchByUIN(mock.Anything, uint32(99999)).
+				e.Service.EXPECT().SearchByUIN(mock.Anything, testV2UIN, uint32(99999)).
 					Return(&LegacyUserSearchResult{}, nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 			}, nil),
@@ -681,7 +681,7 @@ func TestV2Handler_HandleInfoReq(t *testing.T) {
 			session: v2Session(testV2UIN),
 			pkt:     buildV2ClientPacket(defaultV2Pkt(ICQLegacyCmdInfoReq, v2InfoReqData(99999))),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().GetUserInfo(mock.Anything, uint32(99999)).
+				e.Service.EXPECT().GetUserInfo(mock.Anything, testV2UIN, uint32(99999)).
 					Return(&LegacyUserSearchResult{UIN: 99999, Nickname: "nick"}, nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 			}, nil),
@@ -696,7 +696,7 @@ func TestV2Handler_HandleExtInfoReq(t *testing.T) {
 			session: v2Session(testV2UIN),
 			pkt:     buildV2ClientPacket(defaultV2Pkt(ICQLegacyCmdExtInfoReq, v2InfoReqData(99999))),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().GetFullUserInfo(mock.Anything, uint32(99999)).Return(testMinimalUser(), nil).Once()
+				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV2UIN, uint32(99999)).Return(testMinimalUser(), nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 			}, nil),
 		},
@@ -719,7 +719,7 @@ func TestV2Handler_HandleUpdateBasic(t *testing.T) {
 				return buf.Bytes()
 			}())),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV2UIN).Return(testMinimalUser(), nil).Once()
+				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV2UIN, testV2UIN).Return(testMinimalUser(), nil).Once()
 				e.Service.EXPECT().UpdateBasicInfo(mock.Anything, testV2UIN, mock.Anything).Return(nil).Once()
 				e.Service.EXPECT().SetAuthMode(mock.Anything, testV2UIN, false).Return(nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
@@ -735,7 +735,7 @@ func TestV2Handler_HandleSearchUser(t *testing.T) {
 			session: v2Session(testV2UIN),
 			pkt:     buildV2ClientPacket(defaultV2Pkt(ICQLegacyCmdSearchUser, v2SearchUserData(1, "alice"))),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().SearchByName(mock.Anything, "alice", "", "", "").
+				e.Service.EXPECT().SearchByName(mock.Anything, testV2UIN, "alice", "", "", "").
 					Return([]LegacyUserSearchResult{{UIN: 99999, Nickname: "alice"}}, nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(3)
 			}, nil),
@@ -745,7 +745,7 @@ func TestV2Handler_HandleSearchUser(t *testing.T) {
 			session: v2Session(testV2UIN),
 			pkt:     buildV2ClientPacket(defaultV2Pkt(ICQLegacyCmdSearchUser, v2SearchUserData(1, "nobody"))),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().SearchByName(mock.Anything, "nobody", "", "", "").
+				e.Service.EXPECT().SearchByName(mock.Anything, testV2UIN, "nobody", "", "", "").
 					Return(nil, nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 			}, nil),
@@ -775,7 +775,7 @@ func TestV2Handler_HandleUpdateDetail(t *testing.T) {
 			session: v2Session(testV2UIN),
 			pkt:     buildV2ClientPacket(defaultV2Pkt(ICQLegacyCmdUpdateDetail, v2UpdateDetailData(3))),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV2UIN).Return(testMinimalUser(), nil).Once()
+				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV2UIN, testV2UIN).Return(testMinimalUser(), nil).Once()
 				e.Service.EXPECT().UpdateBasicInfo(mock.Anything, testV2UIN, mock.Anything).Return(nil).Once()
 				e.Service.EXPECT().UpdateMoreInfo(mock.Anything, testV2UIN, mock.Anything).Return(nil).Once()
 				e.Service.EXPECT().SetNotes(mock.Anything, testV2UIN, "about me").Return(nil).Once()

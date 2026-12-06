@@ -367,8 +367,8 @@ func (_c *mockLegacyService_GetAffiliations_Call) RunAndReturn(run func(ctx cont
 }
 
 // GetFullUserInfo provides a mock function for the type mockLegacyService
-func (_mock *mockLegacyService) GetFullUserInfo(ctx context.Context, uin uint32) (*state.User, error) {
-	ret := _mock.Called(ctx, uin)
+func (_mock *mockLegacyService) GetFullUserInfo(ctx context.Context, viewerUIN uint32, uin uint32) (*state.User, error) {
+	ret := _mock.Called(ctx, viewerUIN, uin)
 
 	if len(ret) == 0 {
 		panic("no return value specified for GetFullUserInfo")
@@ -376,18 +376,18 @@ func (_mock *mockLegacyService) GetFullUserInfo(ctx context.Context, uin uint32)
 
 	var r0 *state.User
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) (*state.User, error)); ok {
-		return returnFunc(ctx, uin)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32) (*state.User, error)); ok {
+		return returnFunc(ctx, viewerUIN, uin)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) *state.User); ok {
-		r0 = returnFunc(ctx, uin)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32) *state.User); ok {
+		r0 = returnFunc(ctx, viewerUIN, uin)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*state.User)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32) error); ok {
-		r1 = returnFunc(ctx, uin)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32, uint32) error); ok {
+		r1 = returnFunc(ctx, viewerUIN, uin)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -401,12 +401,13 @@ type mockLegacyService_GetFullUserInfo_Call struct {
 
 // GetFullUserInfo is a helper method to define mock.On call
 //   - ctx context.Context
+//   - viewerUIN uint32
 //   - uin uint32
-func (_e *mockLegacyService_Expecter) GetFullUserInfo(ctx any, uin any) *mockLegacyService_GetFullUserInfo_Call {
-	return &mockLegacyService_GetFullUserInfo_Call{Call: _e.mock.On("GetFullUserInfo", ctx, uin)}
+func (_e *mockLegacyService_Expecter) GetFullUserInfo(ctx any, viewerUIN any, uin any) *mockLegacyService_GetFullUserInfo_Call {
+	return &mockLegacyService_GetFullUserInfo_Call{Call: _e.mock.On("GetFullUserInfo", ctx, viewerUIN, uin)}
 }
 
-func (_c *mockLegacyService_GetFullUserInfo_Call) Run(run func(ctx context.Context, uin uint32)) *mockLegacyService_GetFullUserInfo_Call {
+func (_c *mockLegacyService_GetFullUserInfo_Call) Run(run func(ctx context.Context, viewerUIN uint32, uin uint32)) *mockLegacyService_GetFullUserInfo_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -416,9 +417,14 @@ func (_c *mockLegacyService_GetFullUserInfo_Call) Run(run func(ctx context.Conte
 		if args[1] != nil {
 			arg1 = args[1].(uint32)
 		}
+		var arg2 uint32
+		if args[2] != nil {
+			arg2 = args[2].(uint32)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -429,7 +435,7 @@ func (_c *mockLegacyService_GetFullUserInfo_Call) Return(user *state.User, err e
 	return _c
 }
 
-func (_c *mockLegacyService_GetFullUserInfo_Call) RunAndReturn(run func(ctx context.Context, uin uint32) (*state.User, error)) *mockLegacyService_GetFullUserInfo_Call {
+func (_c *mockLegacyService_GetFullUserInfo_Call) RunAndReturn(run func(ctx context.Context, viewerUIN uint32, uin uint32) (*state.User, error)) *mockLegacyService_GetFullUserInfo_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -705,8 +711,8 @@ func (_c *mockLegacyService_GetOfflineMessages_Call) RunAndReturn(run func(ctx c
 }
 
 // GetUserInfo provides a mock function for the type mockLegacyService
-func (_mock *mockLegacyService) GetUserInfo(ctx context.Context, uin uint32) (*LegacyUserSearchResult, error) {
-	ret := _mock.Called(ctx, uin)
+func (_mock *mockLegacyService) GetUserInfo(ctx context.Context, viewerUIN uint32, uin uint32) (*LegacyUserSearchResult, error) {
+	ret := _mock.Called(ctx, viewerUIN, uin)
 
 	if len(ret) == 0 {
 		panic("no return value specified for GetUserInfo")
@@ -714,18 +720,18 @@ func (_mock *mockLegacyService) GetUserInfo(ctx context.Context, uin uint32) (*L
 
 	var r0 *LegacyUserSearchResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) (*LegacyUserSearchResult, error)); ok {
-		return returnFunc(ctx, uin)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32) (*LegacyUserSearchResult, error)); ok {
+		return returnFunc(ctx, viewerUIN, uin)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) *LegacyUserSearchResult); ok {
-		r0 = returnFunc(ctx, uin)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32) *LegacyUserSearchResult); ok {
+		r0 = returnFunc(ctx, viewerUIN, uin)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*LegacyUserSearchResult)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32) error); ok {
-		r1 = returnFunc(ctx, uin)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32, uint32) error); ok {
+		r1 = returnFunc(ctx, viewerUIN, uin)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -739,12 +745,13 @@ type mockLegacyService_GetUserInfo_Call struct {
 
 // GetUserInfo is a helper method to define mock.On call
 //   - ctx context.Context
+//   - viewerUIN uint32
 //   - uin uint32
-func (_e *mockLegacyService_Expecter) GetUserInfo(ctx any, uin any) *mockLegacyService_GetUserInfo_Call {
-	return &mockLegacyService_GetUserInfo_Call{Call: _e.mock.On("GetUserInfo", ctx, uin)}
+func (_e *mockLegacyService_Expecter) GetUserInfo(ctx any, viewerUIN any, uin any) *mockLegacyService_GetUserInfo_Call {
+	return &mockLegacyService_GetUserInfo_Call{Call: _e.mock.On("GetUserInfo", ctx, viewerUIN, uin)}
 }
 
-func (_c *mockLegacyService_GetUserInfo_Call) Run(run func(ctx context.Context, uin uint32)) *mockLegacyService_GetUserInfo_Call {
+func (_c *mockLegacyService_GetUserInfo_Call) Run(run func(ctx context.Context, viewerUIN uint32, uin uint32)) *mockLegacyService_GetUserInfo_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -754,9 +761,14 @@ func (_c *mockLegacyService_GetUserInfo_Call) Run(run func(ctx context.Context, 
 		if args[1] != nil {
 			arg1 = args[1].(uint32)
 		}
+		var arg2 uint32
+		if args[2] != nil {
+			arg2 = args[2].(uint32)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -767,14 +779,14 @@ func (_c *mockLegacyService_GetUserInfo_Call) Return(legacyUserSearchResult *Leg
 	return _c
 }
 
-func (_c *mockLegacyService_GetUserInfo_Call) RunAndReturn(run func(ctx context.Context, uin uint32) (*LegacyUserSearchResult, error)) *mockLegacyService_GetUserInfo_Call {
+func (_c *mockLegacyService_GetUserInfo_Call) RunAndReturn(run func(ctx context.Context, viewerUIN uint32, uin uint32) (*LegacyUserSearchResult, error)) *mockLegacyService_GetUserInfo_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // GetUserInfoForProtocol provides a mock function for the type mockLegacyService
-func (_mock *mockLegacyService) GetUserInfoForProtocol(ctx context.Context, targetUIN uint32) (*UserInfoResult, error) {
-	ret := _mock.Called(ctx, targetUIN)
+func (_mock *mockLegacyService) GetUserInfoForProtocol(ctx context.Context, viewerUIN uint32, targetUIN uint32) (*UserInfoResult, error) {
+	ret := _mock.Called(ctx, viewerUIN, targetUIN)
 
 	if len(ret) == 0 {
 		panic("no return value specified for GetUserInfoForProtocol")
@@ -782,18 +794,18 @@ func (_mock *mockLegacyService) GetUserInfoForProtocol(ctx context.Context, targ
 
 	var r0 *UserInfoResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) (*UserInfoResult, error)); ok {
-		return returnFunc(ctx, targetUIN)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32) (*UserInfoResult, error)); ok {
+		return returnFunc(ctx, viewerUIN, targetUIN)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) *UserInfoResult); ok {
-		r0 = returnFunc(ctx, targetUIN)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32) *UserInfoResult); ok {
+		r0 = returnFunc(ctx, viewerUIN, targetUIN)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*UserInfoResult)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32) error); ok {
-		r1 = returnFunc(ctx, targetUIN)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32, uint32) error); ok {
+		r1 = returnFunc(ctx, viewerUIN, targetUIN)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -807,12 +819,13 @@ type mockLegacyService_GetUserInfoForProtocol_Call struct {
 
 // GetUserInfoForProtocol is a helper method to define mock.On call
 //   - ctx context.Context
+//   - viewerUIN uint32
 //   - targetUIN uint32
-func (_e *mockLegacyService_Expecter) GetUserInfoForProtocol(ctx any, targetUIN any) *mockLegacyService_GetUserInfoForProtocol_Call {
-	return &mockLegacyService_GetUserInfoForProtocol_Call{Call: _e.mock.On("GetUserInfoForProtocol", ctx, targetUIN)}
+func (_e *mockLegacyService_Expecter) GetUserInfoForProtocol(ctx any, viewerUIN any, targetUIN any) *mockLegacyService_GetUserInfoForProtocol_Call {
+	return &mockLegacyService_GetUserInfoForProtocol_Call{Call: _e.mock.On("GetUserInfoForProtocol", ctx, viewerUIN, targetUIN)}
 }
 
-func (_c *mockLegacyService_GetUserInfoForProtocol_Call) Run(run func(ctx context.Context, targetUIN uint32)) *mockLegacyService_GetUserInfoForProtocol_Call {
+func (_c *mockLegacyService_GetUserInfoForProtocol_Call) Run(run func(ctx context.Context, viewerUIN uint32, targetUIN uint32)) *mockLegacyService_GetUserInfoForProtocol_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -822,9 +835,14 @@ func (_c *mockLegacyService_GetUserInfoForProtocol_Call) Run(run func(ctx contex
 		if args[1] != nil {
 			arg1 = args[1].(uint32)
 		}
+		var arg2 uint32
+		if args[2] != nil {
+			arg2 = args[2].(uint32)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -835,7 +853,7 @@ func (_c *mockLegacyService_GetUserInfoForProtocol_Call) Return(userInfoResult *
 	return _c
 }
 
-func (_c *mockLegacyService_GetUserInfoForProtocol_Call) RunAndReturn(run func(ctx context.Context, targetUIN uint32) (*UserInfoResult, error)) *mockLegacyService_GetUserInfoForProtocol_Call {
+func (_c *mockLegacyService_GetUserInfoForProtocol_Call) RunAndReturn(run func(ctx context.Context, viewerUIN uint32, targetUIN uint32) (*UserInfoResult, error)) *mockLegacyService_GetUserInfoForProtocol_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1404,8 +1422,8 @@ func (_c *mockLegacyService_RegisterNewUser_Call) RunAndReturn(run func(ctx cont
 }
 
 // SearchByName provides a mock function for the type mockLegacyService
-func (_mock *mockLegacyService) SearchByName(ctx context.Context, nick string, first string, last string, email string) ([]LegacyUserSearchResult, error) {
-	ret := _mock.Called(ctx, nick, first, last, email)
+func (_mock *mockLegacyService) SearchByName(ctx context.Context, viewerUIN uint32, nick string, first string, last string, email string) ([]LegacyUserSearchResult, error) {
+	ret := _mock.Called(ctx, viewerUIN, nick, first, last, email)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SearchByName")
@@ -1413,18 +1431,18 @@ func (_mock *mockLegacyService) SearchByName(ctx context.Context, nick string, f
 
 	var r0 []LegacyUserSearchResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) ([]LegacyUserSearchResult, error)); ok {
-		return returnFunc(ctx, nick, first, last, email)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, string, string, string, string) ([]LegacyUserSearchResult, error)); ok {
+		return returnFunc(ctx, viewerUIN, nick, first, last, email)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) []LegacyUserSearchResult); ok {
-		r0 = returnFunc(ctx, nick, first, last, email)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, string, string, string, string) []LegacyUserSearchResult); ok {
+		r0 = returnFunc(ctx, viewerUIN, nick, first, last, email)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]LegacyUserSearchResult)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string, string) error); ok {
-		r1 = returnFunc(ctx, nick, first, last, email)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32, string, string, string, string) error); ok {
+		r1 = returnFunc(ctx, viewerUIN, nick, first, last, email)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1438,23 +1456,24 @@ type mockLegacyService_SearchByName_Call struct {
 
 // SearchByName is a helper method to define mock.On call
 //   - ctx context.Context
+//   - viewerUIN uint32
 //   - nick string
 //   - first string
 //   - last string
 //   - email string
-func (_e *mockLegacyService_Expecter) SearchByName(ctx any, nick any, first any, last any, email any) *mockLegacyService_SearchByName_Call {
-	return &mockLegacyService_SearchByName_Call{Call: _e.mock.On("SearchByName", ctx, nick, first, last, email)}
+func (_e *mockLegacyService_Expecter) SearchByName(ctx any, viewerUIN any, nick any, first any, last any, email any) *mockLegacyService_SearchByName_Call {
+	return &mockLegacyService_SearchByName_Call{Call: _e.mock.On("SearchByName", ctx, viewerUIN, nick, first, last, email)}
 }
 
-func (_c *mockLegacyService_SearchByName_Call) Run(run func(ctx context.Context, nick string, first string, last string, email string)) *mockLegacyService_SearchByName_Call {
+func (_c *mockLegacyService_SearchByName_Call) Run(run func(ctx context.Context, viewerUIN uint32, nick string, first string, last string, email string)) *mockLegacyService_SearchByName_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 string
+		var arg1 uint32
 		if args[1] != nil {
-			arg1 = args[1].(string)
+			arg1 = args[1].(uint32)
 		}
 		var arg2 string
 		if args[2] != nil {
@@ -1468,12 +1487,17 @@ func (_c *mockLegacyService_SearchByName_Call) Run(run func(ctx context.Context,
 		if args[4] != nil {
 			arg4 = args[4].(string)
 		}
+		var arg5 string
+		if args[5] != nil {
+			arg5 = args[5].(string)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
 			arg4,
+			arg5,
 		)
 	})
 	return _c
@@ -1484,14 +1508,14 @@ func (_c *mockLegacyService_SearchByName_Call) Return(legacyUserSearchResults []
 	return _c
 }
 
-func (_c *mockLegacyService_SearchByName_Call) RunAndReturn(run func(ctx context.Context, nick string, first string, last string, email string) ([]LegacyUserSearchResult, error)) *mockLegacyService_SearchByName_Call {
+func (_c *mockLegacyService_SearchByName_Call) RunAndReturn(run func(ctx context.Context, viewerUIN uint32, nick string, first string, last string, email string) ([]LegacyUserSearchResult, error)) *mockLegacyService_SearchByName_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // SearchByUIN provides a mock function for the type mockLegacyService
-func (_mock *mockLegacyService) SearchByUIN(ctx context.Context, uin uint32) (*LegacyUserSearchResult, error) {
-	ret := _mock.Called(ctx, uin)
+func (_mock *mockLegacyService) SearchByUIN(ctx context.Context, viewerUIN uint32, uin uint32) (*LegacyUserSearchResult, error) {
+	ret := _mock.Called(ctx, viewerUIN, uin)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SearchByUIN")
@@ -1499,18 +1523,18 @@ func (_mock *mockLegacyService) SearchByUIN(ctx context.Context, uin uint32) (*L
 
 	var r0 *LegacyUserSearchResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) (*LegacyUserSearchResult, error)); ok {
-		return returnFunc(ctx, uin)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32) (*LegacyUserSearchResult, error)); ok {
+		return returnFunc(ctx, viewerUIN, uin)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) *LegacyUserSearchResult); ok {
-		r0 = returnFunc(ctx, uin)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32) *LegacyUserSearchResult); ok {
+		r0 = returnFunc(ctx, viewerUIN, uin)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*LegacyUserSearchResult)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32) error); ok {
-		r1 = returnFunc(ctx, uin)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32, uint32) error); ok {
+		r1 = returnFunc(ctx, viewerUIN, uin)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1524,12 +1548,13 @@ type mockLegacyService_SearchByUIN_Call struct {
 
 // SearchByUIN is a helper method to define mock.On call
 //   - ctx context.Context
+//   - viewerUIN uint32
 //   - uin uint32
-func (_e *mockLegacyService_Expecter) SearchByUIN(ctx any, uin any) *mockLegacyService_SearchByUIN_Call {
-	return &mockLegacyService_SearchByUIN_Call{Call: _e.mock.On("SearchByUIN", ctx, uin)}
+func (_e *mockLegacyService_Expecter) SearchByUIN(ctx any, viewerUIN any, uin any) *mockLegacyService_SearchByUIN_Call {
+	return &mockLegacyService_SearchByUIN_Call{Call: _e.mock.On("SearchByUIN", ctx, viewerUIN, uin)}
 }
 
-func (_c *mockLegacyService_SearchByUIN_Call) Run(run func(ctx context.Context, uin uint32)) *mockLegacyService_SearchByUIN_Call {
+func (_c *mockLegacyService_SearchByUIN_Call) Run(run func(ctx context.Context, viewerUIN uint32, uin uint32)) *mockLegacyService_SearchByUIN_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -1539,9 +1564,14 @@ func (_c *mockLegacyService_SearchByUIN_Call) Run(run func(ctx context.Context, 
 		if args[1] != nil {
 			arg1 = args[1].(uint32)
 		}
+		var arg2 uint32
+		if args[2] != nil {
+			arg2 = args[2].(uint32)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -1552,7 +1582,7 @@ func (_c *mockLegacyService_SearchByUIN_Call) Return(legacyUserSearchResult *Leg
 	return _c
 }
 
-func (_c *mockLegacyService_SearchByUIN_Call) RunAndReturn(run func(ctx context.Context, uin uint32) (*LegacyUserSearchResult, error)) *mockLegacyService_SearchByUIN_Call {
+func (_c *mockLegacyService_SearchByUIN_Call) RunAndReturn(run func(ctx context.Context, viewerUIN uint32, uin uint32) (*LegacyUserSearchResult, error)) *mockLegacyService_SearchByUIN_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -2266,8 +2296,8 @@ func (_c *mockLegacyService_ValidateCredentials_Call) RunAndReturn(run func(ctx 
 }
 
 // WhitePagesSearch provides a mock function for the type mockLegacyService
-func (_mock *mockLegacyService) WhitePagesSearch(ctx context.Context, criteria WhitePagesSearchCriteria) ([]LegacyUserSearchResult, error) {
-	ret := _mock.Called(ctx, criteria)
+func (_mock *mockLegacyService) WhitePagesSearch(ctx context.Context, viewerUIN uint32, criteria WhitePagesSearchCriteria) ([]LegacyUserSearchResult, error) {
+	ret := _mock.Called(ctx, viewerUIN, criteria)
 
 	if len(ret) == 0 {
 		panic("no return value specified for WhitePagesSearch")
@@ -2275,18 +2305,18 @@ func (_mock *mockLegacyService) WhitePagesSearch(ctx context.Context, criteria W
 
 	var r0 []LegacyUserSearchResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, WhitePagesSearchCriteria) ([]LegacyUserSearchResult, error)); ok {
-		return returnFunc(ctx, criteria)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, WhitePagesSearchCriteria) ([]LegacyUserSearchResult, error)); ok {
+		return returnFunc(ctx, viewerUIN, criteria)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, WhitePagesSearchCriteria) []LegacyUserSearchResult); ok {
-		r0 = returnFunc(ctx, criteria)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, WhitePagesSearchCriteria) []LegacyUserSearchResult); ok {
+		r0 = returnFunc(ctx, viewerUIN, criteria)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]LegacyUserSearchResult)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, WhitePagesSearchCriteria) error); ok {
-		r1 = returnFunc(ctx, criteria)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32, WhitePagesSearchCriteria) error); ok {
+		r1 = returnFunc(ctx, viewerUIN, criteria)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -2300,24 +2330,30 @@ type mockLegacyService_WhitePagesSearch_Call struct {
 
 // WhitePagesSearch is a helper method to define mock.On call
 //   - ctx context.Context
+//   - viewerUIN uint32
 //   - criteria WhitePagesSearchCriteria
-func (_e *mockLegacyService_Expecter) WhitePagesSearch(ctx any, criteria any) *mockLegacyService_WhitePagesSearch_Call {
-	return &mockLegacyService_WhitePagesSearch_Call{Call: _e.mock.On("WhitePagesSearch", ctx, criteria)}
+func (_e *mockLegacyService_Expecter) WhitePagesSearch(ctx any, viewerUIN any, criteria any) *mockLegacyService_WhitePagesSearch_Call {
+	return &mockLegacyService_WhitePagesSearch_Call{Call: _e.mock.On("WhitePagesSearch", ctx, viewerUIN, criteria)}
 }
 
-func (_c *mockLegacyService_WhitePagesSearch_Call) Run(run func(ctx context.Context, criteria WhitePagesSearchCriteria)) *mockLegacyService_WhitePagesSearch_Call {
+func (_c *mockLegacyService_WhitePagesSearch_Call) Run(run func(ctx context.Context, viewerUIN uint32, criteria WhitePagesSearchCriteria)) *mockLegacyService_WhitePagesSearch_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 WhitePagesSearchCriteria
+		var arg1 uint32
 		if args[1] != nil {
-			arg1 = args[1].(WhitePagesSearchCriteria)
+			arg1 = args[1].(uint32)
+		}
+		var arg2 WhitePagesSearchCriteria
+		if args[2] != nil {
+			arg2 = args[2].(WhitePagesSearchCriteria)
 		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -2328,7 +2364,7 @@ func (_c *mockLegacyService_WhitePagesSearch_Call) Return(legacyUserSearchResult
 	return _c
 }
 
-func (_c *mockLegacyService_WhitePagesSearch_Call) RunAndReturn(run func(ctx context.Context, criteria WhitePagesSearchCriteria) ([]LegacyUserSearchResult, error)) *mockLegacyService_WhitePagesSearch_Call {
+func (_c *mockLegacyService_WhitePagesSearch_Call) RunAndReturn(run func(ctx context.Context, viewerUIN uint32, criteria WhitePagesSearchCriteria) ([]LegacyUserSearchResult, error)) *mockLegacyService_WhitePagesSearch_Call {
 	_c.Call.Return(run)
 	return _c
 }

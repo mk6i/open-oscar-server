@@ -1404,8 +1404,8 @@ func TestV5Handler_HandleMetaUser(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdMetaUser, v5MetaUserData(0x04CE, v5TargetUINData(testV5UIN))),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN).Return(testMinimalUser(), nil).Once()
-					e.Service.EXPECT().GetUserInfo(mock.Anything, testV5UIN).
+					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN, testV5UIN).Return(testMinimalUser(), nil).Once()
+					e.Service.EXPECT().GetUserInfo(mock.Anything, testV5UIN, testV5UIN).
 						Return(&LegacyUserSearchResult{UIN: testV5UIN}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(8)
 				},
@@ -1418,7 +1418,7 @@ func TestV5Handler_HandleMetaUser(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdMetaUser, v5MetaUserData(0x04CE, v5TargetUINData(testV5UIN))),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN).Return(nil, nil).Once()
+					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN, testV5UIN).Return(nil, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2) // meta ack + fail
 				},
 				nil,
@@ -1481,8 +1481,8 @@ func TestV5Handler_HandleMetaUser_GetInfo(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaLoginInfo2, v5TargetUINData(testV5UIN)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN).Return(testMinimalUser(), nil).Once()
-					e.Service.EXPECT().GetUserInfo(mock.Anything, testV5UIN).
+					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN, testV5UIN).Return(testMinimalUser(), nil).Once()
+					e.Service.EXPECT().GetUserInfo(mock.Anything, testV5UIN, testV5UIN).
 						Return(&LegacyUserSearchResult{UIN: testV5UIN}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(8)
 				},
@@ -1495,8 +1495,8 @@ func TestV5Handler_HandleMetaUser_GetInfo(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaUserFullInfo, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetFullUserInfo(mock.Anything, uint32(99999)).Return(testMinimalUser(), nil).Once()
-					e.Service.EXPECT().GetUserInfo(mock.Anything, uint32(99999)).
+					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN, uint32(99999)).Return(testMinimalUser(), nil).Once()
+					e.Service.EXPECT().GetUserInfo(mock.Anything, testV5UIN, uint32(99999)).
 						Return(&LegacyUserSearchResult{UIN: 99999}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(8)
 				},
@@ -1520,8 +1520,8 @@ func TestV5Handler_HandleMetaUser_GetInfo(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaUserFullInfo2, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetFullUserInfo(mock.Anything, uint32(99999)).Return(testMinimalUser(), nil).Once()
-					e.Service.EXPECT().GetUserInfo(mock.Anything, uint32(99999)).
+					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN, uint32(99999)).Return(testMinimalUser(), nil).Once()
+					e.Service.EXPECT().GetUserInfo(mock.Anything, testV5UIN, uint32(99999)).
 						Return(&LegacyUserSearchResult{UIN: 99999}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(8)
 				},
@@ -1534,7 +1534,7 @@ func TestV5Handler_HandleMetaUser_GetInfo(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaUserFullInfo2, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetFullUserInfo(mock.Anything, uint32(99999)).Return(nil, nil).Once()
+					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN, uint32(99999)).Return(nil, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
 				nil,
@@ -1546,7 +1546,7 @@ func TestV5Handler_HandleMetaUser_GetInfo(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaUserInfo, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetUserInfo(mock.Anything, uint32(99999)).
+					e.Service.EXPECT().GetUserInfo(mock.Anything, testV5UIN, uint32(99999)).
 						Return(&LegacyUserSearchResult{UIN: 99999, Nickname: "nick"}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
@@ -1559,7 +1559,7 @@ func TestV5Handler_HandleMetaUser_GetInfo(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaUserInfo, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetUserInfo(mock.Anything, uint32(99999)).Return(nil, nil).Once()
+					e.Service.EXPECT().GetUserInfo(mock.Anything, testV5UIN, uint32(99999)).Return(nil, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
 				nil,
@@ -1813,7 +1813,7 @@ func TestV5Handler_HandleMetaUser_Search(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaSearchName, v5MetaSearchNameData()),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByName(mock.Anything, "nick", "first", "last", "").
+					e.Service.EXPECT().SearchByName(mock.Anything, testV5UIN, "nick", "first", "last", "").
 						Return([]LegacyUserSearchResult{{UIN: 99999}}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
@@ -1826,7 +1826,7 @@ func TestV5Handler_HandleMetaUser_Search(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaSearchName, v5MetaSearchNameData()),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByName(mock.Anything, "nick", "first", "last", "").
+					e.Service.EXPECT().SearchByName(mock.Anything, testV5UIN, "nick", "first", "last", "").
 						Return(nil, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
@@ -1839,7 +1839,7 @@ func TestV5Handler_HandleMetaUser_Search(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaSearchUIN, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetUserInfoForProtocol(mock.Anything, uint32(99999)).
+					e.Service.EXPECT().GetUserInfoForProtocol(mock.Anything, testV5UIN, uint32(99999)).
 						Return(&UserInfoResult{UIN: 99999}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
@@ -1863,7 +1863,7 @@ func TestV5Handler_HandleMetaUser_Search(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaSearchEmail, v5MetaSearchEmailData("a@b.com")),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByName(mock.Anything, "", "", "", "a@b.com").
+					e.Service.EXPECT().SearchByName(mock.Anything, testV5UIN, "", "", "", "a@b.com").
 						Return([]LegacyUserSearchResult{{UIN: 99999}}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
@@ -1876,7 +1876,7 @@ func TestV5Handler_HandleMetaUser_Search(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaSearchEmail, v5MetaSearchEmailData("a@b.com")),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByName(mock.Anything, "", "", "", "a@b.com").
+					e.Service.EXPECT().SearchByName(mock.Anything, testV5UIN, "", "", "", "a@b.com").
 						Return(nil, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
@@ -1889,7 +1889,7 @@ func TestV5Handler_HandleMetaUser_Search(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaSearchWhite, v5LPString("alice")),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().WhitePagesSearch(mock.Anything, mock.Anything).
+					e.Service.EXPECT().WhitePagesSearch(mock.Anything, testV5UIN, mock.Anything).
 						Return([]LegacyUserSearchResult{{UIN: 99999}}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
@@ -1913,7 +1913,7 @@ func TestV5Handler_HandleMetaUser_Search(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaSearchWhite2, v5LPString("alice")),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByName(mock.Anything, "", "alice", "", "").
+					e.Service.EXPECT().SearchByName(mock.Anything, testV5UIN, "", "alice", "", "").
 						Return([]LegacyUserSearchResult{{UIN: 99999}}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
@@ -1926,7 +1926,7 @@ func TestV5Handler_HandleMetaUser_Search(t *testing.T) {
 			pkt:     metaUserPkt(ICQLegacyMetaSearchWhite2, v5LPString("alice")),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByName(mock.Anything, "", "alice", "", "").
+					e.Service.EXPECT().SearchByName(mock.Anything, testV5UIN, "", "alice", "", "").
 						Return(nil, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
@@ -2124,7 +2124,7 @@ func TestV5Handler_HandleOldSearchUIN(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdSearchUIN, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByUIN(mock.Anything, uint32(99999)).
+					e.Service.EXPECT().SearchByUIN(mock.Anything, testV5UIN, uint32(99999)).
 						Return(&LegacyUserSearchResult{UIN: 99999}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once() // ack
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once() // found
@@ -2142,7 +2142,7 @@ func TestV5Handler_HandleOldSearchUIN(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdSearchUIN, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByUIN(mock.Anything, uint32(99999)).Return(nil, nil).Once()
+					e.Service.EXPECT().SearchByUIN(mock.Anything, testV5UIN, uint32(99999)).Return(nil, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once() // ack
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).
 						Run(func(_ *LegacySession, p []byte) {
@@ -2158,7 +2158,7 @@ func TestV5Handler_HandleOldSearchUIN(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdSearchUIN, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByUIN(mock.Anything, uint32(99999)).
+					e.Service.EXPECT().SearchByUIN(mock.Anything, testV5UIN, uint32(99999)).
 						Return(nil, errors.New("fail")).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).
@@ -2235,7 +2235,7 @@ func TestV5Handler_HandleOldInfoReq(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdInfoReq, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetUserInfo(mock.Anything, uint32(99999)).
+					e.Service.EXPECT().GetUserInfo(mock.Anything, testV5UIN, uint32(99999)).
 						Return(&LegacyUserSearchResult{UIN: 99999}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once() // ack
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).
@@ -2252,7 +2252,7 @@ func TestV5Handler_HandleOldInfoReq(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdInfoReq, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetUserInfo(mock.Anything, uint32(99999)).Return(nil, nil).Once()
+					e.Service.EXPECT().GetUserInfo(mock.Anything, testV5UIN, uint32(99999)).Return(nil, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).
 						Run(func(_ *LegacySession, p []byte) {
@@ -2268,7 +2268,7 @@ func TestV5Handler_HandleOldInfoReq(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdInfoReq, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetUserInfo(mock.Anything, uint32(99999)).
+					e.Service.EXPECT().GetUserInfo(mock.Anything, testV5UIN, uint32(99999)).
 						Return(nil, errors.New("fail")).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).
@@ -2311,7 +2311,7 @@ func TestV5Handler_HandleOldExtInfoReq(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdExtInfoReq, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetFullUserInfo(mock.Anything, uint32(99999)).Return(testMinimalUser(), nil).Once()
+					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN, uint32(99999)).Return(testMinimalUser(), nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).
 						Run(func(_ *LegacySession, p []byte) {
@@ -2327,7 +2327,7 @@ func TestV5Handler_HandleOldExtInfoReq(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdExtInfoReq, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetFullUserInfo(mock.Anything, uint32(99999)).Return(nil, nil).Once()
+					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN, uint32(99999)).Return(nil, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).
 						Run(func(_ *LegacySession, p []byte) {
@@ -2343,7 +2343,7 @@ func TestV5Handler_HandleOldExtInfoReq(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdExtInfoReq, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().GetFullUserInfo(mock.Anything, uint32(99999)).
+					e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV5UIN, uint32(99999)).
 						Return(nil, errors.New("fail")).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).
@@ -2409,7 +2409,7 @@ func TestV5Handler_HandleDirectWhiteSearch(t *testing.T) {
 			pkt:     defaultV5Pkt(0x0532, v5LPString("alice")),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().WhitePagesSearch(mock.Anything, mock.Anything).
+					e.Service.EXPECT().WhitePagesSearch(mock.Anything, testV5UIN, mock.Anything).
 						Return([]LegacyUserSearchResult{{UIN: 99999}}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2) // ack + result
 				},
@@ -2439,7 +2439,7 @@ func TestV5Handler_HandleDirectNameSearch(t *testing.T) {
 			pkt:     defaultV5Pkt(0x0514, nameData),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByName(mock.Anything, "nick", "first", "last", "").
+					e.Service.EXPECT().SearchByName(mock.Anything, testV5UIN, "nick", "first", "last", "").
 						Return([]LegacyUserSearchResult{{UIN: 99999}}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(3)
 				},
@@ -2467,7 +2467,7 @@ func TestV5Handler_HandleDirectUINSearch(t *testing.T) {
 			pkt:     defaultV5Pkt(0x051F, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByUIN(mock.Anything, uint32(99999)).
+					e.Service.EXPECT().SearchByUIN(mock.Anything, testV5UIN, uint32(99999)).
 						Return(&LegacyUserSearchResult{UIN: 99999}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(3)
 				},
@@ -2480,7 +2480,7 @@ func TestV5Handler_HandleDirectUINSearch(t *testing.T) {
 			pkt:     defaultV5Pkt(0x051F, v5TargetUINData(99999)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByUIN(mock.Anything, uint32(99999)).Return(nil, nil).Once()
+					e.Service.EXPECT().SearchByUIN(mock.Anything, testV5UIN, uint32(99999)).Return(nil, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
 				nil,
@@ -2507,7 +2507,7 @@ func TestV5Handler_HandleDirectEmailSearch(t *testing.T) {
 			pkt:     defaultV5Pkt(0x0528, v5LPString("a@b.com")),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().SearchByName(mock.Anything, "", "", "", "a@b.com").
+					e.Service.EXPECT().SearchByName(mock.Anything, testV5UIN, "", "", "", "a@b.com").
 						Return([]LegacyUserSearchResult{{UIN: 99999}}, nil).Once()
 					e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(3)
 				},

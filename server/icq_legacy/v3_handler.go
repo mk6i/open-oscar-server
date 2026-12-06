@@ -854,7 +854,7 @@ func (h *V3Handler) handleGetInfo(session *LegacySession, seq1, seq2 uint16, dat
 
 	// 3. Call service layer to get user info
 	ctx := context.Background()
-	info, err := h.service.GetUserInfoForProtocol(ctx, targetUIN)
+	info, err := h.service.GetUserInfoForProtocol(ctx, session.UIN, targetUIN)
 	if err != nil {
 		h.logger.Error("failed to get user info", "target", targetUIN, "err", err)
 		// Still send minimal info packets even on error
@@ -1076,7 +1076,7 @@ func (h *V3Handler) handleSetHomeInfo(session *LegacySession, seq1, seq2 uint16,
 
 	// Read existing basic info to avoid overwriting nick/first/last/email
 	ctx := context.Background()
-	existing, err := h.service.GetFullUserInfo(ctx, session.UIN)
+	existing, err := h.service.GetFullUserInfo(ctx, session.UIN, session.UIN)
 	if err == nil && existing != nil {
 		existing.ICQInfo.Basic.Address = address
 		existing.ICQInfo.Basic.City = city
@@ -1176,7 +1176,7 @@ func (h *V3Handler) handleSetWorkInfo(session *LegacySession, seq1, seq2 uint16,
 
 	// Read existing work info to preserve WebPage (set separately via 0x05BE)
 	ctx := context.Background()
-	existing, existErr := h.service.GetFullUserInfo(ctx, session.UIN)
+	existing, existErr := h.service.GetFullUserInfo(ctx, session.UIN, session.UIN)
 	if existErr == nil && existing != nil {
 		existing.ICQInfo.Work.Address = address
 		existing.ICQInfo.Work.City = city
@@ -1213,7 +1213,7 @@ func (h *V3Handler) handleSetWorkWeb(session *LegacySession, seq1, seq2 uint16, 
 
 	// Read existing work info to avoid overwriting other fields
 	ctx := context.Background()
-	existing, err := h.service.GetFullUserInfo(ctx, session.UIN)
+	existing, err := h.service.GetFullUserInfo(ctx, session.UIN, session.UIN)
 	if err == nil && existing != nil {
 		existing.ICQInfo.Work.WebPage = web
 		if err := h.service.UpdateWorkInfo(ctx, session.UIN, existing.ICQInfo.Work); err != nil {
@@ -1314,7 +1314,7 @@ func (h *V3Handler) handleSearchStart(session *LegacySession, seq1, seq2 uint16,
 		_, err := fmt.Sscanf(searchStr, "%d", &targetUIN)
 		if err == nil && targetUIN > 0 {
 			// Search in database first (includes both online and offline users)
-			result, err := h.service.SearchByUIN(ctx, uint32(targetUIN))
+			result, err := h.service.SearchByUIN(ctx, session.UIN, uint32(targetUIN))
 			if err == nil && result != nil {
 				// User found in database - truncate fields for legacy client safety
 				nick := truncateField(result.Nickname, 20, h.logger, "nickname", result.UIN)
@@ -2097,7 +2097,7 @@ func (h *V3Handler) handleGetInfo1(session *LegacySession, seq1, seq2 uint16, da
 
 	// 3. Call service layer to get user info
 	ctx := context.Background()
-	info, err := h.service.GetUserInfoForProtocol(ctx, targetUIN)
+	info, err := h.service.GetUserInfoForProtocol(ctx, session.UIN, targetUIN)
 	if err != nil {
 		h.logger.Error("failed to get user info", "target", targetUIN, "err", err)
 		// Still send minimal info packet even on error

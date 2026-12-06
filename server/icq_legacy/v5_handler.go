@@ -982,7 +982,7 @@ func (h *V5Handler) handleOldSearchUIN(session *LegacySession, pkt *V5ClientPack
 		"target_uin", targetUIN,
 	)
 
-	result, err := h.service.SearchByUIN(ctx, targetUIN)
+	result, err := h.service.SearchByUIN(ctx, session.UIN, targetUIN)
 	if err != nil {
 		h.logger.Info("V5 old search by UIN - error", "target_uin", targetUIN, "err", err)
 		return h.sendV5OldSearchEnd(session, pkt.SeqNum2, false)
@@ -1043,7 +1043,7 @@ func (h *V5Handler) handleOldInfoReq(session *LegacySession, pkt *V5ClientPacket
 		"target_uin", targetUIN,
 	)
 
-	info, err := h.service.GetUserInfo(ctx, targetUIN)
+	info, err := h.service.GetUserInfo(ctx, session.UIN, targetUIN)
 	if err != nil {
 		h.logger.Info("V5 old info request - error", "target_uin", targetUIN, "err", err)
 		return h.sendV5InvalidUIN(session, targetUIN)
@@ -1089,7 +1089,7 @@ func (h *V5Handler) handleOldExtInfoReq(session *LegacySession, pkt *V5ClientPac
 
 	// Use GetFullUserInfo to get all extended info fields (city, state, phone, homepage, notes)
 	// From iserverd v5_process_old_info_ext() which uses full_user_info and notes_user_info
-	user, err := h.service.GetFullUserInfo(ctx, targetUIN)
+	user, err := h.service.GetFullUserInfo(ctx, session.UIN, targetUIN)
 	if err != nil {
 		h.logger.Info("V5 old ext info request - error", "target_uin", targetUIN, "err", err)
 		return h.sendV5InvalidUIN(session, targetUIN)
@@ -1484,13 +1484,13 @@ func (h *V5Handler) handleMetaLoginInfo(session *LegacySession, pkt *V5ClientPac
 	)
 
 	ctx := context.Background()
-	user, err := h.service.GetFullUserInfo(ctx, targetUIN)
+	user, err := h.service.GetFullUserInfo(ctx, session.UIN, targetUIN)
 	if err != nil || user == nil {
 		h.logger.Info("META login info - NOT FOUND", "target_uin", targetUIN, "err", err)
 		return h.sendMetaFail(session, pkt.SeqNum2, 0x00C8)
 	}
 
-	info, _ := h.service.GetUserInfo(ctx, targetUIN)
+	info, _ := h.service.GetUserInfo(ctx, session.UIN, targetUIN)
 
 	h.logger.Info("META login info - FOUND, sending 7 info packets",
 		"target_uin", targetUIN,
@@ -1913,13 +1913,13 @@ func (h *V5Handler) handleMetaUserFullInfo(session *LegacySession, pkt *V5Client
 	)
 
 	ctx := context.Background()
-	user, err := h.service.GetFullUserInfo(ctx, targetUIN)
+	user, err := h.service.GetFullUserInfo(ctx, session.UIN, targetUIN)
 	if err != nil || user == nil {
 		h.logger.Info("META user full info - NOT FOUND", "target_uin", targetUIN, "err", err)
 		return h.sendMetaFail(session, pkt.SeqNum2, ICQLegacySrvMetaUserInfo2)
 	}
 
-	info, _ := h.service.GetUserInfo(ctx, targetUIN)
+	info, _ := h.service.GetUserInfo(ctx, session.UIN, targetUIN)
 
 	h.logger.Info("META user full info - FOUND, sending 7 info packets (older format)",
 		"target_uin", targetUIN,
@@ -1962,13 +1962,13 @@ func (h *V5Handler) handleMetaUserFullInfo2(session *LegacySession, pkt *V5Clien
 	)
 
 	ctx := context.Background()
-	user, err := h.service.GetFullUserInfo(ctx, targetUIN)
+	user, err := h.service.GetFullUserInfo(ctx, session.UIN, targetUIN)
 	if err != nil || user == nil {
 		h.logger.Info("META user full info2 - NOT FOUND", "target_uin", targetUIN, "err", err)
 		return h.sendMetaFail(session, pkt.SeqNum2, ICQLegacySrvMetaUserInfo2)
 	}
 
-	info, _ := h.service.GetUserInfo(ctx, targetUIN)
+	info, _ := h.service.GetUserInfo(ctx, session.UIN, targetUIN)
 
 	h.logger.Info("META user full info2 - FOUND, sending 7 info packets (newer format)",
 		"target_uin", targetUIN,
@@ -2011,7 +2011,7 @@ func (h *V5Handler) handleMetaUserInfo(session *LegacySession, pkt *V5ClientPack
 	)
 
 	ctx := context.Background()
-	info, err := h.service.GetUserInfo(ctx, targetUIN)
+	info, err := h.service.GetUserInfo(ctx, session.UIN, targetUIN)
 	if err != nil || info == nil {
 		h.logger.Info("META user info - NOT FOUND", "target_uin", targetUIN, "err", err)
 		return h.sendMetaUserInfo(session, pkt.SeqNum2, nil)
@@ -2058,7 +2058,7 @@ func (h *V5Handler) handleMetaSearchName(session *LegacySession, pkt *V5ClientPa
 	)
 
 	ctx := context.Background()
-	results, err := h.service.SearchByName(ctx, nick, first, last, "")
+	results, err := h.service.SearchByName(ctx, session.UIN, nick, first, last, "")
 	if err != nil {
 		h.logger.Info("META search by name - error", "uin", session.UIN, "err", err)
 		return h.sender.SendToSession(session, h.packetBuilder.BuildSearchResult(session, pkt.SeqNum2, nil, true))
@@ -2122,7 +2122,7 @@ func (h *V5Handler) handleMetaSearchUIN(session *LegacySession, pkt *V5ClientPac
 
 	// 2. Call service layer with typed request
 	ctx := context.Background()
-	result, err := h.service.GetUserInfoForProtocol(ctx, targetUIN)
+	result, err := h.service.GetUserInfoForProtocol(ctx, session.UIN, targetUIN)
 	if err != nil {
 		h.logger.Info("META search by UIN - error",
 			"target_uin", targetUIN,
@@ -2170,7 +2170,7 @@ func (h *V5Handler) handleMetaSearchEmail(session *LegacySession, pkt *V5ClientP
 	)
 
 	ctx := context.Background()
-	results, err := h.service.SearchByName(ctx, "", "", "", email)
+	results, err := h.service.SearchByName(ctx, session.UIN, "", "", "", email)
 	if err != nil {
 		h.logger.Info("META search by email - error", "uin", session.UIN, "err", err)
 		return h.sender.SendToSession(session, h.packetBuilder.BuildSearchResult(session, pkt.SeqNum2, nil, true))
@@ -2400,7 +2400,7 @@ func (h *V5Handler) handleMetaSearchWhite(session *LegacySession, pkt *V5ClientP
 
 	if hasBasicCriteria {
 		ctx := context.Background()
-		results, err := h.service.WhitePagesSearch(ctx, criteria)
+		results, err := h.service.WhitePagesSearch(ctx, session.UIN, criteria)
 		if err != nil {
 			h.logger.Info("META white pages search - error", "uin", session.UIN, "err", err)
 			return h.sendMetaWhiteSearchEnd(session, pkt.SeqNum2, false)
@@ -2626,7 +2626,7 @@ func (h *V5Handler) handleMetaSearchWhite2(session *LegacySession, pkt *V5Client
 	ctx := context.Background()
 
 	if nickname != "" || firstName != "" || lastName != "" || email != "" {
-		results, err := h.service.SearchByName(ctx, nickname, firstName, lastName, email)
+		results, err := h.service.SearchByName(ctx, session.UIN, nickname, firstName, lastName, email)
 		if err != nil {
 			h.logger.Info("META white pages search 2 - error",
 				"uin", session.UIN,
@@ -3851,7 +3851,7 @@ func (h *V5Handler) handleDirectNameSearch(session *LegacySession, pkt *V5Client
 	)
 
 	ctx := context.Background()
-	results, err := h.service.SearchByName(ctx, nick, first, last, "")
+	results, err := h.service.SearchByName(ctx, session.UIN, nick, first, last, "")
 	if err != nil {
 		h.logger.Info("V5 direct name search - error", "uin", session.UIN, "err", err)
 		return h.sendV5OldSearchEnd(session, pkt.SeqNum2, false)
@@ -3892,7 +3892,7 @@ func (h *V5Handler) handleDirectUINSearch(session *LegacySession, pkt *V5ClientP
 		"target_uin", targetUIN,
 	)
 
-	result, err := h.service.SearchByUIN(ctx, targetUIN)
+	result, err := h.service.SearchByUIN(ctx, session.UIN, targetUIN)
 	if err != nil {
 		h.logger.Info("V5 direct UIN search - error", "target_uin", targetUIN, "err", err)
 		return h.sendV5OldSearchEnd(session, pkt.SeqNum2, false)
@@ -3927,7 +3927,7 @@ func (h *V5Handler) handleDirectEmailSearch(session *LegacySession, pkt *V5Clien
 	)
 
 	ctx := context.Background()
-	results, err := h.service.SearchByName(ctx, "", "", "", email)
+	results, err := h.service.SearchByName(ctx, session.UIN, "", "", "", email)
 	if err != nil {
 		h.logger.Info("V5 direct email search - error", "uin", session.UIN, "err", err)
 		return h.sendV5OldSearchEnd(session, pkt.SeqNum2, false)

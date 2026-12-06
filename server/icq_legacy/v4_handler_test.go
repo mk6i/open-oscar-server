@@ -732,7 +732,7 @@ func TestV4Handler_HandleInfoReq(t *testing.T) {
 			session: v4Session(testV4UIN),
 			wire:    defaultV4Pkt(ICQLegacyCmdInfoReq, v4TargetUINData(99999)),
 			setup: v4CaseSetup(func(e v4HandleEnv) {
-				e.Service.EXPECT().GetUserInfo(mock.Anything, uint32(99999)).
+				e.Service.EXPECT().GetUserInfo(mock.Anything, testV4UIN, uint32(99999)).
 					Return(&LegacyUserSearchResult{UIN: 99999, Nickname: "nick"}, nil).Once()
 				e.Sender.EXPECT().SendPacket(testV4Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).
@@ -751,7 +751,7 @@ func TestV4Handler_HandleExtInfoReq(t *testing.T) {
 			session: v4Session(testV4UIN),
 			wire:    defaultV4Pkt(ICQLegacyCmdExtInfoReq, v4TargetUINData(99999)),
 			setup: v4CaseSetup(func(e v4HandleEnv) {
-				e.Service.EXPECT().GetFullUserInfo(mock.Anything, uint32(99999)).Return(testMinimalUser(), nil).Once()
+				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV4UIN, uint32(99999)).Return(testMinimalUser(), nil).Once()
 				e.Sender.EXPECT().SendPacket(testV4Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).
 					Run(func(_ *LegacySession, p []byte) {
@@ -788,7 +788,7 @@ func TestV4Handler_HandleUpdateDetail(t *testing.T) {
 			session: v4Session(testV4UIN),
 			wire:    defaultV4Pkt(ICQLegacyCmdUpdateDetail, v4UpdateDetailData()),
 			setup: v4CaseSetup(func(e v4HandleEnv) {
-				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV4UIN).Return(testMinimalUser(), nil).Once()
+				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV4UIN, testV4UIN).Return(testMinimalUser(), nil).Once()
 				e.Service.EXPECT().UpdateBasicInfo(mock.Anything, testV4UIN, mock.Anything).Return(nil).Once()
 				e.Service.EXPECT().UpdateMoreInfo(mock.Anything, testV4UIN, mock.Anything).Return(nil).Once()
 				e.Service.EXPECT().SetNotes(mock.Anything, testV4UIN, "about me").Return(nil).Once()
@@ -809,7 +809,7 @@ func TestV4Handler_HandleSearchByUIN(t *testing.T) {
 			session: v4Session(testV4UIN),
 			wire:    defaultV4Pkt(ICQLegacyCmdSearchUIN, v4TargetUINData(99999)),
 			setup: v4CaseSetup(func(e v4HandleEnv) {
-				e.Service.EXPECT().SearchByUIN(mock.Anything, uint32(99999)).
+				e.Service.EXPECT().SearchByUIN(mock.Anything, testV4UIN, uint32(99999)).
 					Return(&LegacyUserSearchResult{UIN: 99999}, nil).Once()
 				e.Sender.EXPECT().SendPacket(testV4Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
@@ -820,7 +820,7 @@ func TestV4Handler_HandleSearchByUIN(t *testing.T) {
 			session: v4Session(testV4UIN),
 			wire:    defaultV4Pkt(ICQLegacyCmdSearchUIN, v4TargetUINData(99999)),
 			setup: v4CaseSetup(func(e v4HandleEnv) {
-				e.Service.EXPECT().SearchByUIN(mock.Anything, uint32(99999)).
+				e.Service.EXPECT().SearchByUIN(mock.Anything, testV4UIN, uint32(99999)).
 					Return(&LegacyUserSearchResult{}, nil).Once()
 				e.Sender.EXPECT().SendPacket(testV4Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
@@ -1011,7 +1011,7 @@ func TestV4Handler_sendBasicInfoResponse(t *testing.T) {
 	svc := newMockLegacyService(t)
 	sess := v4Session(testV4UIN)
 
-	svc.EXPECT().GetUserInfo(mock.Anything, uint32(99999)).
+	svc.EXPECT().GetUserInfo(mock.Anything, testV4UIN, uint32(99999)).
 		Return(&LegacyUserSearchResult{UIN: 99999, Nickname: "nick"}, nil).Once()
 	sender.EXPECT().SendToSession(sess, mock.MatchedBy(func(p []byte) bool {
 		return v4SrvCommand(p) == ICQLegacySrvInfoReply
@@ -1026,7 +1026,7 @@ func TestV4Handler_sendExtInfoResponse(t *testing.T) {
 	svc := newMockLegacyService(t)
 	sess := v4Session(testV4UIN)
 
-	svc.EXPECT().GetFullUserInfo(mock.Anything, uint32(99999)).Return(testMinimalUser(), nil).Once()
+	svc.EXPECT().GetFullUserInfo(mock.Anything, testV4UIN, uint32(99999)).Return(testMinimalUser(), nil).Once()
 	sender.EXPECT().SendToSession(sess, mock.MatchedBy(func(p []byte) bool {
 		return v4SrvCommand(p) == ICQLegacySrvExtInfoReply
 	})).Return(nil).Once()

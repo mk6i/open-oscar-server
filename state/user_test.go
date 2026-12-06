@@ -92,6 +92,49 @@ func TestUser_HashPassword(t *testing.T) {
 	}
 }
 
+func TestUser_ICQEmailFor(t *testing.T) {
+	tests := []struct {
+		name         string
+		publishEmail bool
+		viewer       IdentScreenName
+		want         string
+	}{
+		{
+			name:         "published email shown to another user",
+			publishEmail: true,
+			viewer:       NewIdentScreenName("22222"),
+			want:         "owner@example.com",
+		},
+		{
+			name:         "unpublished email hidden from another user",
+			publishEmail: false,
+			viewer:       NewIdentScreenName("22222"),
+			want:         "",
+		},
+		{
+			name:         "unpublished email shown to its owner",
+			publishEmail: false,
+			viewer:       NewIdentScreenName("11111"),
+			want:         "owner@example.com",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := User{
+				IdentScreenName: NewIdentScreenName("11111"),
+				ICQInfo: ICQInfo{
+					Basic: ICQBasicInfo{
+						EmailAddress: "owner@example.com",
+						PublishEmail: tt.publishEmail,
+					},
+				},
+			}
+			assert.Equal(t, tt.want, u.ICQEmailFor(tt.viewer))
+		})
+	}
+}
+
 func TestAge(t *testing.T) {
 	tests := []struct {
 		name        string

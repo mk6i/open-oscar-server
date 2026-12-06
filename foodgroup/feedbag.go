@@ -721,6 +721,7 @@ func (s *FeedbagService) RequestAuthorizeToHost(ctx context.Context, instance *s
 	} else {
 		s.logger.ErrorContext(ctx, "user not found", "screen_name", instance.IdentScreenName())
 	}
+	userInfo.ICQInfo.Basic.EmailAddress = userInfo.ICQEmailFor(recipient)
 
 	return s.sendLegacyAuthReq(ctx, instance, recipient, inBody.Reason, userInfo.ICQInfo.Basic, authorized)
 }

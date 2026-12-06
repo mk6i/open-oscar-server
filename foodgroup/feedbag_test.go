@@ -3874,9 +3874,12 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 				FirstName:    "Alice",
 				LastName:     "Smith",
 				EmailAddress: "alice@example.com",
+				PublishEmail: true,
 			},
 		},
 	}
+	authReqSenderHiddenEmail := authReqSender
+	authReqSenderHiddenEmail.ICQInfo.Basic.PublishEmail = false
 
 	tests := []struct {
 		// name is the unit test name
@@ -4051,6 +4054,67 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 									authReqSender.ICQInfo.Basic.FirstName,
 									authReqSender.ICQInfo.Basic.LastName,
 									authReqSender.ICQInfo.Basic.EmailAddress,
+									1,
+									utf8ToLatin1("please add me"),
+								),
+							}),
+							wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
+						},
+					},
+				},
+			},
+			expectICBM: true,
+		},
+		{
+			name:     "unpublished email is left out of the authorization request",
+			instance: newTestInstance("100001", sessOptUIN(100001)),
+			inSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagRequestAuthorizeToHost,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x18_FeedbagRequestAuthorizationToHost{
+					ScreenName: "100002",
+					Reason:     "please add me",
+				},
+			},
+			buddySess: nil,
+			mockParams: mockParams{
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams: retrieveSessionParams{
+						{screenName: state.NewIdentScreenName("100002")},
+					},
+				},
+				contactPreAuthorizerParams: contactPreAuthorizerParams{
+					requiresAuthorizationParams: requiresAuthorizationParams{
+						{owner: state.NewIdentScreenName("100001"), requester: state.NewIdentScreenName("100002"), result: false},
+					},
+				},
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{screenName: state.NewIdentScreenName("100001"), result: &authReqSenderHiddenEmail, err: nil},
+					},
+				},
+			},
+			expectOutput: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.ICBM,
+					SubGroup:  wire.ICBMChannelMsgToHost,
+				},
+				Body: wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{
+					ChannelID:  wire.ICBMChannelICQ,
+					ScreenName: "100002",
+					TLVRestBlock: wire.TLVRestBlock{
+						TLVList: wire.TLVList{
+							wire.NewTLVLE(wire.ICBMTLVData, wire.ICBMCh4Message{
+								UIN:         100001,
+								MessageType: wire.ICBMMsgTypeAuthReq,
+								Message: fmt.Sprintf("%s\xFE%s\xFE%s\xFE%s\xFE%d\xFE%s",
+									authReqSender.ICQInfo.Basic.Nickname,
+									authReqSender.ICQInfo.Basic.FirstName,
+									authReqSender.ICQInfo.Basic.LastName,
+									"",
 									1,
 									utf8ToLatin1("please add me"),
 								),

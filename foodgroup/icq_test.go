@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strconv"
 	"testing"
 	"time"
 
@@ -101,6 +102,7 @@ func TestICQService_DirectoryQuery(t *testing.T) {
 											LastName:     "Petrov",
 											Nickname:     "ip",
 											EmailAddress: "ivan@example.com",
+											PublishEmail: true,
 											CountryCode:  380,
 										},
 										More: state.ICQMoreInfo{
@@ -223,6 +225,7 @@ func TestICQService_DirectoryQuery(t *testing.T) {
 											LastName:     "Petrov",
 											Nickname:     "ip",
 											EmailAddress: "ivan@example.com",
+											PublishEmail: true,
 											CountryCode:  380,
 										},
 										More: state.ICQMoreInfo{
@@ -486,6 +489,7 @@ func TestICQService_DirectoryQuery(t *testing.T) {
 											LastName:     "Petrov",
 											Nickname:     "ip",
 											EmailAddress: "ivan@example.com",
+											PublishEmail: true,
 											CountryCode:  380,
 										},
 										More: state.ICQMoreInfo{
@@ -1718,6 +1722,7 @@ func TestICQService_FindByICQName(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -1739,6 +1744,7 @@ func TestICQService_FindByICQName(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "john@example.com",
+											PublishEmail: true,
 											FirstName:    "John",
 											LastName:     "Doe",
 											Nickname:     "Johnny",
@@ -1919,6 +1925,7 @@ func TestICQService_FindByICQEmail(t *testing.T) {
 								ICQInfo: state.ICQInfo{
 									Basic: state.ICQBasicInfo{
 										EmailAddress: "john@example.com",
+										PublishEmail: true,
 										FirstName:    "John",
 										LastName:     "Doe",
 										Nickname:     "Johnny",
@@ -2061,6 +2068,7 @@ func TestICQService_FindByEmail3(t *testing.T) {
 								ICQInfo: state.ICQInfo{
 									Basic: state.ICQBasicInfo{
 										EmailAddress: "john@example.com",
+										PublishEmail: true,
 										FirstName:    "John",
 										LastName:     "Doe",
 										Nickname:     "Johnny",
@@ -2201,6 +2209,7 @@ func TestICQService_FindByUIN(t *testing.T) {
 									},
 									Basic: state.ICQBasicInfo{
 										EmailAddress: "john@example.com",
+										PublishEmail: true,
 										FirstName:    "John",
 										LastName:     "Doe",
 										Nickname:     "Johnny",
@@ -2341,6 +2350,7 @@ func TestICQService_FindByUIN2(t *testing.T) {
 									},
 									Basic: state.ICQBasicInfo{
 										EmailAddress: "john@example.com",
+										PublishEmail: true,
 										FirstName:    "John",
 										LastName:     "Doe",
 										Nickname:     "Johnny",
@@ -2476,6 +2486,7 @@ func TestICQService_FindByWhitePages(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -2497,6 +2508,7 @@ func TestICQService_FindByWhitePages(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "alice@example.com",
+											PublishEmail: true,
 											FirstName:    "Alice",
 											LastName:     "Smith",
 											Nickname:     "Ally123",
@@ -2688,6 +2700,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -2709,6 +2722,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "alice@example.com",
+											PublishEmail: true,
 											FirstName:    "Alice",
 											LastName:     "Smith",
 											Nickname:     "Ally123",
@@ -2867,6 +2881,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -3054,6 +3069,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -3343,6 +3359,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -3364,6 +3381,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "alice@example.com",
+											PublishEmail: true,
 											FirstName:    "Alice",
 											LastName:     "Smith",
 											Nickname:     "Ally123",
@@ -3477,6 +3495,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -3573,6 +3592,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -3594,6 +3614,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "alice@example.com",
+											PublishEmail: true,
 											FirstName:    "Alice",
 											LastName:     "Smith",
 											Nickname:     "Ally123",
@@ -6358,6 +6379,7 @@ func TestICQService_ShortUserInfo(t *testing.T) {
 									},
 									Basic: state.ICQBasicInfo{
 										EmailAddress: "john.doe@example.com",
+										PublishEmail: true,
 										FirstName:    "John",
 										LastName:     "Doe",
 										Nickname:     "CoolUser123",
@@ -6573,5 +6595,127 @@ func TestICQService_SetPassword(t *testing.T) {
 				wire.ICQ_0x07D0_0x042E_DBQueryMetaReqSetPassword{Password: tt.password}, 1)
 			assert.ErrorIs(t, err, tt.wantErr)
 		})
+	}
+}
+
+// TestICQService_EmailVisibility checks that every reply carrying another
+// user's profile includes their email only if they publish it or the viewer
+// is that user.
+func TestICQService_EmailVisibility(t *testing.T) {
+	const email = "john@example.com"
+	const targetUIN = uint32(123456789)
+	frame := wire.SNACFrame{RequestID: 1234}
+
+	replies := []struct {
+		name string
+		send func(s *ICQService, instance *state.SessionInstance) error
+	}{
+		{
+			name: "short info",
+			send: func(s *ICQService, instance *state.SessionInstance) error {
+				return s.ShortUserInfo(context.Background(), instance, frame, wire.ICQ_0x07D0_0x04BA_DBQueryMetaReqShortInfo{UIN: targetUIN}, 1)
+			},
+		},
+		{
+			name: "full info",
+			send: func(s *ICQService, instance *state.SessionInstance) error {
+				return s.FullUserInfo(context.Background(), instance, frame, wire.ICQ_0x07D0_0x051F_DBQueryMetaReqSearchByUIN{UIN: targetUIN}, 1)
+			},
+		},
+		{
+			name: "search hit",
+			send: func(s *ICQService, instance *state.SessionInstance) error {
+				return s.FindByUIN(context.Background(), instance, frame, wire.ICQ_0x07D0_0x051F_DBQueryMetaReqSearchByUIN{UIN: targetUIN}, 1)
+			},
+		},
+		{
+			name: "directory search hit",
+			send: func(s *ICQService, instance *state.SessionInstance) error {
+				return s.DirectoryQuery(context.Background(), instance, frame, wire.ICQ_0x07D0_0x0FA0_DBQueryMetaReqDirectoryQuery{
+					Body: []byte{
+						0x05, 0xB9, // nested SNAC family
+						0x00, 0x02, // nested SNAC subtype: query info
+						0x00, 0x00, // flags
+						0x00, 0x00, 0x00, 0x00, // sequence, command
+						0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // filler
+						0x00, 0x02, // block: search
+						0x00, 0x00, // page
+						0x00, 0x01, // condition count
+						0x00, 0x0A, // conditions length
+						0x00, 0x6E, 0x00, 0x06, 0x50, 0x65, 0x74, 0x72, 0x6F, 0x76, // last name "Petrov"
+					},
+				}, 1)
+			},
+		},
+	}
+
+	viewers := []struct {
+		name         string
+		viewerUIN    uint32
+		publishEmail bool
+		wantEmail    bool
+	}{
+		{
+			name:         "published email shown to another user",
+			viewerUIN:    11111111,
+			publishEmail: true,
+			wantEmail:    true,
+		},
+		{
+			name:         "unpublished email hidden from another user",
+			viewerUIN:    11111111,
+			publishEmail: false,
+			wantEmail:    false,
+		},
+		{
+			name:         "unpublished email shown to its owner",
+			viewerUIN:    targetUIN,
+			publishEmail: false,
+			wantEmail:    true,
+		},
+	}
+
+	for _, r := range replies {
+		for _, v := range viewers {
+			t.Run(r.name+"/"+v.name, func(t *testing.T) {
+				user := state.User{
+					IdentScreenName: state.NewIdentScreenName("123456789"),
+					ICQInfo: state.ICQInfo{
+						Basic: state.ICQBasicInfo{
+							LastName:     "Petrov",
+							EmailAddress: email,
+							PublishEmail: v.publishEmail,
+						},
+					},
+				}
+
+				userFinder := newMockICQUserFinder(t)
+				userFinder.EXPECT().
+					FindByUIN(matchContext(), targetUIN).
+					Return(user, nil).
+					Maybe()
+				userFinder.EXPECT().
+					SearchICQUsers(matchContext(), state.ICQUserSearchCriteria{LastName: new("Petrov")}).
+					Return([]state.User{user}, nil).
+					Maybe()
+
+				sent := &bytes.Buffer{}
+				messageRelayer := newMockMessageRelayer(t)
+				messageRelayer.EXPECT().
+					RelayToScreenName(mock.Anything, mock.Anything, mock.Anything).
+					Run(func(_ context.Context, _ state.IdentScreenName, msg wire.SNACMessage) {
+						assert.NoError(t, wire.MarshalBE(msg.Body, sent))
+					})
+
+				s := &ICQService{
+					messageRelayer: messageRelayer,
+					timeNow:        time.Now,
+					userFinder:     userFinder,
+				}
+				viewer := state.DisplayScreenName(strconv.Itoa(int(v.viewerUIN)))
+				assert.NoError(t, r.send(s, newTestInstance(viewer, sessOptUIN(v.viewerUIN))))
+				assert.Equal(t, v.wantEmail, bytes.Contains(sent.Bytes(), []byte(email)))
+			})
+		}
 	}
 }
