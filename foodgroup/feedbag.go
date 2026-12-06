@@ -786,6 +786,93 @@ func (s *FeedbagService) PreAuthorizeBuddy(ctx context.Context, instance *state.
 	return nil, nil
 }
 
+// RemoveMe handles SNAC(0x13,0x16) FEEDBAG__REMOVE_ME. It deletes the user's
+// buddy items from the feedbag of the user named in inBody, removes them from
+// their groups' order, and updates that user's online clients and the
+// presence between the two users. There is no reply to the sender.
+func (s *FeedbagService) RemoveMe(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.SNAC_0x13_0x16_FeedbagRemoveMe) error {
+	target := state.NewIdentScreenName(inBody.ScreenName)
+	me := instance.IdentScreenName()
+	if target == me {
+		return nil
+	}
+
+	fb, err := s.feedbagManager.Feedbag(ctx, target)
+	if err != nil {
+		return fmt.Errorf("feedbagManager.Feedbag: %w", err)
+	}
+
+	var toDelete []wire.FeedbagItem
+	removedFromGroup := make(map[uint16][]uint16)
+	for _, item := range fb {
+		if item.ClassID == wire.FeedbagClassIdBuddy && state.NewIdentScreenName(item.Name) == me {
+			toDelete = append(toDelete, item)
+			removedFromGroup[item.GroupID] = append(removedFromGroup[item.GroupID], item.ItemID)
+		}
+	}
+	if len(toDelete) == 0 {
+		return nil
+	}
+
+	var groups []wire.FeedbagItem
+	for _, item := range fb {
+		if item.ClassID == wire.FeedbagClassIdGroup {
+			if ids, ok := removedFromGroup[item.GroupID]; ok {
+				item.RemoveOrderMembers(ids...)
+				groups = append(groups, item)
+			}
+		}
+	}
+
+	if len(groups) > 0 {
+		if err := s.feedbagManager.FeedbagUpsert(ctx, target, groups); err != nil {
+			return fmt.Errorf("feedbagManager.FeedbagUpsert: %w", err)
+		}
+	}
+	if err := s.feedbagManager.FeedbagDelete(ctx, target, toDelete); err != nil {
+		return fmt.Errorf("feedbagManager.FeedbagDelete: %w", err)
+	}
+
+	targetSess := s.sessionRetriever.RetrieveSession(target)
+	if targetSess == nil {
+		return nil
+	}
+
+	if targetSess.UsesFeedbag() {
+		s.messageRelayer.RelayToScreenName(ctx, target, wire.SNACMessage{
+			Frame: wire.SNACFrame{
+				FoodGroup: wire.Feedbag,
+				SubGroup:  wire.FeedbagDeleteItem,
+				RequestID: wire.ReqIDFromServer,
+			},
+			Body: wire.SNAC_0x13_0x0A_FeedbagDeleteItem{
+				Items: toDelete,
+			},
+		})
+		if len(groups) > 0 {
+			s.messageRelayer.RelayToScreenName(ctx, target, wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagUpdateItem,
+					RequestID: wire.ReqIDFromServer,
+				},
+				Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
+					Items: groups,
+				},
+			})
+		}
+	}
+
+	// the target may now block the user, e.g. in permit-on-list mode
+	if instances := targetSess.Instances(); len(instances) > 0 {
+		if err := s.buddyBroadcaster.BroadcastVisibility(ctx, instances[0], []state.IdentScreenName{me}, true); err != nil {
+			s.logger.ErrorContext(ctx, "buddyBroadcaster.BroadcastVisibility failed", "err", err)
+		}
+	}
+
+	return nil
+}
+
 func utf8ToLatin1(s string) string {
 	if isASCII(s) {
 		return s

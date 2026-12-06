@@ -2120,6 +2120,12 @@ type SNAC_0x13_0x15_FeedbagPreAuthorizedBuddy struct {
 	Flags      uint16
 }
 
+// SNAC_0x13_0x16_FeedbagRemoveMe is the client request FEEDBAG__REMOVE_ME,
+// which removes the sender from another user's feedbag.
+type SNAC_0x13_0x16_FeedbagRemoveMe struct {
+	ScreenName string `oscar:"len_prefix=uint8"`
+}
+
 //
 // 0x15: ICQ
 //

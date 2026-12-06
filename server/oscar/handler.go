@@ -407,6 +407,18 @@ func (rt Handler) FeedbagPreAuthorizeBuddy(ctx context.Context, instance *state.
 	return nil
 }
 
+func (rt Handler) FeedbagRemoveMe(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
+	inBody := wire.SNAC_0x13_0x16_FeedbagRemoveMe{}
+	if err := wire.UnmarshalBE(&inBody, r); err != nil {
+		return err
+	}
+	if err := rt.RemoveMe(ctx, instance, inFrame, inBody); err != nil {
+		return err
+	}
+	rt.LogRequest(ctx, inFrame, inBody)
+	return nil
+}
+
 func (rt Handler) FeedbagRequestAuthorizeToHost(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x13_0x18_FeedbagRequestAuthorizationToHost{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
@@ -1129,6 +1141,8 @@ func (rt Handler) Handle(ctx context.Context, server uint16, instance *state.Ses
 			return rt.FeedbagQueryIfModified(ctx, instance, inFrame, r, rw)
 		case wire.FeedbagPreAuthorizeBuddy:
 			return rt.FeedbagPreAuthorizeBuddy(ctx, instance, inFrame, r, rw)
+		case wire.FeedbagRemoveMe:
+			return rt.FeedbagRemoveMe(ctx, instance, inFrame, r, rw)
 		case wire.FeedbagRequestAuthorizeToHost:
 			return rt.FeedbagRequestAuthorizeToHost(ctx, instance, inFrame, r, rw)
 		case wire.FeedbagRespondAuthorizeToHost:

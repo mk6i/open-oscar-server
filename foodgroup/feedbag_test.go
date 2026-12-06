@@ -5167,6 +5167,387 @@ func TestFeedbagService_PreAuthorizeBuddy(t *testing.T) {
 	}
 }
 
+func TestFeedbagService_RemoveMe(t *testing.T) {
+	me := state.NewIdentScreenName("100001")
+	target := state.NewIdentScreenName("100002")
+
+	// group returns a group item whose order lists memberIDs. Each call
+	// returns a new item because RemoveOrderMembers edits TLVs in place.
+	group := func(groupID uint16, memberIDs ...uint16) wire.FeedbagItem {
+		g := wire.FeedbagItem{ClassID: wire.FeedbagClassIdGroup, GroupID: groupID, Name: fmt.Sprintf("group%d", groupID)}
+		g.Append(wire.NewTLVBE(wire.FeedbagAttributesOrder, memberIDs))
+		return g
+	}
+	// groupWithout returns group(groupID, memberIDs...) with removed taken
+	// out of its order.
+	groupWithout := func(groupID uint16, memberIDs []uint16, removed ...uint16) wire.FeedbagItem {
+		g := group(groupID, memberIDs...)
+		g.RemoveOrderMembers(removed...)
+		return g
+	}
+	buddy := func(name string, groupID, itemID uint16) wire.FeedbagItem {
+		return wire.FeedbagItem{ClassID: wire.FeedbagClassIdBuddy, Name: name, GroupID: groupID, ItemID: itemID}
+	}
+	myPermit := wire.FeedbagItem{ClassID: wire.FeedbagClassIDPermit, Name: me.String(), ItemID: 30}
+	myDeny := wire.FeedbagItem{ClassID: wire.FeedbagClassIDDeny, Name: me.String(), ItemID: 31}
+
+	deleteItemMsg := func(items ...wire.FeedbagItem) wire.SNACMessage {
+		return wire.SNACMessage{
+			Frame: wire.SNACFrame{
+				FoodGroup: wire.Feedbag,
+				SubGroup:  wire.FeedbagDeleteItem,
+				RequestID: wire.ReqIDFromServer,
+			},
+			Body: wire.SNAC_0x13_0x0A_FeedbagDeleteItem{Items: items},
+		}
+	}
+	updateItemMsg := func(items ...wire.FeedbagItem) wire.SNACMessage {
+		return wire.SNACMessage{
+			Frame: wire.SNACFrame{
+				FoodGroup: wire.Feedbag,
+				SubGroup:  wire.FeedbagUpdateItem,
+				RequestID: wire.ReqIDFromServer,
+			},
+			Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{Items: items},
+		}
+	}
+	targetOnline := newTestInstance("100002", sessOptFeedbagEnabled).Session()
+	targetNoFeedbag := newTestInstance("100002").Session()
+
+	tests := []struct {
+		// name is the unit test name
+		name string
+		// instance is the session of the user sending the request
+		instance *state.SessionInstance
+		// inBody is the SNAC body sent by the client
+		inBody wire.SNAC_0x13_0x16_FeedbagRemoveMe
+		// mockParams is the list of params sent to mocks that satisfy this
+		// method's dependencies
+		mockParams mockParams
+		// wantErr is the expected error
+		wantErr error
+	}{
+		{
+			name:     "remove me from one group, target online",
+			instance: newTestInstance("100001"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: target.String()},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: target, results: []wire.FeedbagItem{group(1, 10, 11), buddy("100003", 1, 11), buddy("100001", 1, 10)}},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{screenName: target, items: []wire.FeedbagItem{groupWithout(1, []uint16{10, 11}, 10)}},
+					},
+					feedbagDeleteParams: feedbagDeleteParams{
+						{screenName: target, items: []wire.FeedbagItem{buddy("100001", 1, 10)}},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams: retrieveSessionParams{
+						{screenName: target, result: targetOnline},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{screenName: target, message: deleteItemMsg(buddy("100001", 1, 10))},
+						{screenName: target, message: updateItemMsg(groupWithout(1, []uint16{10, 11}, 10))},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastVisibilityParams: broadcastVisibilityParams{
+						{from: target, filter: []state.IdentScreenName{me}, doSendDepartures: true},
+					},
+				},
+			},
+		},
+		{
+			name:     "remove me from two groups, leave permit and deny entries",
+			instance: newTestInstance("100001"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: target.String()},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: target, results: []wire.FeedbagItem{
+							group(1, 10), group(2, 20, 21), group(3, 30),
+							buddy("100001", 1, 10), myPermit, myDeny, buddy("100001", 2, 20), buddy("100003", 2, 21),
+						}},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{screenName: target, items: []wire.FeedbagItem{
+							groupWithout(1, []uint16{10}, 10), groupWithout(2, []uint16{20, 21}, 20),
+						}},
+					},
+					feedbagDeleteParams: feedbagDeleteParams{
+						{screenName: target, items: []wire.FeedbagItem{buddy("100001", 1, 10), buddy("100001", 2, 20)}},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams: retrieveSessionParams{
+						{screenName: target, result: targetOnline},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{screenName: target, message: deleteItemMsg(buddy("100001", 1, 10), buddy("100001", 2, 20))},
+						{screenName: target, message: updateItemMsg(
+							groupWithout(1, []uint16{10}, 10), groupWithout(2, []uint16{20, 21}, 20),
+						)},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastVisibilityParams: broadcastVisibilityParams{
+						{from: target, filter: []state.IdentScreenName{me}, doSendDepartures: true},
+					},
+				},
+			},
+		},
+		{
+			name:     "AIM sender matches normalized buddy name, target name not normalized",
+			instance: newTestInstance("Mike Smith"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: "Target User"},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: state.NewIdentScreenName("targetuser"), results: []wire.FeedbagItem{group(1, 10), buddy("mikesmith", 1, 10)}},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{screenName: state.NewIdentScreenName("targetuser"), items: []wire.FeedbagItem{groupWithout(1, []uint16{10}, 10)}},
+					},
+					feedbagDeleteParams: feedbagDeleteParams{
+						{screenName: state.NewIdentScreenName("targetuser"), items: []wire.FeedbagItem{buddy("mikesmith", 1, 10)}},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams: retrieveSessionParams{
+						{screenName: state.NewIdentScreenName("targetuser"), result: nil},
+					},
+				},
+			},
+		},
+		{
+			name:     "target offline: delete and reorder only",
+			instance: newTestInstance("100001"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: target.String()},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: target, results: []wire.FeedbagItem{group(1, 10), buddy("100001", 1, 10)}},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{screenName: target, items: []wire.FeedbagItem{groupWithout(1, []uint16{10}, 10)}},
+					},
+					feedbagDeleteParams: feedbagDeleteParams{
+						{screenName: target, items: []wire.FeedbagItem{buddy("100001", 1, 10)}},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams: retrieveSessionParams{
+						{screenName: target, result: nil},
+					},
+				},
+			},
+		},
+		{
+			name:     "target online without feedbag: no feedbag SNACs, presence updated",
+			instance: newTestInstance("100001"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: target.String()},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: target, results: []wire.FeedbagItem{group(1, 10), buddy("100001", 1, 10)}},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{screenName: target, items: []wire.FeedbagItem{groupWithout(1, []uint16{10}, 10)}},
+					},
+					feedbagDeleteParams: feedbagDeleteParams{
+						{screenName: target, items: []wire.FeedbagItem{buddy("100001", 1, 10)}},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams: retrieveSessionParams{
+						{screenName: target, result: targetNoFeedbag},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastVisibilityParams: broadcastVisibilityParams{
+						{from: target, filter: []state.IdentScreenName{me}, doSendDepartures: true},
+					},
+				},
+			},
+		},
+		{
+			name:     "buddy has no parent group: no group update",
+			instance: newTestInstance("100001"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: target.String()},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: target, results: []wire.FeedbagItem{buddy("100001", 1, 10)}},
+					},
+					feedbagDeleteParams: feedbagDeleteParams{
+						{screenName: target, items: []wire.FeedbagItem{buddy("100001", 1, 10)}},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams: retrieveSessionParams{
+						{screenName: target, result: targetOnline},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{screenName: target, message: deleteItemMsg(buddy("100001", 1, 10))},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastVisibilityParams: broadcastVisibilityParams{
+						{from: target, filter: []state.IdentScreenName{me}, doSendDepartures: true},
+					},
+				},
+			},
+		},
+		{
+			name:     "presence broadcast error is not returned",
+			instance: newTestInstance("100001"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: target.String()},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: target, results: []wire.FeedbagItem{group(1, 10), buddy("100001", 1, 10)}},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{screenName: target, items: []wire.FeedbagItem{groupWithout(1, []uint16{10}, 10)}},
+					},
+					feedbagDeleteParams: feedbagDeleteParams{
+						{screenName: target, items: []wire.FeedbagItem{buddy("100001", 1, 10)}},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams: retrieveSessionParams{
+						{screenName: target, result: targetNoFeedbag},
+					},
+				},
+				buddyBroadcasterParams: buddyBroadcasterParams{
+					broadcastVisibilityParams: broadcastVisibilityParams{
+						{from: target, filter: []state.IdentScreenName{me}, doSendDepartures: true, err: assert.AnError},
+					},
+				},
+			},
+		},
+		{
+			name:     "not on target's buddy list",
+			instance: newTestInstance("100001"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: target.String()},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: target, results: []wire.FeedbagItem{group(1, 11), buddy("100003", 1, 11), myPermit, myDeny}},
+					},
+				},
+			},
+		},
+		{
+			name:     "target is self",
+			instance: newTestInstance("100001"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: "100001"},
+		},
+		{
+			name:     "target is self, different formatting",
+			instance: newTestInstance("Mike Smith"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: "mikesmith"},
+		},
+		{
+			name:     "feedbag fetch error",
+			instance: newTestInstance("100001"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: target.String()},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: target, err: assert.AnError},
+					},
+				},
+			},
+			wantErr: assert.AnError,
+		},
+		{
+			name:     "group upsert error",
+			instance: newTestInstance("100001"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: target.String()},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: target, results: []wire.FeedbagItem{group(1, 10), buddy("100001", 1, 10)}},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{screenName: target, items: []wire.FeedbagItem{groupWithout(1, []uint16{10}, 10)}, err: assert.AnError},
+					},
+				},
+			},
+			wantErr: assert.AnError,
+		},
+		{
+			name:     "feedbag delete error",
+			instance: newTestInstance("100001"),
+			inBody:   wire.SNAC_0x13_0x16_FeedbagRemoveMe{ScreenName: target.String()},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{screenName: target, results: []wire.FeedbagItem{group(1, 10), buddy("100001", 1, 10)}},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{screenName: target, items: []wire.FeedbagItem{groupWithout(1, []uint16{10}, 10)}},
+					},
+					feedbagDeleteParams: feedbagDeleteParams{
+						{screenName: target, items: []wire.FeedbagItem{buddy("100001", 1, 10)}, err: assert.AnError},
+					},
+				},
+			},
+			wantErr: assert.AnError,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			feedbagManager := newMockFeedbagManager(t)
+			for _, params := range tt.mockParams.feedbagParams {
+				feedbagManager.EXPECT().
+					Feedbag(matchContext(), params.screenName).
+					Return(params.results, params.err)
+			}
+			for _, params := range tt.mockParams.feedbagUpsertParams {
+				feedbagManager.EXPECT().
+					FeedbagUpsert(matchContext(), params.screenName, params.items).
+					Return(params.err)
+			}
+			for _, params := range tt.mockParams.feedbagDeleteParams {
+				feedbagManager.EXPECT().
+					FeedbagDelete(matchContext(), params.screenName, params.items).
+					Return(params.err)
+			}
+			sessionRetriever := newMockSessionRetriever(t)
+			for _, params := range tt.mockParams.retrieveSessionParams {
+				sessionRetriever.EXPECT().RetrieveSession(params.screenName).Return(params.result)
+			}
+			messageRelayer := newMockMessageRelayer(t)
+			for _, params := range tt.mockParams.relayToScreenNameParams {
+				messageRelayer.EXPECT().RelayToScreenName(matchContext(), params.screenName, params.message)
+			}
+			buddyBroadcaster := newMockbuddyBroadcaster(t)
+			for _, params := range tt.mockParams.broadcastVisibilityParams {
+				buddyBroadcaster.EXPECT().
+					BroadcastVisibility(matchContext(), matchSession(params.from), params.filter, params.doSendDepartures).
+					Return(params.err)
+			}
+
+			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, sessionRetriever, nil, nil, nil)
+			svc.buddyBroadcaster = buddyBroadcaster
+
+			err := svc.RemoveMe(context.Background(), tt.instance, wire.SNACFrame{FoodGroup: wire.Feedbag, SubGroup: wire.FeedbagRemoveMe}, tt.inBody)
+			assert.ErrorIs(t, err, tt.wantErr)
+		})
+	}
+}
+
 func TestUtf8ToLatin1(t *testing.T) {
 	tests := []struct {
 		name  string

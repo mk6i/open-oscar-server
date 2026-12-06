@@ -387,6 +387,7 @@ type adjacentUsersParams []struct {
 type feedbagUpsertParams []struct {
 	screenName state.IdentScreenName
 	items      []wire.FeedbagItem
+	err        error
 }
 
 // useParams is the list of parameters passed at the mock
@@ -415,6 +416,7 @@ type feedbagLastModifiedParams []struct {
 type feedbagDeleteParams []struct {
 	screenName state.IdentScreenName
 	items      []wire.FeedbagItem
+	err        error
 }
 
 // messageRelayerParams is a helper struct that contains mock parameters for

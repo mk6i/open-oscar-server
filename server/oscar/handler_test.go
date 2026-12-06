@@ -2346,6 +2346,36 @@ func TestHandler_FeedbagPreAuthorizeBuddy(t *testing.T) {
 	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, nil, input.Frame, buf, responseWriter, config.Endpoint{}))
 }
 
+func TestHandler_FeedbagRemoveMe(t *testing.T) {
+	input := wire.SNACMessage{
+		Frame: wire.SNACFrame{
+			FoodGroup: wire.Feedbag,
+			SubGroup:  wire.FeedbagRemoveMe,
+		},
+		Body: wire.SNAC_0x13_0x16_FeedbagRemoveMe{
+			ScreenName: "100002",
+		},
+	}
+
+	svc := newMockFeedbagService(t)
+	svc.EXPECT().
+		RemoveMe(mock.Anything, mock.Anything, input.Frame, input.Body).
+		Return(nil)
+
+	h := Handler{
+		FeedbagService: svc,
+		RouteLogger: middleware.RouteLogger{
+			Logger: slog.Default(),
+		},
+	}
+	responseWriter := newMockResponseWriter(t)
+
+	buf := &bytes.Buffer{}
+	assert.NoError(t, wire.MarshalBE(input.Body, buf))
+
+	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, nil, input.Frame, buf, responseWriter, config.Endpoint{}))
+}
+
 func TestHandler_ICBMAddParameters(t *testing.T) {
 	tests := []struct {
 		name          string
