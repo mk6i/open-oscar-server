@@ -551,7 +551,7 @@ func (h *V2Handler) handleInfoReq(session *LegacySession, pkt *V2ClientPacket) e
 	)
 
 	// Get user info
-	info, err := h.service.GetUserInfo(ctx, targetUIN)
+	info, err := h.service.GetUserInfo(ctx, session.UIN, targetUIN)
 	if err != nil {
 		h.logger.Debug("failed to get user info", "err", err)
 		return nil
@@ -611,7 +611,7 @@ func (h *V2Handler) handleExtInfoReq(session *LegacySession, addr *net.UDPAddr, 
 	}
 
 	// Get full user info for extended fields
-	user, err := h.service.GetFullUserInfo(ctx, targetUIN)
+	user, err := h.service.GetFullUserInfo(ctx, session.UIN, targetUIN)
 	if err != nil {
 		h.logger.Debug("failed to get full user info", "err", err)
 		return nil
@@ -672,7 +672,7 @@ func (h *V2Handler) handleSearchUIN(session *LegacySession, pkt *V2ClientPacket)
 	)
 
 	// Search for user
-	result, err := h.service.SearchByUIN(ctx, targetUIN)
+	result, err := h.service.SearchByUIN(ctx, session.UIN, targetUIN)
 	if err != nil {
 		h.logger.Debug("search failed", "err", err)
 		// Send empty search result
@@ -725,7 +725,7 @@ func (h *V2Handler) handleSearchUser(session *LegacySession, pkt *V2ClientPacket
 		"email", email,
 	)
 
-	results, err := h.service.SearchByName(ctx, nick, first, last, email)
+	results, err := h.service.SearchByName(ctx, session.UIN, nick, first, last, email)
 	if err != nil {
 		h.logger.Debug("search failed", "err", err)
 		return h.sendSearchResult(session, &LegacyUserSearchResult{}, true, clientSubSeq)
@@ -930,7 +930,7 @@ func (h *V2Handler) handleUserAdd(session *LegacySession, pkt *V2ClientPacket) e
 		}
 	} else {
 		// Check if target is online via OSCAR session
-		info, err := h.service.GetUserInfoForProtocol(ctx, targetUIN)
+		info, err := h.service.GetUserInfoForProtocol(ctx, session.UIN, targetUIN)
 		if err == nil && info != nil && info.Online {
 			status := downgradeStatusForV2(info.Status)
 			_ = h.sendUserOnline(session, targetUIN, status, nil, 0)
@@ -1123,7 +1123,7 @@ func (h *V2Handler) handleUpdateBasic(session *LegacySession, pkt *V2ClientPacke
 	// to avoid overwriting fields not present in the V2 packet
 	// (city, state, country, phone, etc.)
 	ctx := context.Background()
-	existing, err := h.service.GetFullUserInfo(ctx, session.UIN)
+	existing, err := h.service.GetFullUserInfo(ctx, session.UIN, session.UIN)
 	var info state.ICQBasicInfo
 	if err == nil && existing != nil {
 		info = existing.ICQInfo.Basic
@@ -1232,7 +1232,7 @@ func (h *V2Handler) handleUpdateDetail(session *LegacySession, pkt *V2ClientPack
 	// Persist detail info via service layer
 	// Read existing basic info to avoid overwriting nick/first/last/email
 	ctx := context.Background()
-	existing, err := h.service.GetFullUserInfo(ctx, session.UIN)
+	existing, err := h.service.GetFullUserInfo(ctx, session.UIN, session.UIN)
 	if err == nil && existing != nil {
 		existing.ICQInfo.Basic.City = city
 		existing.ICQInfo.Basic.CountryCode = country

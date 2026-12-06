@@ -311,6 +311,7 @@ type OfflineMessageManager interface {
 // ICQUserFinder provides user search capabilities for legacy ICQ operations.
 type ICQUserFinder interface {
 	FindByUIN(ctx context.Context, UIN uint32) (state.User, error)
+	// FindByICQEmail returns the user with a matching published ICQ email address.
 	FindByICQEmail(ctx context.Context, email string) (state.User, error)
 	FindByICQName(ctx context.Context, firstName, lastName, nickName string) ([]state.User, error)
 	FindByICQInterests(ctx context.Context, code uint16, keywords []string) ([]state.User, error)

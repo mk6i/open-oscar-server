@@ -354,23 +354,28 @@ type LegacyService interface {
 	// the returned StatusChangeResult.
 	ProcessStatusChange(ctx context.Context, req StatusChangeRequest) (*StatusChangeResult, error)
 
-	// GetUserInfo retrieves basic user information as a LegacyUserSearchResult.
-	GetUserInfo(ctx context.Context, uin uint32) (*LegacyUserSearchResult, error)
+	// GetUserInfo retrieves basic user information as a LegacyUserSearchResult,
+	// as viewerUIN may see it.
+	GetUserInfo(ctx context.Context, viewerUIN uint32, uin uint32) (*LegacyUserSearchResult, error)
 	// GetFullUserInfo returns the complete user record including all ICQ info fields.
 	// This is used by V3 info packets that need home, work, and more info fields.
 	// From iserverd v3_send_home_info(), v3_send_work_info(), etc.
-	GetFullUserInfo(ctx context.Context, uin uint32) (*state.User, error)
+	// Fields viewerUIN may not see are blanked.
+	GetFullUserInfo(ctx context.Context, viewerUIN uint32, uin uint32) (*state.User, error)
 	// GetUserInfoForProtocol retrieves user info and returns it as a typed UserInfoResult.
 	// This is the service layer method for user info retrieval that handlers call after
 	// parsing info request packets. It consolidates user info retrieval from the database
 	// and returns a typed result struct containing all user profile fields.
 	// The method does NOT contain any protocol-specific packet building logic.
-	GetUserInfoForProtocol(ctx context.Context, targetUIN uint32) (*UserInfoResult, error)
-	// SearchByUIN searches for a user by their UIN and returns their profile info.
-	SearchByUIN(ctx context.Context, uin uint32) (*LegacyUserSearchResult, error)
+	// Fields viewerUIN may not see are blanked.
+	GetUserInfoForProtocol(ctx context.Context, viewerUIN uint32, targetUIN uint32) (*UserInfoResult, error)
+	// SearchByUIN searches for a user by their UIN and returns their profile info
+	// as viewerUIN may see it.
+	SearchByUIN(ctx context.Context, viewerUIN uint32, uin uint32) (*LegacyUserSearchResult, error)
 
-	// SearchByName searches for users by nickname, first name, last name, or email.
-	SearchByName(ctx context.Context, nick, first, last, email string) ([]LegacyUserSearchResult, error)
+	// SearchByName searches for users by nickname, first name, last name, or
+	// email, and returns their profile info as viewerUIN may see it.
+	SearchByName(ctx context.Context, viewerUIN uint32, nick, first, last, email string) ([]LegacyUserSearchResult, error)
 
 	// ChangeStatus updates a user's status in the service layer.
 	ChangeStatus(ctx context.Context, uin uint32, status uint32) error
@@ -396,8 +401,8 @@ type LegacyService interface {
 	// WhitePagesSearch performs a comprehensive search across multiple user profile fields.
 	// This is used by the V5 META_SEARCH_WHITE (0x0532) and META_SEARCH_WHITE2 (0x0533) commands.
 	// From iserverd v5_search_by_white() and v5_search_by_white2() in search.cpp
-	// Returns matching users up to a maximum of 40 results.
-	WhitePagesSearch(ctx context.Context, criteria WhitePagesSearchCriteria) ([]LegacyUserSearchResult, error)
+	// Returns matching users up to a maximum of 40 results, as viewerUIN may see them.
+	WhitePagesSearch(ctx context.Context, viewerUIN uint32, criteria WhitePagesSearchCriteria) ([]LegacyUserSearchResult, error)
 
 	// Notes Operations
 	// GetNotes retrieves the user's notes from the database.

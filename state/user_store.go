@@ -151,8 +151,10 @@ func (f SQLiteUserStore) FindByUIN(ctx context.Context, UIN uint32) (User, error
 	return users[0], nil
 }
 
+// FindByICQEmail returns the user whose ICQ email address is email, provided
+// they publish it.
 func (f SQLiteUserStore) FindByICQEmail(ctx context.Context, email string) (User, error) {
-	users, err := f.queryUsers(ctx, `icq_basicInfo_emailAddress = ?`, []any{email})
+	users, err := f.queryUsers(ctx, `icq_basicInfo_emailAddress = ? AND icq_basicInfo_publishEmail = 1`, []any{email})
 	if err != nil {
 		return User{}, fmt.Errorf("FindByICQEmail: %w", err)
 	}
@@ -447,7 +449,7 @@ type ICQUserSearchCriteria struct {
 	UIN *uint32
 
 	// Basic name/email (case-insensitive substring matches). When non-nil, the
-	// string is non-empty.
+	// string is non-empty. Email matches only users who publish their address.
 	FirstName *string
 	LastName  *string
 	NickName  *string
@@ -522,6 +524,7 @@ func (f SQLiteUserStore) SearchICQUsers(ctx context.Context, c ICQUserSearchCrit
 	}
 	if c.Email != nil {
 		appendLike("icq_basicInfo_emailAddress", *c.Email)
+		clauses = append(clauses, `icq_basicInfo_publishEmail = 1`)
 	}
 	if c.Gender != nil {
 		args = append(args, *c.Gender)

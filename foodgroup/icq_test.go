@@ -101,6 +101,7 @@ func TestICQService_DirectoryQuery(t *testing.T) {
 											LastName:     "Petrov",
 											Nickname:     "ip",
 											EmailAddress: "ivan@example.com",
+											PublishEmail: true,
 											CountryCode:  380,
 										},
 										More: state.ICQMoreInfo{
@@ -190,6 +191,129 @@ func TestICQService_DirectoryQuery(t *testing.T) {
 			},
 		},
 		{
+			name:     "search hit omits an unpublished email",
+			seq:      1,
+			instance: newTestInstance("11111111", sessOptUIN(11111111)),
+			req: wire.ICQ_0x07D0_0x0FA0_DBQueryMetaReqDirectoryQuery{
+				Body: []byte{
+					0x05, 0xB9, // nested SNAC family
+					0x00, 0x02, // nested SNAC subtype: query info
+					0x80, 0x00, // flags (version block present)
+					0x00, 0x00, 0x00, 0x00, // sequence, command
+					0x00, 0x06, // version block length
+					0x00, 0x01, 0x00, 0x02, 0x00, 0x02, // version TLV
+					0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // filler
+					0x00, 0x02, // block: search
+					0x00, 0x00, // page
+					0x00, 0x01, // condition count
+					0x00, 0x0A, // conditions length
+					0x00, 0x6E, 0x00, 0x06, 0x50, 0x65, 0x74, 0x72, 0x6F, 0x76, // last name "Petrov"
+				},
+			},
+			mockParams: mockParams{
+				icqUserFinderParams: icqUserFinderParams{
+					searchICQUsersParams: searchICQUsersParams{
+						{
+							criteria: state.ICQUserSearchCriteria{
+								LastName: new("Petrov"),
+							},
+							result: []state.User{
+								{
+									IdentScreenName: state.NewIdentScreenName("100001"),
+									ICQInfo: state.ICQInfo{
+										Basic: state.ICQBasicInfo{
+											FirstName:    "Ivan",
+											LastName:     "Petrov",
+											Nickname:     "ip",
+											EmailAddress: "ivan@example.com",
+											PublishEmail: false,
+											CountryCode:  380,
+										},
+										More: state.ICQMoreInfo{
+											Gender:     2,
+											BirthDay:   17,
+											BirthMonth: 5,
+											BirthYear:  1990,
+										},
+										Permissions: state.ICQPermissions{
+											AuthRequired: true,
+											WebAware:     true,
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams{
+						{
+							screenName: state.NewIdentScreenName("100001"),
+							result:     state.NewSession(),
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("11111111"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x0FAA_DBQueryMetaReplyDirectory{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													ReqSubType: wire.ICQDBQueryMetaReplyDirectoryResponse,
+													Success:    wire.ICQStatusCodeOK,
+													Payload: []byte{
+														0x05, 0xB9, // nested SNAC family
+														0x00, 0x09, // nested SNAC subtype: query info ack
+														0x80, 0x00, // flags (version block)
+														0x00, 0x00, 0x00, 0x00, // sequence, command
+														0x00, 0x06, // version block length
+														0x00, 0x01, 0x00, 0x02, 0x00, 0x02, // version TLV
+														0x01,       // result
+														0x00, 0x00, // error message length
+														0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // unknown
+														0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+														0x00, 0x00, 0x00, 0x01, // total hits
+														0x00, 0x01, // pages
+														0x00, 0x01, // block count
+														0x00, 0x4A, // block length
+														0x00, 0x32, 0x00, 0x06, 0x31, 0x30, 0x30, 0x30, 0x30, 0x31, // UID "100001"
+														0x00, 0x64, 0x00, 0x04, 0x49, 0x76, 0x61, 0x6E, // first name
+														0x00, 0x6E, 0x00, 0x06, 0x50, 0x65, 0x74, 0x72, 0x6F, 0x76, // last name
+														0x00, 0x78, 0x00, 0x02, 0x69, 0x70, // nickname
+														0x00, 0x82, 0x00, 0x01, 0x02, // gender: male
+														0x01, 0xA4, 0x00, 0x08, 0x40, 0xE0, 0x1E, 0x00, 0x00, 0x00, // birth date: 1990-05-17
+														0x00, 0x00,
+														0x01, 0x9A, 0x00, 0x01, 0x00, // authorization not optional
+														0x00, 0x96, 0x00, 0x08, 0x00, 0x8C, 0x00, 0x04, 0x00, 0x00, // home address: country 380
+														0x01, 0x7C,
+														0x01, 0x90, 0x00, 0x02, 0x00, 0x01, // presence: online
+													},
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
 			name:     "search with two hits sends one packet per hit",
 			seq:      2,
 			instance: newTestInstance("11111111", sessOptUIN(11111111)),
@@ -223,6 +347,7 @@ func TestICQService_DirectoryQuery(t *testing.T) {
 											LastName:     "Petrov",
 											Nickname:     "ip",
 											EmailAddress: "ivan@example.com",
+											PublishEmail: true,
 											CountryCode:  380,
 										},
 										More: state.ICQMoreInfo{
@@ -486,6 +611,7 @@ func TestICQService_DirectoryQuery(t *testing.T) {
 											LastName:     "Petrov",
 											Nickname:     "ip",
 											EmailAddress: "ivan@example.com",
+											PublishEmail: true,
 											CountryCode:  380,
 										},
 										More: state.ICQMoreInfo{
@@ -1718,6 +1844,7 @@ func TestICQService_FindByICQName(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -1739,6 +1866,7 @@ func TestICQService_FindByICQName(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "john@example.com",
+											PublishEmail: true,
 											FirstName:    "John",
 											LastName:     "Doe",
 											Nickname:     "Johnny",
@@ -1919,6 +2047,7 @@ func TestICQService_FindByICQEmail(t *testing.T) {
 								ICQInfo: state.ICQInfo{
 									Basic: state.ICQBasicInfo{
 										EmailAddress: "john@example.com",
+										PublishEmail: true,
 										FirstName:    "John",
 										LastName:     "Doe",
 										Nickname:     "Johnny",
@@ -2061,6 +2190,7 @@ func TestICQService_FindByEmail3(t *testing.T) {
 								ICQInfo: state.ICQInfo{
 									Basic: state.ICQBasicInfo{
 										EmailAddress: "john@example.com",
+										PublishEmail: true,
 										FirstName:    "John",
 										LastName:     "Doe",
 										Nickname:     "Johnny",
@@ -2201,6 +2331,7 @@ func TestICQService_FindByUIN(t *testing.T) {
 									},
 									Basic: state.ICQBasicInfo{
 										EmailAddress: "john@example.com",
+										PublishEmail: true,
 										FirstName:    "John",
 										LastName:     "Doe",
 										Nickname:     "Johnny",
@@ -2244,6 +2375,98 @@ func TestICQService_FindByUIN(t *testing.T) {
 														FirstName:     "John",
 														LastName:      "Doe",
 														Email:         "john@example.com",
+														Authorization: 0,
+														OnlineStatus:  1,
+														Gender:        1,
+														Age:           21,
+													},
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams{
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							result:     state.NewSession(),
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "unpublished email hidden from another user",
+			timeNow: func() time.Time {
+				return time.Date(2020, time.August, 1, 0, 0, 0, 0, time.UTC)
+			},
+			seq:      1,
+			instance: newTestInstance("11111111", sessOptUIN(11111111)),
+			req: wire.ICQ_0x07D0_0x051F_DBQueryMetaReqSearchByUIN{
+				UIN: 123456789,
+			},
+			mockParams: mockParams{
+				icqUserFinderParams: icqUserFinderParams{
+					findByUINParams: findByUINParams{
+						{
+							UIN: 123456789,
+							result: state.User{
+								IdentScreenName: state.NewIdentScreenName("123456789"),
+								ICQInfo: state.ICQInfo{
+									Permissions: state.ICQPermissions{
+										WebAware:     true,
+										AuthRequired: true,
+									},
+									Basic: state.ICQBasicInfo{
+										EmailAddress: "john@example.com",
+										PublishEmail: false,
+										FirstName:    "John",
+										LastName:     "Doe",
+										Nickname:     "Johnny",
+									},
+									More: state.ICQMoreInfo{
+										Gender:     1,
+										BirthDay:   31,
+										BirthMonth: 7,
+										BirthYear:  1999,
+									},
+								},
+							},
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("11111111"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x01AE_DBQueryMetaReplyLastUserFound{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyLastUserFound,
+													Details: wire.ICQUserSearchRecord{
+														UIN:           123456789,
+														Nickname:      "Johnny",
+														FirstName:     "John",
+														LastName:      "Doe",
+														Email:         "",
 														Authorization: 0,
 														OnlineStatus:  1,
 														Gender:        1,
@@ -2341,6 +2564,7 @@ func TestICQService_FindByUIN2(t *testing.T) {
 									},
 									Basic: state.ICQBasicInfo{
 										EmailAddress: "john@example.com",
+										PublishEmail: true,
 										FirstName:    "John",
 										LastName:     "Doe",
 										Nickname:     "Johnny",
@@ -2476,6 +2700,7 @@ func TestICQService_FindByWhitePages(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -2497,6 +2722,7 @@ func TestICQService_FindByWhitePages(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "alice@example.com",
+											PublishEmail: true,
 											FirstName:    "Alice",
 											LastName:     "Smith",
 											Nickname:     "Ally123",
@@ -2688,6 +2914,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -2709,6 +2936,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "alice@example.com",
+											PublishEmail: true,
 											FirstName:    "Alice",
 											LastName:     "Smith",
 											Nickname:     "Ally123",
@@ -2867,6 +3095,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -3054,6 +3283,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -3343,6 +3573,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -3364,6 +3595,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "alice@example.com",
+											PublishEmail: true,
 											FirstName:    "Alice",
 											LastName:     "Smith",
 											Nickname:     "Ally123",
@@ -3477,6 +3709,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -3573,6 +3806,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "janey@example.com",
+											PublishEmail: true,
 											FirstName:    "Jane",
 											LastName:     "Doe",
 											Nickname:     "Janey",
@@ -3594,6 +3828,7 @@ func TestICQService_FindByWhitePages2(t *testing.T) {
 									ICQInfo: state.ICQInfo{
 										Basic: state.ICQBasicInfo{
 											EmailAddress: "alice@example.com",
+											PublishEmail: true,
 											FirstName:    "Alice",
 											LastName:     "Smith",
 											Nickname:     "Ally123",
@@ -4092,6 +4327,876 @@ func TestICQService_FullUserInfo(t *testing.T) {
 												Message: wire.ICQ_0x07DA_0x00FA_DBQueryMetaReplyAffiliations{
 													ICQMetadata: wire.ICQMetadata{
 														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyAffiliations,
+													ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations: wire.ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations{
+														PastAffiliations: []struct {
+															Code    uint16
+															Keyword string `oscar:"len_prefix=uint16,nullterm"`
+														}{
+															{
+																Code:    9012,
+																Keyword: "College",
+															},
+															{
+																Code:    1233,
+																Keyword: "High School",
+															},
+															{
+																Code:    3456,
+																Keyword: "Previous Job",
+															},
+														},
+														Affiliations: []struct {
+															Code    uint16
+															Keyword string `oscar:"len_prefix=uint16,nullterm"`
+														}{
+															{
+																Code:    4567,
+																Keyword: "Professional Org",
+															},
+															{
+																Code:    5678,
+																Keyword: "Alumni Group",
+															},
+															{
+																Code:    6789,
+																Keyword: "Community Group",
+															},
+														},
+													},
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams{
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							result:     state.NewSession(),
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "unpublished email hidden from another user",
+			timeNow: func() time.Time {
+				return time.Date(2020, time.August, 1, 0, 0, 0, 0, time.UTC)
+			},
+			seq:      1,
+			instance: newTestInstance("11111111", sessOptUIN(11111111)),
+			req: wire.ICQ_0x07D0_0x051F_DBQueryMetaReqSearchByUIN{
+				UIN: 123456789,
+			},
+			mockParams: mockParams{
+				icqUserFinderParams: icqUserFinderParams{
+					findByUINParams: findByUINParams{
+						{
+							UIN: 123456789,
+							result: state.User{
+								IdentScreenName: state.NewIdentScreenName("123456789"),
+								ICQInfo: state.ICQInfo{
+									Notes: state.ICQUserNotes{
+										Notes: "This is a test user.",
+									},
+									Permissions: state.ICQPermissions{
+										AuthRequired: true,
+									},
+									More: state.ICQMoreInfo{
+										BirthDay:     15,
+										BirthMonth:   6,
+										BirthYear:    1990,
+										Gender:       1,
+										HomePageAddr: "https://johnsdomain.com",
+										Lang1:        1,
+										Lang2:        2,
+										Lang3:        3,
+									},
+									Basic: state.ICQBasicInfo{
+										CellPhone:    "987-654-3210",
+										CountryCode:  1,
+										EmailAddress: "john.doe@example.com",
+										FirstName:    "John",
+										GMTOffset:    5,
+										Address:      "123 Main St, New York, NY 10001",
+										City:         "New York",
+										Fax:          "123-456-7891",
+										Phone:        "123-456-7890",
+										State:        "NY",
+										LastName:     "Doe",
+										Nickname:     "CoolUser123",
+										PublishEmail: false,
+										ZIPCode:      "10001",
+									},
+									Work: state.ICQWorkInfo{
+										Company:        "TechCorp",
+										Department:     "Engineering",
+										OccupationCode: 1234,
+										Position:       "Staff Software Engineer",
+										Address:        "456 Work St, Los Angeles, CA 90001",
+										City:           "Los Angeles",
+										CountryCode:    1,
+										Fax:            "234-567-8902",
+										Phone:          "234-567-8901",
+										State:          "CA",
+										WebPage:        "https://techcorp.com",
+										ZIPCode:        "90001",
+									},
+									Interests: state.ICQInterests{
+										Code1:    5678,
+										Keyword1: "Programming",
+										Code2:    6789,
+										Keyword2: "Gaming",
+										Code3:    7890,
+										Keyword3: "Music",
+										Code4:    8901,
+										Keyword4: "Traveling",
+									},
+									Affiliations: state.ICQAffiliations{
+										CurrentCode1:    4567,
+										CurrentKeyword1: "Professional Org",
+										CurrentCode2:    5678,
+										CurrentKeyword2: "Alumni Group",
+										CurrentCode3:    6789,
+										CurrentKeyword3: "Community Group",
+										PastCode1:       9012,
+										PastKeyword1:    "College",
+										PastCode2:       1233,
+										PastKeyword2:    "High School",
+										PastCode3:       3456,
+										PastKeyword3:    "Previous Job",
+									},
+								},
+							},
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("11111111"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00C8_DBQueryMetaReplyBasicInfo{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyBasicInfo,
+
+													Nickname:     "CoolUser123",
+													FirstName:    "John",
+													LastName:     "Doe",
+													Email:        "",
+													City:         "New York",
+													State:        "NY",
+													Phone:        "123-456-7890",
+													Fax:          "123-456-7891",
+													Address:      "123 Main St, New York, NY 10001",
+													CellPhone:    "987-654-3210",
+													ZIP:          "10001",
+													CountryCode:  1,
+													GMTOffset:    5,
+													AuthFlag:     0,
+													WebAware:     0,
+													DCPerms:      0,
+													PublishEmail: wire.ICQUserFlagPublishEmailNo,
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("11111111"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00DC_DBQueryMetaReplyMoreInfo{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:      wire.ICQStatusCodeOK,
+													ReqSubType:   wire.ICQDBQueryMetaReplyMoreInfo,
+													Age:          30,
+													Gender:       1,
+													HomePageAddr: "https://johnsdomain.com",
+													BirthYear:    1990,
+													BirthMonth:   6,
+													BirthDay:     15,
+													Lang1:        1,
+													Lang2:        2,
+													Lang3:        3,
+													City:         "New York",
+													State:        "NY",
+													CountryCode:  1,
+													TimeZone:     5,
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("11111111"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00EB_DBQueryMetaReplyExtEmailInfo{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyExtEmailInfo,
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("11111111"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x010E_DBQueryMetaReplyHomePageCat{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyHomePageCat,
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("11111111"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00D2_DBQueryMetaReplyWorkInfo{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyWorkInfo,
+													ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo: wire.ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo{
+														City:           "Los Angeles",
+														State:          "CA",
+														Phone:          "234-567-8901",
+														Fax:            "234-567-8902",
+														Address:        "456 Work St, Los Angeles, CA 90001",
+														ZIP:            "90001",
+														CountryCode:    1,
+														Company:        "TechCorp",
+														Department:     "Engineering",
+														Position:       "Staff Software Engineer",
+														OccupationCode: 1234,
+														WebPage:        "https://techcorp.com",
+													},
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("11111111"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00E6_DBQueryMetaReplyNotes{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyNotes,
+													ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes: wire.ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes{
+														Notes: "This is a test user.",
+													},
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("11111111"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00F0_DBQueryMetaReplyInterests{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyInterests,
+													Interests: []struct {
+														Code    uint16
+														Keyword string `oscar:"len_prefix=uint16,nullterm"`
+													}{
+														{
+															Code:    5678,
+															Keyword: "Programming",
+														},
+														{
+															Code:    6789,
+															Keyword: "Gaming",
+														},
+														{
+															Code:    7890,
+															Keyword: "Music",
+														},
+														{
+															Code:    8901,
+															Keyword: "Traveling",
+														},
+													},
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("11111111"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00FA_DBQueryMetaReplyAffiliations{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyAffiliations,
+													ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations: wire.ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations{
+														PastAffiliations: []struct {
+															Code    uint16
+															Keyword string `oscar:"len_prefix=uint16,nullterm"`
+														}{
+															{
+																Code:    9012,
+																Keyword: "College",
+															},
+															{
+																Code:    1233,
+																Keyword: "High School",
+															},
+															{
+																Code:    3456,
+																Keyword: "Previous Job",
+															},
+														},
+														Affiliations: []struct {
+															Code    uint16
+															Keyword string `oscar:"len_prefix=uint16,nullterm"`
+														}{
+															{
+																Code:    4567,
+																Keyword: "Professional Org",
+															},
+															{
+																Code:    5678,
+																Keyword: "Alumni Group",
+															},
+															{
+																Code:    6789,
+																Keyword: "Community Group",
+															},
+														},
+													},
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams{
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							result:     state.NewSession(),
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "unpublished email shown to its owner",
+			timeNow: func() time.Time {
+				return time.Date(2020, time.August, 1, 0, 0, 0, 0, time.UTC)
+			},
+			seq:      1,
+			instance: newTestInstance("123456789", sessOptUIN(123456789)),
+			req: wire.ICQ_0x07D0_0x051F_DBQueryMetaReqSearchByUIN{
+				UIN: 123456789,
+			},
+			mockParams: mockParams{
+				icqUserFinderParams: icqUserFinderParams{
+					findByUINParams: findByUINParams{
+						{
+							UIN: 123456789,
+							result: state.User{
+								IdentScreenName: state.NewIdentScreenName("123456789"),
+								ICQInfo: state.ICQInfo{
+									Notes: state.ICQUserNotes{
+										Notes: "This is a test user.",
+									},
+									Permissions: state.ICQPermissions{
+										AuthRequired: true,
+									},
+									More: state.ICQMoreInfo{
+										BirthDay:     15,
+										BirthMonth:   6,
+										BirthYear:    1990,
+										Gender:       1,
+										HomePageAddr: "https://johnsdomain.com",
+										Lang1:        1,
+										Lang2:        2,
+										Lang3:        3,
+									},
+									Basic: state.ICQBasicInfo{
+										CellPhone:    "987-654-3210",
+										CountryCode:  1,
+										EmailAddress: "john.doe@example.com",
+										FirstName:    "John",
+										GMTOffset:    5,
+										Address:      "123 Main St, New York, NY 10001",
+										City:         "New York",
+										Fax:          "123-456-7891",
+										Phone:        "123-456-7890",
+										State:        "NY",
+										LastName:     "Doe",
+										Nickname:     "CoolUser123",
+										PublishEmail: false,
+										ZIPCode:      "10001",
+									},
+									Work: state.ICQWorkInfo{
+										Company:        "TechCorp",
+										Department:     "Engineering",
+										OccupationCode: 1234,
+										Position:       "Staff Software Engineer",
+										Address:        "456 Work St, Los Angeles, CA 90001",
+										City:           "Los Angeles",
+										CountryCode:    1,
+										Fax:            "234-567-8902",
+										Phone:          "234-567-8901",
+										State:          "CA",
+										WebPage:        "https://techcorp.com",
+										ZIPCode:        "90001",
+									},
+									Interests: state.ICQInterests{
+										Code1:    5678,
+										Keyword1: "Programming",
+										Code2:    6789,
+										Keyword2: "Gaming",
+										Code3:    7890,
+										Keyword3: "Music",
+										Code4:    8901,
+										Keyword4: "Traveling",
+									},
+									Affiliations: state.ICQAffiliations{
+										CurrentCode1:    4567,
+										CurrentKeyword1: "Professional Org",
+										CurrentCode2:    5678,
+										CurrentKeyword2: "Alumni Group",
+										CurrentCode3:    6789,
+										CurrentKeyword3: "Community Group",
+										PastCode1:       9012,
+										PastKeyword1:    "College",
+										PastCode2:       1233,
+										PastKeyword2:    "High School",
+										PastCode3:       3456,
+										PastKeyword3:    "Previous Job",
+									},
+								},
+							},
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00C8_DBQueryMetaReplyBasicInfo{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     123456789,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyBasicInfo,
+
+													Nickname:     "CoolUser123",
+													FirstName:    "John",
+													LastName:     "Doe",
+													Email:        "john.doe@example.com",
+													City:         "New York",
+													State:        "NY",
+													Phone:        "123-456-7890",
+													Fax:          "123-456-7891",
+													Address:      "123 Main St, New York, NY 10001",
+													CellPhone:    "987-654-3210",
+													ZIP:          "10001",
+													CountryCode:  1,
+													GMTOffset:    5,
+													AuthFlag:     0,
+													WebAware:     0,
+													DCPerms:      0,
+													PublishEmail: wire.ICQUserFlagPublishEmailNo,
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00DC_DBQueryMetaReplyMoreInfo{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     123456789,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:      wire.ICQStatusCodeOK,
+													ReqSubType:   wire.ICQDBQueryMetaReplyMoreInfo,
+													Age:          30,
+													Gender:       1,
+													HomePageAddr: "https://johnsdomain.com",
+													BirthYear:    1990,
+													BirthMonth:   6,
+													BirthDay:     15,
+													Lang1:        1,
+													Lang2:        2,
+													Lang3:        3,
+													City:         "New York",
+													State:        "NY",
+													CountryCode:  1,
+													TimeZone:     5,
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00EB_DBQueryMetaReplyExtEmailInfo{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     123456789,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyExtEmailInfo,
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x010E_DBQueryMetaReplyHomePageCat{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     123456789,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyHomePageCat,
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00D2_DBQueryMetaReplyWorkInfo{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     123456789,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyWorkInfo,
+													ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo: wire.ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo{
+														City:           "Los Angeles",
+														State:          "CA",
+														Phone:          "234-567-8901",
+														Fax:            "234-567-8902",
+														Address:        "456 Work St, Los Angeles, CA 90001",
+														ZIP:            "90001",
+														CountryCode:    1,
+														Company:        "TechCorp",
+														Department:     "Engineering",
+														Position:       "Staff Software Engineer",
+														OccupationCode: 1234,
+														WebPage:        "https://techcorp.com",
+													},
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00E6_DBQueryMetaReplyNotes{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     123456789,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyNotes,
+													ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes: wire.ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes{
+														Notes: "This is a test user.",
+													},
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+									Flags:     wire.SNACFlagsMoreToCome,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00F0_DBQueryMetaReplyInterests{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     123456789,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:    wire.ICQStatusCodeOK,
+													ReqSubType: wire.ICQDBQueryMetaReplyInterests,
+													Interests: []struct {
+														Code    uint16
+														Keyword string `oscar:"len_prefix=uint16,nullterm"`
+													}{
+														{
+															Code:    5678,
+															Keyword: "Programming",
+														},
+														{
+															Code:    6789,
+															Keyword: "Gaming",
+														},
+														{
+															Code:    7890,
+															Keyword: "Music",
+														},
+														{
+															Code:    8901,
+															Keyword: "Traveling",
+														},
+													},
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x00FA_DBQueryMetaReplyAffiliations{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     123456789,
 														ReqType: wire.ICQDBQueryMetaReply,
 														Seq:     1,
 													},
@@ -6358,6 +7463,7 @@ func TestICQService_ShortUserInfo(t *testing.T) {
 									},
 									Basic: state.ICQBasicInfo{
 										EmailAddress: "john.doe@example.com",
+										PublishEmail: true,
 										FirstName:    "John",
 										LastName:     "Doe",
 										Nickname:     "CoolUser123",
@@ -6384,6 +7490,172 @@ func TestICQService_ShortUserInfo(t *testing.T) {
 												Message: wire.ICQ_0x07DA_0x0104_DBQueryMetaReplyShortInfo{
 													ICQMetadata: wire.ICQMetadata{
 														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:       wire.ICQStatusCodeOK,
+													ReqSubType:    wire.ICQDBQueryMetaReplyShortInfo,
+													Nickname:      "CoolUser123",
+													FirstName:     "John",
+													LastName:      "Doe",
+													Email:         "john.doe@example.com",
+													Authorization: 0,
+													Gender:        2,
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams{
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							result:     state.NewSession(),
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "unpublished email hidden from another user",
+			timeNow: func() time.Time {
+				return time.Date(2020, time.August, 1, 0, 0, 0, 0, time.UTC)
+			},
+			seq:      1,
+			instance: newTestInstance("11111111", sessOptUIN(11111111)),
+			req: wire.ICQ_0x07D0_0x04BA_DBQueryMetaReqShortInfo{
+				UIN: 123456789,
+			},
+			mockParams: mockParams{
+				icqUserFinderParams: icqUserFinderParams{
+					findByUINParams: findByUINParams{
+						{
+							UIN: 123456789,
+							result: state.User{
+								IdentScreenName: state.NewIdentScreenName("123456789"),
+								ICQInfo: state.ICQInfo{
+									Permissions: state.ICQPermissions{
+										AuthRequired: true,
+									},
+									More: state.ICQMoreInfo{
+										Gender: 2,
+									},
+									Basic: state.ICQBasicInfo{
+										EmailAddress: "john.doe@example.com",
+										PublishEmail: false,
+										FirstName:    "John",
+										LastName:     "Doe",
+										Nickname:     "CoolUser123",
+									},
+								},
+							},
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("11111111"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x0104_DBQueryMetaReplyShortInfo{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     11111111,
+														ReqType: wire.ICQDBQueryMetaReply,
+														Seq:     1,
+													},
+													Success:       wire.ICQStatusCodeOK,
+													ReqSubType:    wire.ICQDBQueryMetaReplyShortInfo,
+													Nickname:      "CoolUser123",
+													FirstName:     "John",
+													LastName:      "Doe",
+													Email:         "",
+													Authorization: 0,
+													Gender:        2,
+												},
+											}),
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams{
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							result:     state.NewSession(),
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "unpublished email shown to its owner",
+			timeNow: func() time.Time {
+				return time.Date(2020, time.August, 1, 0, 0, 0, 0, time.UTC)
+			},
+			seq:      1,
+			instance: newTestInstance("123456789", sessOptUIN(123456789)),
+			req: wire.ICQ_0x07D0_0x04BA_DBQueryMetaReqShortInfo{
+				UIN: 123456789,
+			},
+			mockParams: mockParams{
+				icqUserFinderParams: icqUserFinderParams{
+					findByUINParams: findByUINParams{
+						{
+							UIN: 123456789,
+							result: state.User{
+								IdentScreenName: state.NewIdentScreenName("123456789"),
+								ICQInfo: state.ICQInfo{
+									Permissions: state.ICQPermissions{
+										AuthRequired: true,
+									},
+									More: state.ICQMoreInfo{
+										Gender: 2,
+									},
+									Basic: state.ICQBasicInfo{
+										EmailAddress: "john.doe@example.com",
+										PublishEmail: false,
+										FirstName:    "John",
+										LastName:     "Doe",
+										Nickname:     "CoolUser123",
+									},
+								},
+							},
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("123456789"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.ICQ,
+									SubGroup:  wire.ICQDBReply,
+									RequestID: 1234,
+								},
+								Body: wire.SNAC_0x15_0x02_DBReply{
+									TLVRestBlock: wire.TLVRestBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.ICQTLVTagsMetadata, wire.ICQMessageReplyEnvelope{
+												Message: wire.ICQ_0x07DA_0x0104_DBQueryMetaReplyShortInfo{
+													ICQMetadata: wire.ICQMetadata{
+														UIN:     123456789,
 														ReqType: wire.ICQDBQueryMetaReply,
 														Seq:     1,
 													},

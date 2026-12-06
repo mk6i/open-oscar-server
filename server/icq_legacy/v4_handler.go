@@ -1159,7 +1159,7 @@ func (h *V4Handler) handleSearchByUIN(session *LegacySession, seq1, seq2 uint16,
 		"target_uin", targetUIN,
 	)
 
-	result, err := h.service.SearchByUIN(ctx, targetUIN)
+	result, err := h.service.SearchByUIN(ctx, session.UIN, targetUIN)
 	if err != nil {
 		h.logger.Debug("V4 search by UIN - error", "target_uin", targetUIN, "err", err)
 		return h.sendSearchEnd(session, seq2, false)
@@ -1405,7 +1405,7 @@ func (h *V4Handler) handleUpdateDetail(session *LegacySession, seq1, seq2 uint16
 
 		ctx := context.Background()
 		// Read existing basic info to avoid overwriting nick/first/last/email
-		existing, err := h.service.GetFullUserInfo(ctx, session.UIN)
+		existing, err := h.service.GetFullUserInfo(ctx, session.UIN, session.UIN)
 		if err == nil && existing != nil {
 			existing.ICQInfo.Basic.City = city
 			existing.ICQInfo.Basic.CountryCode = country
@@ -1968,7 +1968,7 @@ func (h *V4Handler) sendBasicInfoResponse(session *LegacySession, seq2 uint16, t
 	statusByte := byte(0) // Status byte (stored at offset 0xd1 in client user object)
 	authMode := byte(0)   // Auth mode (stored at offset 0x911 in client user object)
 
-	info, err := h.service.GetUserInfo(ctx, targetUIN)
+	info, err := h.service.GetUserInfo(ctx, session.UIN, targetUIN)
 	if err == nil && info != nil {
 		if info.Nickname != "" {
 			nick = info.Nickname
@@ -2084,7 +2084,7 @@ func (h *V4Handler) sendExtInfoResponse(session *LegacySession, seq2 uint16, tar
 	zipcode := uint32(0)
 
 	// Try to get full user info from the service
-	user, err := h.service.GetFullUserInfo(ctx, targetUIN)
+	user, err := h.service.GetFullUserInfo(ctx, session.UIN, targetUIN)
 	if err == nil && user != nil {
 		city = user.ICQInfo.Basic.City
 		country = user.ICQInfo.Basic.CountryCode

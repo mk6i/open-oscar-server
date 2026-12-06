@@ -670,10 +670,11 @@ func (s *ICQLegacyService) AckOfflineMessages(ctx context.Context, uin uint32) e
 	return s.offlineMessageManager.DeleteMessages(ctx, screenName)
 }
 
-// GetUserInfo retrieves basic user information as a LegacyUserSearchResult.
-// It first attempts to find the user via ICQUserFinder, falling back to a
-// basic user lookup if that fails. Returns minimal info if the user is not found.
-func (s *ICQLegacyService) GetUserInfo(ctx context.Context, uin uint32) (*LegacyUserSearchResult, error) {
+// GetUserInfo retrieves basic user information as a LegacyUserSearchResult,
+// as viewerUIN may see it. It first attempts to find the user via
+// ICQUserFinder, falling back to a basic user lookup if that fails. Returns
+// minimal info if the user is not found.
+func (s *ICQLegacyService) GetUserInfo(ctx context.Context, viewerUIN uint32, uin uint32) (*LegacyUserSearchResult, error) {
 	user, err := s.userFinder.FindByUIN(ctx, uin)
 	if err != nil {
 		s.logger.Debug("FindByUIN failed, trying basic lookup", "uin", uin, "err", err)
@@ -694,7 +695,7 @@ func (s *ICQLegacyService) GetUserInfo(ctx context.Context, uin uint32) (*Legacy
 				Nickname:  basicUser.ICQInfo.Basic.Nickname,
 				FirstName: basicUser.ICQInfo.Basic.FirstName,
 				LastName:  basicUser.ICQInfo.Basic.LastName,
-				Email:     basicUser.ICQInfo.Basic.EmailAddress,
+				Email:     basicUser.ICQEmailFor(state.NewIdentScreenName(strconv.FormatUint(uint64(viewerUIN), 10))),
 			}, nil
 		}
 		// Return minimal info
@@ -704,19 +705,21 @@ func (s *ICQLegacyService) GetUserInfo(ctx context.Context, uin uint32) (*Legacy
 		}, nil
 	}
 
-	return s.userToSearchResult(user), nil
+	return s.userToSearchResult(user, viewerUIN), nil
 }
 
 // GetFullUserInfo retrieves the complete user record including all ICQ info fields.
 // This is used by V3 info packets that need home, work, and more info fields.
 // From iserverd v3_send_home_info(), v3_send_work_info(), etc.
-func (s *ICQLegacyService) GetFullUserInfo(ctx context.Context, uin uint32) (*state.User, error) {
+// Fields viewerUIN may not see are blanked.
+func (s *ICQLegacyService) GetFullUserInfo(ctx context.Context, viewerUIN uint32, uin uint32) (*state.User, error) {
 	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
 	user, err := s.userManager.User(ctx, screenName)
 	if err != nil {
 		s.logger.Debug("GetFullUserInfo failed", "uin", uin, "err", err)
 		return nil, err
 	}
+	user.ICQInfo.Basic.EmailAddress = user.ICQEmailFor(state.NewIdentScreenName(strconv.FormatUint(uint64(viewerUIN), 10)))
 	return user, nil
 }
 
@@ -729,7 +732,9 @@ func (s *ICQLegacyService) GetFullUserInfo(ctx context.Context, uin uint32) (*st
 // Handlers are responsible for:
 // - Parsing protocol-specific info request packets
 // - Using the returned UserInfoResult to build protocol-specific response packets
-func (s *ICQLegacyService) GetUserInfoForProtocol(ctx context.Context, targetUIN uint32) (*UserInfoResult, error) {
+//
+// Fields viewerUIN may not see are blanked.
+func (s *ICQLegacyService) GetUserInfoForProtocol(ctx context.Context, viewerUIN uint32, targetUIN uint32) (*UserInfoResult, error) {
 	if targetUIN == 0 {
 		s.logger.Debug("GetUserInfoForProtocol: invalid target UIN")
 		return nil, nil
@@ -766,7 +771,7 @@ func (s *ICQLegacyService) GetUserInfoForProtocol(ctx context.Context, targetUIN
 		Nickname:  user.ICQInfo.Basic.Nickname,
 		FirstName: user.ICQInfo.Basic.FirstName,
 		LastName:  user.ICQInfo.Basic.LastName,
-		Email:     user.ICQInfo.Basic.EmailAddress,
+		Email:     user.ICQEmailFor(state.NewIdentScreenName(strconv.FormatUint(uint64(viewerUIN), 10))),
 		Gender:    uint8(user.ICQInfo.More.Gender),
 		Age:       uint8(user.Age(s.timeNow)),
 
@@ -829,21 +834,21 @@ func (s *ICQLegacyService) GetUserInfoForProtocol(ctx context.Context, targetUIN
 	return result, nil
 }
 
-// SearchByUIN searches for a user by their UIN and returns their profile info.
-// Returns nil and an error if the user is not found.
-func (s *ICQLegacyService) SearchByUIN(ctx context.Context, uin uint32) (*LegacyUserSearchResult, error) {
+// SearchByUIN searches for a user by their UIN and returns their profile info
+// as viewerUIN may see it. Returns nil and an error if the user is not found.
+func (s *ICQLegacyService) SearchByUIN(ctx context.Context, viewerUIN uint32, uin uint32) (*LegacyUserSearchResult, error) {
 	user, err := s.userFinder.FindByUIN(ctx, uin)
 	if err != nil {
 		return nil, err
 	}
 
-	return s.userToSearchResult(user), nil
+	return s.userToSearchResult(user, viewerUIN), nil
 }
 
 // SearchByName searches for users by nickname, first name, last name, or email.
 // If email is provided, it takes priority over name-based search.
-// Returns a slice of matching users.
-func (s *ICQLegacyService) SearchByName(ctx context.Context, nick, first, last, email string) ([]LegacyUserSearchResult, error) {
+// Returns a slice of matching users as viewerUIN may see them.
+func (s *ICQLegacyService) SearchByName(ctx context.Context, viewerUIN uint32, nick, first, last, email string) ([]LegacyUserSearchResult, error) {
 	var users []state.User
 	var err error
 
@@ -862,7 +867,7 @@ func (s *ICQLegacyService) SearchByName(ctx context.Context, nick, first, last, 
 
 	results := make([]LegacyUserSearchResult, 0, len(users))
 	for _, user := range users {
-		results = append(results, *s.userToSearchResult(user))
+		results = append(results, *s.userToSearchResult(user, viewerUIN))
 	}
 
 	return results, nil
@@ -882,7 +887,7 @@ func (s *ICQLegacyService) SearchByName(ctx context.Context, nick, first, last, 
 // - Online-only filter
 //
 // Results are limited to 40 users maximum, matching iserverd behavior.
-func (s *ICQLegacyService) WhitePagesSearch(ctx context.Context, criteria WhitePagesSearchCriteria) ([]LegacyUserSearchResult, error) {
+func (s *ICQLegacyService) WhitePagesSearch(ctx context.Context, viewerUIN uint32, criteria WhitePagesSearchCriteria) ([]LegacyUserSearchResult, error) {
 	var allResults []state.User
 
 	// Start with basic name/email search if those criteria are provided
@@ -934,7 +939,7 @@ func (s *ICQLegacyService) WhitePagesSearch(ctx context.Context, criteria WhiteP
 	// Convert to search results
 	results := make([]LegacyUserSearchResult, 0, len(filteredResults))
 	for _, user := range filteredResults {
-		result := s.userToSearchResult(user)
+		result := s.userToSearchResult(user, viewerUIN)
 
 		// Apply online-only filter if requested
 		if criteria.OnlineOnly && !result.Online {
@@ -1706,9 +1711,10 @@ func (s *ICQLegacyService) SetHomepageCategory(ctx context.Context, uin uint32, 
 	return nil
 }
 
-// userToSearchResult converts a state.User to a LegacyUserSearchResult,
-// populating basic profile fields and checking online status.
-func (s *ICQLegacyService) userToSearchResult(user state.User) *LegacyUserSearchResult {
+// userToSearchResult converts a state.User to a LegacyUserSearchResult as
+// viewerUIN may see it, populating basic profile fields and checking online
+// status.
+func (s *ICQLegacyService) userToSearchResult(user state.User, viewerUIN uint32) *LegacyUserSearchResult {
 	uin, _ := strconv.Atoi(user.IdentScreenName.String())
 
 	nickname := user.ICQInfo.Basic.Nickname
@@ -1722,7 +1728,7 @@ func (s *ICQLegacyService) userToSearchResult(user state.User) *LegacyUserSearch
 		Nickname:  nickname,
 		FirstName: user.ICQInfo.Basic.FirstName,
 		LastName:  user.ICQInfo.Basic.LastName,
-		Email:     user.ICQInfo.Basic.EmailAddress,
+		Email:     user.ICQEmailFor(state.NewIdentScreenName(strconv.FormatUint(uint64(viewerUIN), 10))),
 		Gender:    uint8(user.ICQInfo.More.Gender),
 		Age:       uint8(user.Age(s.timeNow)),
 	}

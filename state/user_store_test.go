@@ -2177,6 +2177,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 			City:         "Boston",
 			State:        "MA",
 			EmailAddress: "alice@example.com",
+			PublishEmail: true,
 			CountryCode:  200,
 		}))
 		require.NoError(t, f.SetMoreInfo(context.Background(), user2.IdentScreenName, ICQMoreInfo{
@@ -2305,6 +2306,25 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 		assert.NoError(t, err)
 		require.Len(t, users, 1)
 		assert.Equal(t, user2.IdentScreenName, users[0].IdentScreenName)
+	})
+
+	t.Run("Search by email skips users who hide their email", func(t *testing.T) {
+		f, dbFile := newStore(t)
+		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+
+		_, user2 := seedUsers(t, f)
+		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
+			Email: new("@example.com"),
+		})
+		assert.NoError(t, err)
+		require.Len(t, users, 1)
+		assert.Equal(t, user2.IdentScreenName, users[0].IdentScreenName)
+
+		users, err = f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
+			Email: new("jane@"),
+		})
+		assert.NoError(t, err)
+		assert.Empty(t, users)
 	})
 
 	t.Run("Search by gender", func(t *testing.T) {
@@ -2512,6 +2532,7 @@ func TestSQLiteUserStore_FindByICQEmail(t *testing.T) {
 	assert.NoError(t, err)
 	basicInfo1 := ICQBasicInfo{
 		EmailAddress: "user1@example.com",
+		PublishEmail: true,
 	}
 	err = f.SetBasicInfo(context.Background(), user1.IdentScreenName, basicInfo1)
 	assert.NoError(t, err)
@@ -2523,6 +2544,7 @@ func TestSQLiteUserStore_FindByICQEmail(t *testing.T) {
 	assert.NoError(t, err)
 	basicInfo2 := ICQBasicInfo{
 		EmailAddress: "user2@example.com",
+		PublishEmail: true,
 	}
 	err = f.SetBasicInfo(context.Background(), user2.IdentScreenName, basicInfo2)
 	assert.NoError(t, err)
@@ -2534,6 +2556,7 @@ func TestSQLiteUserStore_FindByICQEmail(t *testing.T) {
 	assert.NoError(t, err)
 	basicInfo3 := ICQBasicInfo{
 		EmailAddress: "user3@example.com",
+		PublishEmail: true,
 	}
 	err = f.SetBasicInfo(context.Background(), user3.IdentScreenName, basicInfo3)
 	assert.NoError(t, err)
@@ -2558,6 +2581,20 @@ func TestSQLiteUserStore_FindByICQEmail(t *testing.T) {
 	t.Run("User Not Found", func(t *testing.T) {
 		// Search for an email that doesn't exist
 		_, err := f.FindByICQEmail(context.Background(), "nonexistent@example.com")
+		assert.ErrorIs(t, err, ErrNoUser)
+	})
+
+	t.Run("Unpublished Email Not Found", func(t *testing.T) {
+		user4 := User{
+			IdentScreenName: NewIdentScreenName("user4"),
+		}
+		assert.NoError(t, f.InsertUser(context.Background(), user4))
+		assert.NoError(t, f.SetBasicInfo(context.Background(), user4.IdentScreenName, ICQBasicInfo{
+			EmailAddress: "user4@example.com",
+			PublishEmail: false,
+		}))
+
+		_, err := f.FindByICQEmail(context.Background(), "user4@example.com")
 		assert.ErrorIs(t, err, ErrNoUser)
 	})
 }

@@ -665,7 +665,7 @@ func TestV3Handler_HandleSetHomeInfo(t *testing.T) {
 			session: v3Session(testV3UIN),
 			pkt:     defaultV3Pkt(0x0582, v3SetBasicInfoData("addr", "city", "CA", "555")),
 			setup: v3CaseSetup(func(e v3HandleEnv) {
-				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV3UIN).Return(testMinimalUser(), nil).Once()
+				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV3UIN, testV3UIN).Return(testMinimalUser(), nil).Once()
 				e.Service.EXPECT().UpdateBasicInfo(mock.Anything, testV3UIN, mock.Anything).Return(nil).Once()
 				e.Service.EXPECT().SetAuthMode(mock.Anything, testV3UIN, true).Return(nil).Once()
 				e.Sender.EXPECT().SendPacket(e.Session.Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
@@ -711,7 +711,7 @@ func TestV3Handler_HandleSetWorkWeb(t *testing.T) {
 			session: v3Session(testV3UIN),
 			pkt:     defaultV3Pkt(0x05BE, v3TimestampPrefix(v3LPString("http://work.example"))),
 			setup: v3CaseSetup(func(e v3HandleEnv) {
-				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV3UIN).Return(testMinimalUser(), nil).Once()
+				e.Service.EXPECT().GetFullUserInfo(mock.Anything, testV3UIN, testV3UIN).Return(testMinimalUser(), nil).Once()
 				e.Service.EXPECT().UpdateWorkInfo(mock.Anything, testV3UIN, mock.Anything).Return(nil).Once()
 				e.Sender.EXPECT().SendPacket(e.Session.Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once()
@@ -766,7 +766,7 @@ func TestV3Handler_HandleSearchStart(t *testing.T) {
 			session: v3Session(testV3UIN),
 			pkt:     defaultV3Pkt(ICQLegacyCmdSearchStart, v3SearchUINData(99999)),
 			setup: v3CaseSetup(func(e v3HandleEnv) {
-				e.Service.EXPECT().SearchByUIN(mock.Anything, uint32(99999)).
+				e.Service.EXPECT().SearchByUIN(mock.Anything, testV3UIN, uint32(99999)).
 					Return(&LegacyUserSearchResult{UIN: 99999, Nickname: "nick"}, nil).Once()
 				e.Sender.EXPECT().SendPacket(e.Session.Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
@@ -777,7 +777,7 @@ func TestV3Handler_HandleSearchStart(t *testing.T) {
 			session: v3Session(testV3UIN),
 			pkt:     defaultV3Pkt(ICQLegacyCmdSearchStart, v3SearchUINData(99999)),
 			setup: v3CaseSetup(func(e v3HandleEnv) {
-				e.Service.EXPECT().SearchByUIN(mock.Anything, uint32(99999)).
+				e.Service.EXPECT().SearchByUIN(mock.Anything, testV3UIN, uint32(99999)).
 					Return(nil, nil).Once()
 				e.Sender.EXPECT().SendPacket(e.Session.Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once()
@@ -939,7 +939,7 @@ func TestV3Handler_HandleGetInfo1(t *testing.T) {
 			session: v3Session(testV3UIN),
 			pkt:     defaultV3Pkt(ICQLegacyCmdInfoReq, v3TargetUINData(99999)),
 			setup: v3CaseSetup(func(e v3HandleEnv) {
-				e.Service.EXPECT().GetUserInfoForProtocol(mock.Anything, uint32(99999)).
+				e.Service.EXPECT().GetUserInfoForProtocol(mock.Anything, testV3UIN, uint32(99999)).
 					Return(&UserInfoResult{UIN: 99999, Nickname: "nick"}, nil).Once()
 				e.Sender.EXPECT().SendPacket(e.Session.Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Once()
@@ -955,7 +955,7 @@ func TestV3Handler_HandleGetInfo(t *testing.T) {
 			session: v3Session(testV3UIN),
 			pkt:     defaultV3Pkt(ICQLegacyCmdUserGetInfo, v3TargetUINData(99999)),
 			setup: v3CaseSetup(func(e v3HandleEnv) {
-				e.Service.EXPECT().GetUserInfoForProtocol(mock.Anything, uint32(99999)).
+				e.Service.EXPECT().GetUserInfoForProtocol(mock.Anything, testV3UIN, uint32(99999)).
 					Return(&UserInfoResult{UIN: 99999, Nickname: "nick"}, nil).Once()
 				e.Sender.EXPECT().SendPacket(e.Session.Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 				e.Sender.EXPECT().SendToSession(e.Session, mock.AnythingOfType("[]uint8")).Return(nil).Times(5)

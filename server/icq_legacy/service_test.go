@@ -548,44 +548,54 @@ func TestICQLegacyService_ProcessStatusChange(t *testing.T) {
 }
 
 func TestICQLegacyService_SearchByUIN(t *testing.T) {
+	foundUser := func(publishEmail bool) state.User {
+		return state.User{
+			IdentScreenName: state.NewIdentScreenName("12345"),
+			ICQInfo: state.ICQInfo{
+				Basic: state.ICQBasicInfo{
+					Nickname:     "CoolUser",
+					FirstName:    "John",
+					LastName:     "Doe",
+					EmailAddress: "john@example.com",
+					PublishEmail: publishEmail,
+				},
+			},
+		}
+	}
+	foundParams := func(publishEmail bool) mockParams {
+		return mockParams{
+			icqUserFinderParams: icqUserFinderParams{
+				findByUINParams: findByUINParams{
+					{
+						UIN:    12345,
+						result: foundUser(publishEmail),
+					},
+				},
+			},
+			sessionRetrieverParams: sessionRetrieverParams{
+				retrieveSessionParams: retrieveSessionParams{
+					{
+						screenName: state.NewIdentScreenName("12345"),
+						result:     nil,
+					},
+				},
+			},
+		}
+	}
+
 	tests := []struct {
 		name       string
 		mockParams mockParams
+		viewerUIN  uint32
 		uin        uint32
 		wantResult *LegacyUserSearchResult
 		wantErr    bool
 	}{
 		{
-			name: "found",
-			uin:  12345,
-			mockParams: mockParams{
-				icqUserFinderParams: icqUserFinderParams{
-					findByUINParams: findByUINParams{
-						{
-							UIN: 12345,
-							result: state.User{
-								IdentScreenName: state.NewIdentScreenName("12345"),
-								ICQInfo: state.ICQInfo{
-									Basic: state.ICQBasicInfo{
-										Nickname:     "CoolUser",
-										FirstName:    "John",
-										LastName:     "Doe",
-										EmailAddress: "john@example.com",
-									},
-								},
-							},
-						},
-					},
-				},
-				sessionRetrieverParams: sessionRetrieverParams{
-					retrieveSessionParams: retrieveSessionParams{
-						{
-							screenName: state.NewIdentScreenName("12345"),
-							result:     nil,
-						},
-					},
-				},
-			},
+			name:       "found, published email shown to another user",
+			viewerUIN:  11111,
+			uin:        12345,
+			mockParams: foundParams(true),
 			wantResult: &LegacyUserSearchResult{
 				UIN:       12345,
 				Nickname:  "CoolUser",
@@ -595,8 +605,35 @@ func TestICQLegacyService_SearchByUIN(t *testing.T) {
 			},
 		},
 		{
-			name: "not found",
-			uin:  99999,
+			name:       "found, unpublished email hidden from another user",
+			viewerUIN:  11111,
+			uin:        12345,
+			mockParams: foundParams(false),
+			wantResult: &LegacyUserSearchResult{
+				UIN:       12345,
+				Nickname:  "CoolUser",
+				FirstName: "John",
+				LastName:  "Doe",
+				Email:     "",
+			},
+		},
+		{
+			name:       "found, unpublished email shown to its owner",
+			viewerUIN:  12345,
+			uin:        12345,
+			mockParams: foundParams(false),
+			wantResult: &LegacyUserSearchResult{
+				UIN:       12345,
+				Nickname:  "CoolUser",
+				FirstName: "John",
+				LastName:  "Doe",
+				Email:     "john@example.com",
+			},
+		},
+		{
+			name:      "not found",
+			viewerUIN: 11111,
+			uin:       99999,
 			mockParams: mockParams{
 				icqUserFinderParams: icqUserFinderParams{
 					findByUINParams: findByUINParams{
@@ -646,7 +683,7 @@ func TestICQLegacyService_SearchByUIN(t *testing.T) {
 				slog.Default(),
 			)
 
-			got, err := svc.SearchByUIN(context.Background(), tc.uin)
+			got, err := svc.SearchByUIN(context.Background(), tc.viewerUIN, tc.uin)
 
 			if tc.wantErr {
 				assert.Error(t, err)
@@ -658,6 +695,147 @@ func TestICQLegacyService_SearchByUIN(t *testing.T) {
 			assert.Equal(t, tc.wantResult.FirstName, got.FirstName)
 			assert.Equal(t, tc.wantResult.LastName, got.LastName)
 			assert.Equal(t, tc.wantResult.Email, got.Email)
+		})
+	}
+}
+
+func TestICQLegacyService_GetFullUserInfo(t *testing.T) {
+	tests := []struct {
+		name         string
+		viewerUIN    uint32
+		publishEmail bool
+		wantEmail    string
+	}{
+		{
+			name:         "published email shown to another user",
+			viewerUIN:    11111,
+			publishEmail: true,
+			wantEmail:    "john@example.com",
+		},
+		{
+			name:         "unpublished email hidden from another user",
+			viewerUIN:    11111,
+			publishEmail: false,
+			wantEmail:    "",
+		},
+		{
+			name:         "unpublished email shown to its owner",
+			viewerUIN:    12345,
+			publishEmail: false,
+			wantEmail:    "john@example.com",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			userManager := newMockUserManager(t)
+			userManager.EXPECT().
+				User(matchContext(), state.NewIdentScreenName("12345")).
+				Return(&state.User{
+					IdentScreenName: state.NewIdentScreenName("12345"),
+					ICQInfo: state.ICQInfo{
+						Basic: state.ICQBasicInfo{
+							EmailAddress: "john@example.com",
+							PublishEmail: tc.publishEmail,
+						},
+					},
+				}, nil)
+
+			svc := NewICQLegacyService(
+				newMockAuthService(t),
+				userManager,
+				newMockAccountManager(t),
+				newMockSessionRetriever(t),
+				newMockMessageRelayer(t),
+				newMockBuddyBroadcaster(t),
+				newMockOfflineMessageManager(t),
+				newMockICQUserFinder(t),
+				newMockICQUserUpdater(t),
+				newMockFeedbagManager(t),
+				newMockRelationshipFetcher(t),
+				newMockBuddyListRegistry(t),
+				newMockBuddyService(t),
+				newMockICBMService(t),
+				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+				slog.Default(),
+			)
+
+			got, err := svc.GetFullUserInfo(context.Background(), tc.viewerUIN, 12345)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.wantEmail, got.ICQInfo.Basic.EmailAddress)
+		})
+	}
+}
+
+func TestICQLegacyService_GetUserInfoForProtocol(t *testing.T) {
+	tests := []struct {
+		name         string
+		viewerUIN    uint32
+		publishEmail bool
+		wantEmail    string
+	}{
+		{
+			name:         "published email shown to another user",
+			viewerUIN:    11111,
+			publishEmail: true,
+			wantEmail:    "john@example.com",
+		},
+		{
+			name:         "unpublished email hidden from another user",
+			viewerUIN:    11111,
+			publishEmail: false,
+			wantEmail:    "",
+		},
+		{
+			name:         "unpublished email shown to its owner",
+			viewerUIN:    12345,
+			publishEmail: false,
+			wantEmail:    "john@example.com",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			userManager := newMockUserManager(t)
+			userManager.EXPECT().
+				User(matchContext(), state.NewIdentScreenName("12345")).
+				Return(&state.User{
+					IdentScreenName: state.NewIdentScreenName("12345"),
+					ICQInfo: state.ICQInfo{
+						Basic: state.ICQBasicInfo{
+							EmailAddress: "john@example.com",
+							PublishEmail: tc.publishEmail,
+						},
+					},
+				}, nil)
+
+			sessionRetriever := newMockSessionRetriever(t)
+			sessionRetriever.EXPECT().
+				RetrieveSession(state.NewIdentScreenName("12345")).
+				Return(nil)
+
+			svc := NewICQLegacyService(
+				newMockAuthService(t),
+				userManager,
+				newMockAccountManager(t),
+				sessionRetriever,
+				newMockMessageRelayer(t),
+				newMockBuddyBroadcaster(t),
+				newMockOfflineMessageManager(t),
+				newMockICQUserFinder(t),
+				newMockICQUserUpdater(t),
+				newMockFeedbagManager(t),
+				newMockRelationshipFetcher(t),
+				newMockBuddyListRegistry(t),
+				newMockBuddyService(t),
+				newMockICBMService(t),
+				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+				slog.Default(),
+			)
+
+			got, err := svc.GetUserInfoForProtocol(context.Background(), tc.viewerUIN, 12345)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.wantEmail, got.Email)
 		})
 	}
 }
@@ -782,7 +960,7 @@ func TestICQLegacyService_SearchByName(t *testing.T) {
 				slog.Default(),
 			)
 
-			got, err := svc.SearchByName(context.Background(), tc.nick, tc.first, tc.last, tc.email)
+			got, err := svc.SearchByName(context.Background(), 11111, tc.nick, tc.first, tc.last, tc.email)
 
 			assert.NoError(t, err)
 			assert.Len(t, got, tc.wantCount)
