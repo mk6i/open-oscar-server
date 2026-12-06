@@ -635,6 +635,9 @@ func (s *ICQService) SetICQInfo(ctx context.Context, instance *state.SessionInst
 	var langTLVs []uint8
 	var interestTLVs, currentAffTLVs, pastAffTLVs [][]byte
 
+	// multiple email TLVs may be sent, keep track of the current one
+	emailIdx := 0
+
 	for _, tlv := range inBody.TLVList {
 		switch tlv.Tag {
 
@@ -646,17 +649,21 @@ func (s *ICQService) SetICQInfo(ctx context.Context, instance *state.SessionInst
 		case wire.ICQTLVTagsNickname:
 			user.ICQInfo.Basic.Nickname = tlv.ICQString()
 		case wire.ICQTLVTagsEmail:
-			var n struct {
-				Email   string `oscar:"len_prefix=uint16,nullterm"`
-				Publish uint8
+			if emailIdx == 0 {
+				// index 0 is primary email address
+				var n struct {
+					Email   string `oscar:"len_prefix=uint16,nullterm"`
+					Publish uint8
+				}
+				if err := wire.UnmarshalLE(&n, bytes.NewReader(tlv.Value)); err != nil {
+					return fmt.Errorf("wire.UnmarshalLE: %w", err)
+				}
+				user.ICQInfo.Basic.EmailAddress = n.Email
+				// publish=0 means "publish my email", matching the
+				// existing ICQUserFlagPublishEmailYes (0) convention.
+				user.ICQInfo.Basic.PublishEmail = n.Publish == wire.ICQUserFlagPublishEmailYes
 			}
-			if err := wire.UnmarshalLE(&n, bytes.NewReader(tlv.Value)); err != nil {
-				return fmt.Errorf("wire.UnmarshalLE: %w", err)
-			}
-			user.ICQInfo.Basic.EmailAddress = n.Email
-			// publish=0 means "publish my email", matching the
-			// existing ICQUserFlagPublishEmailYes (0) convention.
-			user.ICQInfo.Basic.PublishEmail = n.Publish == wire.ICQUserFlagPublishEmailYes
+			emailIdx++
 		case wire.ICQTLVTagsHomeCityName:
 			user.ICQInfo.Basic.City = tlv.ICQString()
 		case wire.ICQTLVTagsHomeStateAbbr:
