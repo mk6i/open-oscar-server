@@ -200,6 +200,73 @@ paths:
                 format: binary
         '404':
           description: User not found, or user has no buddy icon
+    put:
+      summary: Set AIM buddy icon for a screen name
+      description: |
+        Upload an image and make it the user's buddy icon (type 1) in one call.
+        The image is stored as a BART asset under its MD5 hash, as with
+        `POST /bart/{hash}`, then set as the user's feedbag BART item, as with
+        `PUT /feedbag/{screen_name}/bart`. If the user is online, their clients
+        receive the feedbag changes, and their clients and the buddies who have
+        them on their buddy list receive their updated user info.
+      parameters:
+        - in: path
+          name: screenname
+          schema:
+            type: string
+          description: User's AIM screen name or ICQ UIN.
+          required: true
+      requestBody:
+        required: true
+        description: The image itself (GIF, JPEG, PNG, or BMP), 64 KiB at most.
+        content:
+          image/gif:
+            schema:
+              type: string
+              format: binary
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/bmp:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Buddy icon replaced, or already set to this image.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbagBARTResponse'
+        '201':
+          description: Buddy icon set for a user who had none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbagBARTResponse'
+        '400':
+          description: Empty body, or body is not a GIF, JPEG, PNG, or BMP image.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '404':
+          description: User not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '413':
+          description: Image is larger than 64 KiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
 
   /session:
     get:

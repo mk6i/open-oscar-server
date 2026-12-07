@@ -3,6 +3,7 @@ package http
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -58,6 +59,10 @@ func NewManagementAPI(bld config.Build, listener string, userManager UserManager
 	// Handlers for '/user/{screenname}/icon' route
 	mux.HandleFunc("GET /user/{screenname}/icon", func(w http.ResponseWriter, r *http.Request) {
 		getUserBuddyIconHandler(w, r, userManager, feedbagRetriever, bartAssetManager, logger)
+	})
+
+	mux.HandleFunc("PUT /user/{screenname}/icon", func(w http.ResponseWriter, r *http.Request) {
+		putUserBuddyIconHandler(w, r, userManager, feedbagManager, bartAssetManager, sessionRetriever, messageRelayer, buddyBroadcaster, logger, rand.Intn)
 	})
 
 	// Handlers for '/user/{screenname}/icq' route
@@ -810,6 +815,75 @@ func iconContentType(icon []byte) (string, bool) {
 		return ct, true
 	}
 	return "", false
+}
+
+// buddyIconMaxBytes caps an uploaded buddy icon, matching the limit the Web
+// API applies to icons users upload themselves.
+const buddyIconMaxBytes = 64 << 10
+
+// putUserBuddyIconHandler handles the PUT /user/{screenname}/icon endpoint.
+//
+// The request body is the image itself. The handler stores the image in the
+// BART store under its MD5 hash, the way POST /bart/{hash} does, then sets it
+// as the user's buddy icon the way PUT /feedbag/{screen_name}/bart does, so
+// that signed-on clients and the buddies watching them see the change.
+func putUserBuddyIconHandler(w http.ResponseWriter, r *http.Request, u UserManager, feedbagManager FeedbagManager, b BARTAssetManager, sessionRetriever SessionRetriever, messageRelayer MessageRelayer, buddyBroadcaster BuddyBroadcaster, logger *slog.Logger, randInt func(n int) int) {
+	w.Header().Set("Content-Type", "application/json")
+
+	screenName := r.PathValue("screenname")
+	user, err := u.User(r.Context(), state.NewIdentScreenName(screenName))
+	if err != nil {
+		logger.Error("error retrieving user", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if user == nil {
+		errorMsg(w, "user not found", http.StatusNotFound)
+		return
+	}
+
+	// One byte past the cap distinguishes "exactly at the limit" from "over it".
+	image, err := io.ReadAll(io.LimitReader(r.Body, buddyIconMaxBytes+1))
+	if err != nil {
+		errorMsg(w, "failed to read request body", http.StatusBadRequest)
+		return
+	}
+	switch {
+	case len(image) == 0:
+		errorMsg(w, "empty image", http.StatusBadRequest)
+		return
+	case len(image) > buddyIconMaxBytes:
+		errorMsg(w, fmt.Sprintf("image too large. max: %d bytes", buddyIconMaxBytes), http.StatusRequestEntityTooLarge)
+		return
+	}
+	if _, ok := iconContentType(image); !ok {
+		errorMsg(w, "body is not an image", http.StatusBadRequest)
+		return
+	}
+
+	sum := md5.Sum(image)
+	hash := hex.EncodeToString(sum[:])
+
+	if err := b.InsertBARTItem(r.Context(), sum[:], image, wire.BARTTypesBuddyIcon); err != nil && !errors.Is(err, state.ErrBARTItemExists) {
+		logger.Error("error storing buddy icon", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	body, err := json.Marshal(struct {
+		Hash string `json:"hash"`
+		Type uint16 `json:"type"`
+	}{Hash: hash, Type: wire.BARTTypesBuddyIcon})
+	if err != nil {
+		logger.Error("error encoding BART request", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	setReq := r.Clone(r.Context())
+	setReq.Body = io.NopCloser(bytes.NewReader(body))
+	setReq.SetPathValue("screen_name", screenName)
+
+	putFeedbagBARTHandler(w, setReq, u, b, feedbagManager, sessionRetriever, messageRelayer, buddyBroadcaster, logger, randInt)
 }
 
 // getUserAccountHandler handles the GET /user/{screenname}/account endpoint.
