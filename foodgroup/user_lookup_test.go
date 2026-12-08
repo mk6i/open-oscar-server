@@ -57,6 +57,71 @@ func TestUserLookupService_FindByEmail(t *testing.T) {
 							email: "user@aol.com",
 							result: state.User{
 								DisplayScreenName: "ChattingChuck",
+								RegStatus:         int(wire.AdminInfoRegStatusFullDisclosure),
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "search by email address - user with limited disclosure not found",
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x0A_0x02_UserLookupFindByEmail{
+					Email: []byte("user@aol.com"),
+				},
+			},
+			expectOutput: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.UserLookup,
+					SubGroup:  wire.UserLookupErr,
+					RequestID: 1234,
+				},
+				Body: wire.UserLookupErrNoUserFound,
+			},
+			mockParams: mockParams{
+				profileManagerParams: profileManagerParams{
+					findByAIMEmailParams: findByAIMEmailParams{
+						{
+							email: "user@aol.com",
+							result: state.User{
+								DisplayScreenName: "ChattingChuck",
+								RegStatus:         int(wire.AdminInfoRegStatusLimitDisclosure),
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "search by email address - user with no disclosure not found",
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x0A_0x02_UserLookupFindByEmail{
+					Email: []byte("user@aol.com"),
+				},
+			},
+			expectOutput: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.UserLookup,
+					SubGroup:  wire.UserLookupErr,
+					RequestID: 1234,
+				},
+				Body: wire.UserLookupErrNoUserFound,
+			},
+			mockParams: mockParams{
+				profileManagerParams: profileManagerParams{
+					findByAIMEmailParams: findByAIMEmailParams{
+						{
+							email: "user@aol.com",
+							result: state.User{
+								DisplayScreenName: "ChattingChuck",
+								RegStatus:         int(wire.AdminInfoRegStatusNoDisclosure),
 							},
 						},
 					},

@@ -111,23 +111,41 @@ func (s ODirService) KeywordListQuery(ctx context.Context, inFrame wire.SNACFram
 }
 
 // searchResponse constructs the SNAC reply based on the users found during the
-// search.
+// search. Each user's regStatus decides what is disclosed: users with no
+// disclosure are left out, and users with limited disclosure appear without
+// their screen name. Empty fields are left out, as are results with no fields.
 func (s ODirService) searchResponse(foundUsers []state.User) wire.SNAC_0x0F_0x03_InfoReply {
 	body := wire.SNAC_0x0F_0x03_InfoReply{
 		Status: wire.ODirSearchResponseOK,
 	}
 
 	for _, res := range foundUsers {
-		body.Results.List = append(body.Results.List, wire.TLVBlock{
-			TLVList: wire.TLVList{
-				wire.NewTLVBE(wire.ODirTLVFirstName, res.AIMDirectoryInfo.FirstName),
-				wire.NewTLVBE(wire.ODirTLVLastName, res.AIMDirectoryInfo.LastName),
-				wire.NewTLVBE(wire.ODirTLVState, res.AIMDirectoryInfo.State),
-				wire.NewTLVBE(wire.ODirTLVCity, res.AIMDirectoryInfo.City),
-				wire.NewTLVBE(wire.ODirTLVCountry, res.AIMDirectoryInfo.Country),
-				wire.NewTLVBE(wire.ODirTLVScreenName, res.DisplayScreenName.String()),
-			},
-		})
+		if uint16(res.RegStatus) == wire.AdminInfoRegStatusNoDisclosure {
+			continue
+		}
+
+		tlvs := wire.TLVList{}
+		if res.AIMDirectoryInfo.FirstName != "" {
+			tlvs.Append(wire.NewTLVBE(wire.ODirTLVFirstName, res.AIMDirectoryInfo.FirstName))
+		}
+		if res.AIMDirectoryInfo.LastName != "" {
+			tlvs.Append(wire.NewTLVBE(wire.ODirTLVLastName, res.AIMDirectoryInfo.LastName))
+		}
+		if res.AIMDirectoryInfo.State != "" {
+			tlvs.Append(wire.NewTLVBE(wire.ODirTLVState, res.AIMDirectoryInfo.State))
+		}
+		if res.AIMDirectoryInfo.City != "" {
+			tlvs.Append(wire.NewTLVBE(wire.ODirTLVCity, res.AIMDirectoryInfo.City))
+		}
+		if res.AIMDirectoryInfo.Country != "" {
+			tlvs.Append(wire.NewTLVBE(wire.ODirTLVCountry, res.AIMDirectoryInfo.Country))
+		}
+		if uint16(res.RegStatus) != wire.AdminInfoRegStatusLimitDisclosure {
+			tlvs.Append(wire.NewTLVBE(wire.ODirTLVScreenName, res.DisplayScreenName.String()))
+		}
+		if len(tlvs) > 0 {
+			body.Results.List = append(body.Results.List, wire.TLVBlock{TLVList: tlvs})
+		}
 	}
 
 	return body
