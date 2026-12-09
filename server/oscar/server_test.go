@@ -164,108 +164,147 @@ type fakeConn struct {
 func (f fakeConn) RemoteAddr() net.Addr { return f.remote }
 
 func TestOscarServer_RouteConnection_Auth_BUCP(t *testing.T) {
-	serverConn, clientConn := net.Pipe()
-	addr, err := net.ResolveTCPAddr("tcp", "127.0.0.1:8080")
-	assert.NoError(t, err)
-
-	clientFake := fakeConn{
-		Conn:   serverConn,
-		local:  addr,
-		remote: addr,
+	tests := []struct {
+		name string
+		// afterLogin runs on the client after it receives the server's
+		// signoff frame, before it closes the connection.
+		afterLogin func(t *testing.T, flapc *wire.FlapClient)
+	}{
+		{
+			name:       "client closes the connection",
+			afterLogin: func(t *testing.T, flapc *wire.FlapClient) {},
+		},
+		{
+			name: "client sends keepalive then signoff frame",
+			afterLogin: func(t *testing.T, flapc *wire.FlapClient) {
+				assert.NoError(t, flapc.SendKeepAliveFrame())
+				assert.NoError(t, flapc.NewSignoff(wire.TLVRestBlock{}))
+			},
+		},
+		{
+			name: "client sends another login request",
+			afterLogin: func(t *testing.T, flapc *wire.FlapClient) {
+				frame := wire.SNACFrame{
+					FoodGroup: wire.BUCP,
+					SubGroup:  wire.BUCPLoginRequest,
+					RequestID: 6,
+				}
+				assert.NoError(t, flapc.SendSNAC(frame, wire.SNAC_0x17_0x02_BUCPLoginRequest{}))
+			},
+		},
 	}
 
-	go func() {
-		defer func() {
-			_ = clientConn.Close()
-		}()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serverConn, clientConn := net.Pipe()
+			addr, err := net.ResolveTCPAddr("tcp", "127.0.0.1:8080")
+			assert.NoError(t, err)
 
-		// < receive FLAPSignonFrame
-		flap := wire.FLAPFrame{}
-		assert.NoError(t, wire.UnmarshalBE(&flap, clientConn))
-		flapSignonFrame := wire.FLAPSignonFrame{}
-		assert.NoError(t, wire.UnmarshalBE(&flapSignonFrame, bytes.NewBuffer(flap.Payload)))
+			clientFake := fakeConn{
+				Conn:   serverConn,
+				local:  addr,
+				remote: addr,
+			}
 
-		// > send FLAPSignonFrame
-		flapSignonFrame = wire.FLAPSignonFrame{
-			FLAPVersion: 1,
-		}
-		buf := &bytes.Buffer{}
-		assert.NoError(t, wire.MarshalBE(flapSignonFrame, buf))
-		flap = wire.FLAPFrame{
-			StartMarker: 42,
-			FrameType:   wire.FLAPFrameSignon,
-			Payload:     buf.Bytes(),
-		}
-		assert.NoError(t, wire.MarshalBE(flap, clientConn))
+			clientDone := make(chan struct{})
+			go func() {
+				defer close(clientDone)
+				defer func() {
+					_ = clientConn.Close()
+				}()
 
-		// > send SNAC_0x17_0x06_BUCPChallengeRequest
-		flapc := wire.NewFlapClient(0, clientConn, clientConn)
-		frame := wire.SNACFrame{
-			FoodGroup: wire.BUCP,
-			SubGroup:  wire.BUCPChallengeRequest,
-			RequestID: 4,
-		}
-		bodyIn := wire.SNAC_0x17_0x06_BUCPChallengeRequest{}
-		assert.NoError(t, flapc.SendSNAC(frame, bodyIn))
+				// < receive FLAPSignonFrame
+				flap := wire.FLAPFrame{}
+				assert.NoError(t, wire.UnmarshalBE(&flap, clientConn))
+				flapSignonFrame := wire.FLAPSignonFrame{}
+				assert.NoError(t, wire.UnmarshalBE(&flapSignonFrame, bytes.NewBuffer(flap.Payload)))
 
-		// < receive SNAC_0x17_0x07_BUCPChallengeResponse
-		frame = wire.SNACFrame{}
-		assert.NoError(t, flapc.ReceiveSNAC(&frame, &wire.SNAC_0x17_0x07_BUCPChallengeResponse{}))
-		assert.Equal(t, wire.SNACFrame{FoodGroup: wire.BUCP, SubGroup: wire.BUCPChallengeResponse, RequestID: 4}, frame)
+				// > send FLAPSignonFrame
+				flapSignonFrame = wire.FLAPSignonFrame{
+					FLAPVersion: 1,
+				}
+				buf := &bytes.Buffer{}
+				assert.NoError(t, wire.MarshalBE(flapSignonFrame, buf))
+				flap = wire.FLAPFrame{
+					StartMarker: 42,
+					FrameType:   wire.FLAPFrameSignon,
+					Payload:     buf.Bytes(),
+				}
+				assert.NoError(t, wire.MarshalBE(flap, clientConn))
 
-		// > send keep alive frame (like BSFlite does mid-login)
-		assert.NoError(t, flapc.SendKeepAliveFrame())
+				// > send SNAC_0x17_0x06_BUCPChallengeRequest
+				flapc := wire.NewFlapClient(0, clientConn, clientConn)
+				frame := wire.SNACFrame{
+					FoodGroup: wire.BUCP,
+					SubGroup:  wire.BUCPChallengeRequest,
+					RequestID: 4,
+				}
+				bodyIn := wire.SNAC_0x17_0x06_BUCPChallengeRequest{}
+				assert.NoError(t, flapc.SendSNAC(frame, bodyIn))
 
-		// > send SNAC_0x17_0x02_BUCPLoginRequest
-		frame = wire.SNACFrame{
-			FoodGroup: wire.BUCP,
-			SubGroup:  wire.BUCPLoginRequest,
-			RequestID: 5,
-		}
-		assert.NoError(t, flapc.SendSNAC(frame, wire.SNAC_0x17_0x02_BUCPLoginRequest{}))
+				// < receive SNAC_0x17_0x07_BUCPChallengeResponse
+				frame = wire.SNACFrame{}
+				assert.NoError(t, flapc.ReceiveSNAC(&frame, &wire.SNAC_0x17_0x07_BUCPChallengeResponse{}))
+				assert.Equal(t, wire.SNACFrame{FoodGroup: wire.BUCP, SubGroup: wire.BUCPChallengeResponse, RequestID: 4}, frame)
 
-		// < receive SNAC_0x17_0x03_BUCPLoginResponse
-		frame = wire.SNACFrame{}
-		assert.NoError(t, flapc.ReceiveSNAC(&frame, &wire.SNAC_0x17_0x03_BUCPLoginResponse{}))
-		assert.Equal(t, wire.SNACFrame{FoodGroup: wire.BUCP, SubGroup: wire.BUCPLoginResponse, RequestID: 5}, frame)
+				// > send keep alive frame (like BSFlite does mid-login)
+				assert.NoError(t, flapc.SendKeepAliveFrame())
 
-		// < receive FLAPSignoffFrame (server sends this after SNAC for Kopete compatibility)
-		flap = wire.FLAPFrame{}
-		assert.NoError(t, wire.UnmarshalBE(&flap, clientConn))
-		assert.Equal(t, wire.FLAPFrameSignoff, flap.FrameType)
-	}()
+				// > send SNAC_0x17_0x02_BUCPLoginRequest
+				frame = wire.SNACFrame{
+					FoodGroup: wire.BUCP,
+					SubGroup:  wire.BUCPLoginRequest,
+					RequestID: 5,
+				}
+				assert.NoError(t, flapc.SendSNAC(frame, wire.SNAC_0x17_0x02_BUCPLoginRequest{}))
 
-	wg := &sync.WaitGroup{}
+				// < receive SNAC_0x17_0x03_BUCPLoginResponse
+				frame = wire.SNACFrame{}
+				assert.NoError(t, flapc.ReceiveSNAC(&frame, &wire.SNAC_0x17_0x03_BUCPLoginResponse{}))
+				assert.Equal(t, wire.SNACFrame{FoodGroup: wire.BUCP, SubGroup: wire.BUCPLoginResponse, RequestID: 5}, frame)
 
-	authService := newMockAuthService(t)
-	authService.EXPECT().
-		BUCPChallenge(matchContext(), mock.Anything, mock.Anything).
-		Return(wire.SNACMessage{
-			Frame: wire.SNACFrame{
-				FoodGroup: wire.BUCP,
-				SubGroup:  wire.BUCPChallengeResponse,
-			},
-			Body: wire.SNAC_0x17_0x07_BUCPChallengeResponse{},
-		}, nil)
-	authService.EXPECT().
-		BUCPLogin(matchContext(), mock.Anything, config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "localhost:5190"}}).
-		Return(wire.SNACMessage{
-			Frame: wire.SNACFrame{
-				FoodGroup: wire.BUCP,
-				SubGroup:  wire.BUCPLoginResponse,
-			},
-			Body: wire.SNAC_0x17_0x03_BUCPLoginResponse{},
-		}, nil)
+				// < receive FLAPSignoffFrame (server sends this after SNAC for Kopete compatibility)
+				flap = wire.FLAPFrame{}
+				assert.NoError(t, wire.UnmarshalBE(&flap, clientConn))
+				assert.Equal(t, wire.FLAPFrameSignoff, flap.FrameType)
 
-	rt := oscarServer{
-		rateLimitUpdater: noopRateLimitUpdater{},
-		authService:      authService,
-		logger:           slog.Default(),
-		ipRateLimiter:    NewIPRateLimiter(rate.Every(1*time.Minute), 10, 1*time.Minute),
+				tt.afterLogin(t, flapc)
+			}()
+
+			authService := newMockAuthService(t)
+			authService.EXPECT().
+				BUCPChallenge(matchContext(), mock.Anything, mock.Anything).
+				Return(wire.SNACMessage{
+					Frame: wire.SNACFrame{
+						FoodGroup: wire.BUCP,
+						SubGroup:  wire.BUCPChallengeResponse,
+					},
+					Body: wire.SNAC_0x17_0x07_BUCPChallengeResponse{},
+				}, nil).
+				Once()
+			authService.EXPECT().
+				BUCPLogin(matchContext(), mock.Anything, config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "localhost:5190"}}).
+				Return(wire.SNACMessage{
+					Frame: wire.SNACFrame{
+						FoodGroup: wire.BUCP,
+						SubGroup:  wire.BUCPLoginResponse,
+					},
+					Body: wire.SNAC_0x17_0x03_BUCPLoginResponse{},
+				}, nil).
+				Once()
+
+			rt := oscarServer{
+				rateLimitUpdater: noopRateLimitUpdater{},
+				authService:      authService,
+				logger:           slog.Default(),
+				ipRateLimiter:    NewIPRateLimiter(rate.Every(1*time.Minute), 10, 1*time.Minute),
+			}
+			assert.NoError(t, rt.routeConnection(context.Background(), clientFake, config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "localhost:5190"}}))
+
+			_ = serverConn.Close()
+			<-clientDone
+		})
 	}
-	assert.NoError(t, rt.routeConnection(context.Background(), clientFake, config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "localhost:5190"}}))
-
-	wg.Wait()
 }
 
 func TestOscarServer_RouteConnection_Auth_FLAP(t *testing.T) {

@@ -554,10 +554,15 @@ func (s oscarServer) processFLAPAuth(ctx context.Context, signonFrame wire.FLAPS
 
 func (s oscarServer) processBUCPAuth(ctx context.Context, flapc *wire.FlapClient, endpointCfg config.Endpoint) error {
 	frames := 0
+	awaitSignoff := false
 
 	for {
 		frame, err := flapc.ReceiveFLAP()
 		if err != nil {
+			if awaitSignoff || errors.Is(err, io.EOF) {
+				s.logger.Debug("auth connection closed", "err", err.Error())
+				return nil
+			}
 			return err
 		}
 
@@ -569,11 +574,15 @@ func (s oscarServer) processBUCPAuth(ctx context.Context, flapc *wire.FlapClient
 
 		switch frame.FrameType {
 		case wire.FLAPFrameSignoff:
-			s.logger.Debug("signed off mid-login")
-			return io.EOF // client disconnected
+			s.logger.Debug("client signed off auth connection")
+			return nil
 		case wire.FLAPFrameKeepAlive:
 			s.logger.Debug("received flap keepalive frame")
 		case wire.FLAPFrameData:
+			if awaitSignoff {
+				s.logger.Debug("received data frame after login response")
+				return nil
+			}
 			buf := bytes.NewReader(frame.Payload)
 			fr := wire.SNACFrame{}
 			if err := wire.UnmarshalBE(&fr, buf); err != nil {
@@ -611,21 +620,20 @@ func (s oscarServer) processBUCPAuth(ctx context.Context, flapc *wire.FlapClient
 				outSNAC.Frame.RequestID = fr.RequestID
 
 				// Clients expect login response as SNAC on FLAP
-				// channel 2 followed by a FLAP signoff frame to properly close the auth
-				// connection
+				// channel 2 followed by a FLAP signoff frame.
 				if err := flapc.SendSNAC(outSNAC.Frame, outSNAC.Body); err != nil {
 					return err
 				}
-				return flapc.NewSignoff(wire.TLVRestBlock{})
+				if err := flapc.NewSignoff(wire.TLVRestBlock{}); err != nil {
+					return fmt.Errorf("failed to send signoff frame: %w", err)
+				}
+				awaitSignoff = true
 			default:
-				s.logger.Debug("unexpected SNAC received during login",
-					"foodgroup", wire.FoodGroupName(fr.FoodGroup),
-					"subgroup", wire.SubGroupName(fr.FoodGroup, fr.SubGroup))
-				return io.EOF
+				return fmt.Errorf("unexpected SNAC received during login: %s/%s",
+					wire.FoodGroupName(fr.FoodGroup), wire.SubGroupName(fr.FoodGroup, fr.SubGroup))
 			}
 		default:
-			s.logger.Debug("unexpected frame type received during login", "type", frame.FrameType)
-			return io.EOF
+			return fmt.Errorf("unexpected frame type received during login: %d", frame.FrameType)
 		}
 	}
 }
