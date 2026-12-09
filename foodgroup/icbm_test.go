@@ -2639,6 +2639,20 @@ func TestTranscodeMessage(t *testing.T) {
 			expectTLV: unicodeTLV(t, "привет"),
 		},
 		{
+			name:      "ASCII charset carrying UTF-8 text (mICQ/climm), recipient speaks unicode, kept as UTF-8",
+			sender:    senderLegacy,
+			recip:     recipUnicode,
+			tlv:       msgTLV(wire.ICBMMessageEncodingASCII, []byte("пишу для проверки")),
+			expectTLV: unicodeTLV(t, "пишу для проверки"),
+		},
+		{
+			name:      "Latin1 charset carrying UTF-8 text, recipient speaks unicode, kept as UTF-8",
+			sender:    senderLegacy,
+			recip:     recipUnicode,
+			tlv:       msgTLV(wire.ICBMMessageEncodingLatin1, []byte("привет café")),
+			expectTLV: unicodeTLV(t, "привет café"),
+		},
+		{
 			name:      "Unicode charset, recipient speaks unicode, tlv passed through unchanged",
 			sender:    senderLegacy,
 			recip:     recipUnicode,

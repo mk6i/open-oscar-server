@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
@@ -345,11 +346,20 @@ func encodeLegacy(enc encoding.Encoding, text string) ([]byte, error) {
 	return bytes.ReplaceAll(encoded, []byte{encoding.ASCIISub}, []byte{'?'}), nil
 }
 
+// transcodeToUnicode decodes ASCII/Latin-1 tagged text into a UCS-2BE fragment.
+// Text that is already valid UTF-8 is kept as is: clients that write UTF-8 (mICQ
+// and climm in a UTF-8 terminal, for one) tag it ASCII, and decoding it from enc
+// would garble every non-ASCII character ("пишу" -> "РїРёС€Сѓ"). Legacy 8-bit
+// text with non-ASCII bytes is almost never valid UTF-8, so it still goes
+// through enc.
 func transcodeToUnicode(enc encoding.Encoding, msg []byte) ([]wire.ICBMCh1Fragment, error) {
-	byts := enc.NewDecoder().Bytes
-	text, err := byts(msg)
-	if err != nil {
-		return nil, fmt.Errorf("unable to unmarshal ICBM message: %w", err)
+	text := msg
+	if !utf8.Valid(msg) {
+		decoded, err := enc.NewDecoder().Bytes(msg)
+		if err != nil {
+			return nil, fmt.Errorf("unable to unmarshal ICBM message: %w", err)
+		}
+		text = decoded
 	}
 
 	frags, err := wire.ICBMFragmentListUnicode(string(text))
