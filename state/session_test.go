@@ -169,19 +169,12 @@ func TestSession_SetAndGetUIN(t *testing.T) {
 	assert.Equal(t, uin, s.UIN())
 }
 
-func TestSession_SetAndGetClientInfo(t *testing.T) {
+func TestSession_SetAndGetClientID(t *testing.T) {
 	s := NewSession().AddInstance()
-	assert.Zero(t, s.ClientInfo())
-
-	info := ClientInfo{
-		ID:        "AIM Client ID",
-		IDNum:     4,
-		MajorVer:  1,
-		MinorVer:  75,
-		LesserVer: 0,
-	}
-	s.SetClientInfo(info)
-	assert.Equal(t, info, s.ClientInfo())
+	assert.Empty(t, s.ClientID())
+	clientID := "AIM Client ID"
+	s.SetClientID(clientID)
+	assert.Equal(t, clientID, s.ClientID())
 }
 
 func TestSession_SetAndGetKerberosAuth(t *testing.T) {
@@ -548,6 +541,70 @@ func TestSession_TLVUserInfo(t *testing.T) {
 				s2.SetUserInfoFlag(wire.OServiceUserFlagUnavailable)
 				// Make the second instance as not away
 				s2.ClearUserInfoFlag(wire.OServiceUserFlagUnavailable)
+				return s1
+			},
+			want: wire.TLVUserInfo{
+				TLVBlock: wire.TLVBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.OServiceUserInfoSignonTOD, uint32(1)),
+						wire.NewTLVBE(wire.OServiceUserInfoUserFlags, uint16(0x10)),
+						wire.NewTLVBE(wire.OServiceUserInfoStatus, uint32(0x0000)),
+						wire.NewTLVBE(wire.OServiceUserInfoMySubscriptions, uint32(0)),
+					},
+				},
+			},
+		},
+		{
+			name: "all instances wireless - wireless flag set",
+			givenSessionFn: func() *SessionInstance {
+				sg := NewSession()
+				sg.SetSignonTime(time.Unix(1, 0))
+				s1 := sg.AddInstance()
+				s1.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+				s2 := sg.AddInstance()
+				s2.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+				return s1
+			},
+			want: wire.TLVUserInfo{
+				TLVBlock: wire.TLVBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.OServiceUserInfoSignonTOD, uint32(1)),
+						wire.NewTLVBE(wire.OServiceUserInfoUserFlags, uint16(0x90)),
+						wire.NewTLVBE(wire.OServiceUserInfoStatus, uint32(0x0000)),
+						wire.NewTLVBE(wire.OServiceUserInfoMySubscriptions, uint32(0)),
+					},
+				},
+			},
+		},
+		{
+			name: "desktop instance, then wireless instance - wireless flag not set",
+			givenSessionFn: func() *SessionInstance {
+				sg := NewSession()
+				sg.SetSignonTime(time.Unix(1, 0))
+				s1 := sg.AddInstance()
+				s2 := sg.AddInstance()
+				s2.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+				return s1
+			},
+			want: wire.TLVUserInfo{
+				TLVBlock: wire.TLVBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.OServiceUserInfoSignonTOD, uint32(1)),
+						wire.NewTLVBE(wire.OServiceUserInfoUserFlags, uint16(0x10)),
+						wire.NewTLVBE(wire.OServiceUserInfoStatus, uint32(0x0000)),
+						wire.NewTLVBE(wire.OServiceUserInfoMySubscriptions, uint32(0)),
+					},
+				},
+			},
+		},
+		{
+			name: "wireless instance, then desktop instance - wireless flag not set",
+			givenSessionFn: func() *SessionInstance {
+				sg := NewSession()
+				sg.SetSignonTime(time.Unix(1, 0))
+				s1 := sg.AddInstance()
+				s1.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+				sg.AddInstance()
 				return s1
 			},
 			want: wire.TLVUserInfo{

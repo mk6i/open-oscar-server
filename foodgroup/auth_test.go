@@ -937,7 +937,7 @@ func TestAuthService_BUCPLoginRequest(t *testing.T) {
 			},
 		},
 		{
-			name:        "mobile client version TLVs parsed, login OK",
+			name:        "AIM account exists, correct password, client version carried in cookie",
 			endpointCfg: config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "127.0.0.1:5190"}},
 			inputSNAC: wire.SNAC_0x17_0x02_BUCPLoginRequest{
 				TLVRestBlock: wire.TLVRestBlock{
@@ -947,8 +947,6 @@ func TestAuthService_BUCPLoginRequest(t *testing.T) {
 						wire.NewTLVBE(wire.LoginTLVTagsClientIDNumber, uint16(4)),
 						wire.NewTLVBE(wire.LoginTLVTagsMajorVersion, uint16(1)),
 						wire.NewTLVBE(wire.LoginTLVTagsMinorVersion, uint16(75)),
-						wire.NewTLVBE(wire.LoginTLVTagsLesserVersion, uint16(0)),
-						wire.NewTLVBE(wire.LoginTLVTagsMultiConnFlags, wire.MultiConnFlagsRecentClient),
 					},
 				},
 			},
@@ -967,26 +965,17 @@ func TestAuthService_BUCPLoginRequest(t *testing.T) {
 							ttlIn: state.DefaultCookieTTL,
 							dataIn: func() []byte {
 								loginCookie := state.ServerCookie{
-									TokenTTL:      uint32((state.DefaultCookieTTL).Seconds()),
-									ScreenName:    user.DisplayScreenName,
-									MultiConnFlag: uint8(wire.MultiConnFlagsRecentClient),
-									ClientIDNum:   4,
-									MajorVer:      1,
-									MinorVer:      75,
+									TokenTTL:    uint32((state.DefaultCookieTTL).Seconds()),
+									ScreenName:  user.DisplayScreenName,
+									ClientIDNum: 4,
+									MajorVer:    1,
+									MinorVer:    75,
 								}
 								buf := &bytes.Buffer{}
 								assert.NoError(t, wire.MarshalBE(loginCookie, buf))
 								return buf.Bytes()
 							}(),
 							cookieOut: []byte("the-cookie"),
-						},
-					},
-				},
-				sessionRetrieverParams: sessionRetrieverParams{
-					retrieveSessionParams: retrieveSessionParams{
-						{
-							screenName: user.IdentScreenName,
-							result:     nil,
 						},
 					},
 				},
@@ -2631,17 +2620,12 @@ func TestAuthService_RegisterBOSSession(t *testing.T) {
 			},
 		},
 		{
-			// verifies that client version TLVs (0x0016-0x0019), which are only
-			// present at auth-stage login, survive the round trip through the
-			// auth cookie and land correctly on the session instance
-			name: "client identity carried through auth cookie onto session instance",
+			name: "successfully register a mobile session",
 			cookie: state.ServerCookie{
 				ScreenName:  screenName,
-				ClientID:    "AOL Instant Messenger, version 5.2.3255/WIN32",
 				ClientIDNum: 4,
 				MajorVer:    1,
 				MinorVer:    75,
-				LesserVer:   9,
 			},
 			mockParams: mockParams{
 				sessionRegistryParams: sessionRegistryParams{
@@ -2682,14 +2666,7 @@ func TestAuthService_RegisterBOSSession(t *testing.T) {
 				},
 			},
 			wantSess: func(instance *state.SessionInstance) bool {
-				want := state.ClientInfo{
-					ID:        "AOL Instant Messenger, version 5.2.3255/WIN32",
-					IDNum:     4,
-					MajorVer:  1,
-					MinorVer:  75,
-					LesserVer: 9,
-				}
-				return assert.Equal(t, want, instance.ClientInfo())
+				return instance.Session().AllUserInfoBitmask(wire.OServiceUserFlagWireless)
 			},
 		},
 	}
@@ -3035,6 +3012,40 @@ func TestAuthService_addLinkedAccountsTLV(t *testing.T) {
 			if tc.wantTLVCount > 0 {
 				assert.Equal(t, wire.OServiceTLVTagsLinkedAccounts, tlvs[0].Tag)
 			}
+		})
+	}
+}
+
+func TestIsMobileClient(t *testing.T) {
+	cases := []struct {
+		name   string
+		cookie state.ServerCookie
+		want   bool
+	}{
+		{
+			name: "no client version",
+			want: false,
+		},
+		{
+			name:   "mobile login, client ID 4 v1.75",
+			cookie: state.ServerCookie{ClientIDNum: 4, MajorVer: 1, MinorVer: 75},
+			want:   true,
+		},
+		{
+			name:   "desktop client, client ID 4 v5.9",
+			cookie: state.ServerCookie{ClientIDNum: 4, MajorVer: 5, MinorVer: 9},
+			want:   false,
+		},
+		{
+			name:   "MX240a, client ID 284",
+			cookie: state.ServerCookie{ClientIDNum: 284},
+			want:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, isMobileClient(tc.cookie))
 		})
 	}
 }

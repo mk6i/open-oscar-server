@@ -342,6 +342,11 @@ func (s *Session) Away() bool {
 	return true
 }
 
+// Wireless returns true if all instances are on a mobile device.
+func (s *Session) Wireless() bool {
+	return len(s.Instances()) > 0 && s.AllUserInfoBitmask(wire.OServiceUserFlagWireless)
+}
+
 // AwayMessage returns the away message from the last instance to set an away message.
 func (s *Session) AwayMessage() string {
 	s.mutex.RLock()
@@ -787,7 +792,7 @@ func (s *Session) Caps() [][16]byte {
 	caps := make(map[[16]byte]bool)
 
 	for _, instance := range s.instances {
-		for _, c := range instance.Caps() {
+		for _, c := range instance.caps() {
 			caps[c] = true
 		}
 	}
@@ -936,7 +941,8 @@ func (s *Session) userInfo() wire.TLVList {
 	instances := s.Instances()
 
 	// Use the first instance as a template for user flags. Most flags are static
-	// and should be consistent across all instances; only the "away" flag may vary.
+	// and should be consistent across all instances; only the "away" and
+	// "wireless" flags may vary.
 	// If instances differ in protocol type (ICQ vs AIM), that indicates an error.
 	var baseUserFlags uint16
 	if len(instances) > 0 {
@@ -947,6 +953,12 @@ func (s *Session) userInfo() wire.TLVList {
 		baseUserFlags |= wire.OServiceUserFlagUnavailable
 	} else {
 		baseUserFlags &^= wire.OServiceUserFlagUnavailable
+	}
+
+	if s.Wireless() {
+		baseUserFlags |= wire.OServiceUserFlagWireless
+	} else {
+		baseUserFlags &^= wire.OServiceUserFlagWireless
 	}
 
 	tlvs.Append(wire.NewTLVBE(wire.OServiceUserInfoUserFlags, baseUserFlags))
@@ -990,20 +1002,6 @@ func (s *Session) userInfo() wire.TLVList {
 	return tlvs
 }
 
-// ClientInfo describes the client software identity reported at login.
-type ClientInfo struct {
-	// ID is the client name and version string (login TLV 0x0003).
-	ID string
-	// IDNum is the numeric client ID (login TLV 0x0016).
-	IDNum uint16
-	// MajorVer is the client major version (login TLV 0x0017).
-	MajorVer uint16
-	// MinorVer is the client minor version (login TLV 0x0018).
-	MinorVer uint16
-	// LesserVer is the client lesser version (login TLV 0x0019).
-	LesserVer uint16
-}
-
 // SessionInstance represents a single client connection instance within a user's
 // session. Multiple SessionInstance objects can belong to the same Session,
 // allowing a user to maintain concurrent connections from different clients or
@@ -1033,7 +1031,7 @@ type SessionInstance struct {
 	kerberosAuth   bool
 
 	// Per-session client information
-	clientInfo        ClientInfo
+	clientID          string
 	capabilities      [][16]byte
 	foodGroupVersions [wire.MDir + 1]uint16
 	multiConnFlag     wire.MultiConnFlag
@@ -1071,11 +1069,11 @@ func (s *SessionInstance) ChatRoomCookie() string {
 	return s.session.ChatRoomCookie()
 }
 
-// ClientInfo returns the client software identity reported at login.
-func (s *SessionInstance) ClientInfo() ClientInfo {
+// ClientID retrieves the instance's client ID.
+func (s *SessionInstance) ClientID() string {
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
-	return s.clientInfo
+	return s.clientID
 }
 
 // DisplayScreenName returns the user's display screen name.
@@ -1098,11 +1096,11 @@ func (s *SessionInstance) UIN() uint32 {
 	return s.session.UIN()
 }
 
-// SetClientInfo sets the client software identity reported at login.
-func (s *SessionInstance) SetClientInfo(info ClientInfo) {
+// SetClientID sets the instance's client ID.
+func (s *SessionInstance) SetClientID(clientID string) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	s.clientInfo = info
+	s.clientID = clientID
 }
 
 //
@@ -1555,6 +1553,13 @@ func (s *SessionInstance) ICQDCInfo() wire.ICQDCInfo {
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
 	return s.icqDCInfo
+}
+
+// caps retrieves instance capabilities.
+func (s *SessionInstance) caps() [][16]byte {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	return s.capabilities
 }
 
 //

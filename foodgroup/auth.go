@@ -165,16 +165,14 @@ func (s AuthService) RegisterBOSSession(ctx context.Context, authCookie state.Se
 		sess.SetUserInfoFlag(wire.OServiceUserFlagBot)
 	}
 
+	if isMobileClient(authCookie) {
+		sess.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+	}
+
 	sess.SetKerberosAuth(authCookie.KerberosAuth == 1)
 
-	// record the client identity reported at login
-	sess.SetClientInfo(state.ClientInfo{
-		ID:        authCookie.ClientID,
-		IDNum:     authCookie.ClientIDNum,
-		MajorVer:  authCookie.MajorVer,
-		MinorVer:  authCookie.MinorVer,
-		LesserVer: authCookie.LesserVer,
-	})
+	// set string containing OSCAR client name and version
+	sess.SetClientID(authCookie.ClientID)
 	sess.Session().SetOfflineMsgCount(u.OfflineMsgCount)
 
 	// Load the BART items saved in the feedbag, keeping any item an instance
@@ -451,13 +449,24 @@ func (s AuthService) KerberosLogin(ctx context.Context, inBody wire.SNAC_0x050C_
 	}, nil
 }
 
+// isMobileClient reports whether the client version sent at login belongs to
+// a known mobile client.
+func isMobileClient(cookie state.ServerCookie) bool {
+	switch {
+	case cookie.ClientIDNum == 4 && cookie.MajorVer == 1 && cookie.MinorVer == 75:
+		return true // mobile login option in AimRemix and OscarStuff
+	case cookie.ClientIDNum == 284:
+		return true // MX240a
+	}
+	return false
+}
+
 // loginProperties represents the properties sent by the client at login.
 type loginProperties struct {
 	clientID                string
 	clientIDNum             uint16
 	majorVer                uint16
 	minorVer                uint16
-	lesserVer               uint16
 	isBUCPAuth              bool
 	isFLAPAuth              bool
 	isFLAPJavaAuth          bool
@@ -494,9 +503,6 @@ func (l *loginProperties) fromTLV(list wire.TLVList) error {
 	}
 	if minorVer, found := list.Uint16BE(wire.LoginTLVTagsMinorVersion); found {
 		l.minorVer = minorVer
-	}
-	if lesserVer, found := list.Uint16BE(wire.LoginTLVTagsLesserVersion); found {
-		l.lesserVer = lesserVer
 	}
 
 	// get the password from the appropriate TLV. older clients have a
@@ -696,7 +702,6 @@ func (s AuthService) loginSuccessResponse(ctx context.Context, props loginProper
 		ClientIDNum:   props.clientIDNum,
 		MajorVer:      props.majorVer,
 		MinorVer:      props.minorVer,
-		LesserVer:     props.lesserVer,
 	}
 	if props.isKerberosPlaintextAuth || props.isKerberosRoastedAuth {
 		loginCookie.KerberosAuth = 1

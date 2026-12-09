@@ -35,14 +35,10 @@ type ServerCookie struct {
 	// the expiry, it gives the instant the cookie was issued — for a login cookie,
 	// when its owner authenticated. Zero means unspecified.
 	TokenTTL uint32
-	// ClientIDNum is the numeric client ID (login TLV 0x0016).
+	// ClientIDNum, MajorVer and MinorVer are the client version sent at login.
 	ClientIDNum uint16
-	// MajorVer is the client major version (login TLV 0x0017).
-	MajorVer uint16
-	// MinorVer is the client minor version (login TLV 0x0018).
-	MinorVer uint16
-	// LesserVer is the client lesser version (login TLV 0x0019).
-	LesserVer uint16
+	MajorVer    uint16
+	MinorVer    uint16
 }
 
 func NewHMACCookieBaker() (HMACCookieBaker, error) {

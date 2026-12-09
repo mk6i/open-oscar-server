@@ -22,18 +22,6 @@ import (
 func TestOServiceService_ServiceRequest(t *testing.T) {
 	chatRoom := state.NewChatRoom("the-chat-room", state.NewIdentScreenName(""), state.PrivateExchange)
 
-	// makeCookieData builds expected serialized ServerCookie bytes for mock expectations.
-	makeCookieData := func(service uint16, screenName state.DisplayScreenName, chatCookie string) []byte {
-		buf := &bytes.Buffer{}
-		assert.NoError(t, wire.MarshalBE(state.ServerCookie{
-			Service:    service,
-			ScreenName: screenName,
-			ChatCookie: chatCookie,
-			SessionNum: 1,
-		}, buf))
-		return buf.Bytes()
-	}
-
 	cases := []struct {
 		// name is the unit test name
 		name string
@@ -89,7 +77,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 				cookieBakerParams: cookieBakerParams{
 					cookieIssueParams: cookieIssueParams{
 						{
-							dataIn:    makeCookieData(wire.Admin, "me", ""),
+							dataIn: []byte{
+								0x00, 0x07, // admin service
+								0x02, 'm', 'e',
+								0x0,                // no client ID
+								0x0,                // no chat cookie
+								0x0,                // multi conn flag
+								0x0,                // kerberos flag
+								0x01,               // session num
+								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
+							},
 							cookieOut: []byte("the-cookie"),
 						},
 					},
@@ -130,7 +130,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 				cookieBakerParams: cookieBakerParams{
 					cookieIssueParams: cookieIssueParams{
 						{
-							dataIn:    makeCookieData(wire.Alert, "me", ""),
+							dataIn: []byte{
+								0x00, 0x18, // alert service
+								0x02, 'm', 'e',
+								0x0,                // no client ID
+								0x0,                // no chat cookie
+								0x0,                // multi conn flag
+								0x0,                // kerberos flag
+								0x01,               // session num
+								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
+							},
 							cookieOut: []byte("the-cookie"),
 						},
 					},
@@ -171,7 +183,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 				cookieBakerParams: cookieBakerParams{
 					cookieIssueParams: cookieIssueParams{
 						{
-							dataIn:    makeCookieData(wire.BART, "me", ""),
+							dataIn: []byte{
+								0x00, 0x10, // bart service
+								0x02, 'm', 'e',
+								0x0,                // no client ID
+								0x0,                // no chat cookie
+								0x0,                // multi conn flag
+								0x0,                // kerberos flag
+								0x01,               // session num
+								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
+							},
 							cookieOut: []byte("the-cookie"),
 						},
 					},
@@ -212,7 +236,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 				cookieBakerParams: cookieBakerParams{
 					cookieIssueParams: cookieIssueParams{
 						{
-							dataIn:    makeCookieData(wire.ChatNav, "me", ""),
+							dataIn: []byte{
+								0x00, 0x0d, // chatnav service
+								0x02, 'm', 'e',
+								0x0,                // no client ID
+								0x0,                // no chat cookie
+								0x0,                // multi conn flag
+								0x0,                // kerberos flag
+								0x01,               // session num
+								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
+							},
 							cookieOut: []byte("the-cookie"),
 						},
 					},
@@ -271,7 +307,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 					cookieBakerParams: cookieBakerParams{
 						cookieIssueParams: cookieIssueParams{
 							{
-								dataIn:    makeCookieData(wire.Chat, "me", "4-0-the-chat-room"),
+								dataIn: []byte{
+									0x00, 0x0e, // chat service,
+									0x02, 'm', 'e', // screen name
+									0x00, // no client ID
+									0x11, '4', '-', '0', '-', 't', 'h', 'e', '-', 'c', 'h', 'a', 't', '-', 'r', 'o', 'o', 'm',
+									0x0,                // multi conn flag
+									0x0,                // kerberos flag
+									0x01,               // session num
+									0x0, 0x0, 0x0, 0x0, // no token ttl
+									0x0, 0x0, // no client ID number
+									0x0, 0x0, // no major version
+									0x0, 0x0, // no minor version
+								},
 								cookieOut: []byte("the-auth-cookie"),
 							},
 						},
@@ -313,7 +361,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 				cookieBakerParams: cookieBakerParams{
 					cookieIssueParams: cookieIssueParams{
 						{
-							dataIn:    makeCookieData(wire.ODir, "me", ""),
+							dataIn: []byte{
+								0x00, 0x0F, // odir service
+								0x02, 'm', 'e',
+								0x0,                // no client ID
+								0x0,                // no chat cookie
+								0x0,                // multi conn flag
+								0x0,                // kerberos flag
+								0x01,               // session num
+								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
+							},
 							cookieOut: []byte("the-cookie"),
 						},
 					},
@@ -439,7 +499,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 				cookieBakerParams: cookieBakerParams{
 					cookieIssueParams: cookieIssueParams{
 						{
-							dataIn:    makeCookieData(wire.Admin, "me", ""),
+							dataIn: []byte{
+								0x00, 0x07, // admin service
+								0x02, 'm', 'e',
+								0x0,                // no client ID
+								0x0,                // no chat cookie
+								0x0,                // multi conn flag
+								0x0,                // kerberos flag
+								0x01,               // session num
+								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
+							},
 							cookieOut: []byte("the-cookie"),
 						},
 					},
@@ -485,7 +557,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 				cookieBakerParams: cookieBakerParams{
 					cookieIssueParams: cookieIssueParams{
 						{
-							dataIn:    makeCookieData(wire.Alert, "me", ""),
+							dataIn: []byte{
+								0x00, 0x18, // alert service
+								0x02, 'm', 'e',
+								0x0,                // no client ID
+								0x0,                // no chat cookie
+								0x0,                // multi conn flag
+								0x0,                // kerberos flag
+								0x01,               // session num
+								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
+							},
 							cookieOut: []byte("the-cookie"),
 						},
 					},
@@ -531,7 +615,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 				cookieBakerParams: cookieBakerParams{
 					cookieIssueParams: cookieIssueParams{
 						{
-							dataIn:    makeCookieData(wire.BART, "me", ""),
+							dataIn: []byte{
+								0x00, 0x10, // BART service
+								0x02, 'm', 'e',
+								0x0,                // no client ID
+								0x0,                // no chat cookie
+								0x0,                // multi conn flag
+								0x0,                // kerberos flag
+								0x01,               // session num
+								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
+							},
 							cookieOut: []byte("the-cookie"),
 						},
 					},
@@ -577,7 +673,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 				cookieBakerParams: cookieBakerParams{
 					cookieIssueParams: cookieIssueParams{
 						{
-							dataIn:    makeCookieData(wire.ChatNav, "me", ""),
+							dataIn: []byte{
+								0x00, 0x0d, // chatnav service
+								0x02, 'm', 'e',
+								0x0,                // no client ID
+								0x0,                // no chat cookie
+								0x0,                // multi conn flag
+								0x0,                // kerberos flag
+								0x01,               // session num
+								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
+							},
 							cookieOut: []byte("the-cookie"),
 						},
 					},
@@ -637,7 +745,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 					cookieBakerParams: cookieBakerParams{
 						cookieIssueParams: cookieIssueParams{
 							{
-								dataIn:    makeCookieData(wire.Chat, "me", "4-0-the-chat-room"),
+								dataIn: []byte{
+									0x00, 0x0e, // chat service,
+									0x02, 'm', 'e', // screen name
+									0x00, // no client ID
+									0x11, '4', '-', '0', '-', 't', 'h', 'e', '-', 'c', 'h', 'a', 't', '-', 'r', 'o', 'o', 'm',
+									0x0,                // multi conn flag
+									0x0,                // kerberos flag
+									0x01,               // session num
+									0x0, 0x0, 0x0, 0x0, // no token ttl
+									0x0, 0x0, // no client ID number
+									0x0, 0x0, // no major version
+									0x0, 0x0, // no minor version
+								},
 								cookieOut: []byte("the-auth-cookie"),
 							},
 						},
@@ -684,7 +804,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 				cookieBakerParams: cookieBakerParams{
 					cookieIssueParams: cookieIssueParams{
 						{
-							dataIn:    makeCookieData(wire.ODir, "me", ""),
+							dataIn: []byte{
+								0x00, 0x0F, // ODir service
+								0x02, 'm', 'e',
+								0x0,                // no client ID
+								0x0,                // no chat cookie
+								0x0,                // multi conn flag
+								0x0,                // kerberos flag
+								0x01,               // session num
+								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
+							},
 							cookieOut: []byte("the-cookie"),
 						},
 					},
@@ -730,7 +862,19 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 				cookieBakerParams: cookieBakerParams{
 					cookieIssueParams: cookieIssueParams{
 						{
-							dataIn:    makeCookieData(wire.Alert, "me", ""),
+							dataIn: []byte{
+								0x00, 0x18, // alert service
+								0x02, 'm', 'e',
+								0x0,                // no client ID
+								0x0,                // no chat cookie
+								0x0,                // multi conn flag
+								0x0,                // kerberos flag
+								0x01,               // session num
+								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
+							},
 							cookieOut: []byte("the-cookie"),
 						},
 					},
@@ -4418,6 +4562,20 @@ func TestSessionUserInfo(t *testing.T) {
 		second.SetUserInfoFlag(wire.OServiceUserFlagUnavailable)
 		got = sessionUserInfo(instance, false)
 		assert.True(t, got.IsAway())
+	})
+
+	t.Run("the wireless flag is raised only when every connection is mobile", func(t *testing.T) {
+		instance := newTestInstance("me", sessOptUserInfoFlag(wire.OServiceUserFlagWireless))
+		second := instance.Session().AddInstance()
+
+		got := sessionUserInfo(instance, false)
+		flags, _ := got.Uint16BE(wire.OServiceUserInfoUserFlags)
+		assert.Zero(t, flags&wire.OServiceUserFlagWireless)
+
+		second.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+		got = sessionUserInfo(instance, false)
+		flags, _ = got.Uint16BE(wire.OServiceUserInfoUserFlags)
+		assert.NotZero(t, flags&wire.OServiceUserFlagWireless)
 	})
 
 	t.Run("the idle time is reported only when every connection is idle", func(t *testing.T) {
