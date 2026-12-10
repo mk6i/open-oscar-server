@@ -35,6 +35,10 @@ type ServerCookie struct {
 	// the expiry, it gives the instant the cookie was issued — for a login cookie,
 	// when its owner authenticated. Zero means unspecified.
 	TokenTTL uint32
+	// ClientIDNum, MajorVer and MinorVer are the client version sent at login.
+	ClientIDNum uint16
+	MajorVer    uint16
+	MinorVer    uint16
 }
 
 func NewHMACCookieBaker() (HMACCookieBaker, error) {

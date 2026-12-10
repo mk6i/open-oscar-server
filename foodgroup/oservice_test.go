@@ -86,6 +86,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 								0x0,                // kerberos flag
 								0x01,               // session num
 								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
 							},
 							cookieOut: []byte("the-cookie"),
 						},
@@ -136,6 +139,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 								0x0,                // kerberos flag
 								0x01,               // session num
 								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
 							},
 							cookieOut: []byte("the-cookie"),
 						},
@@ -186,6 +192,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 								0x0,                // kerberos flag
 								0x01,               // session num
 								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
 							},
 							cookieOut: []byte("the-cookie"),
 						},
@@ -236,6 +245,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 								0x0,                // kerberos flag
 								0x01,               // session num
 								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
 							},
 							cookieOut: []byte("the-cookie"),
 						},
@@ -304,6 +316,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 									0x0,                // kerberos flag
 									0x01,               // session num
 									0x0, 0x0, 0x0, 0x0, // no token ttl
+									0x0, 0x0, // no client ID number
+									0x0, 0x0, // no major version
+									0x0, 0x0, // no minor version
 								},
 								cookieOut: []byte("the-auth-cookie"),
 							},
@@ -355,6 +370,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 								0x0,                // kerberos flag
 								0x01,               // session num
 								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
 							},
 							cookieOut: []byte("the-cookie"),
 						},
@@ -490,6 +508,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 								0x0,                // kerberos flag
 								0x01,               // session num
 								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
 							},
 							cookieOut: []byte("the-cookie"),
 						},
@@ -545,6 +566,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 								0x0,                // kerberos flag
 								0x01,               // session num
 								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
 							},
 							cookieOut: []byte("the-cookie"),
 						},
@@ -600,6 +624,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 								0x0,                // kerberos flag
 								0x01,               // session num
 								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
 							},
 							cookieOut: []byte("the-cookie"),
 						},
@@ -655,6 +682,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 								0x0,                // kerberos flag
 								0x01,               // session num
 								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
 							},
 							cookieOut: []byte("the-cookie"),
 						},
@@ -724,6 +754,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 									0x0,                // kerberos flag
 									0x01,               // session num
 									0x0, 0x0, 0x0, 0x0, // no token ttl
+									0x0, 0x0, // no client ID number
+									0x0, 0x0, // no major version
+									0x0, 0x0, // no minor version
 								},
 								cookieOut: []byte("the-auth-cookie"),
 							},
@@ -780,6 +813,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 								0x0,                // kerberos flag
 								0x01,               // session num
 								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
 							},
 							cookieOut: []byte("the-cookie"),
 						},
@@ -835,6 +871,9 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 								0x0,                // kerberos flag
 								0x01,               // session num
 								0x0, 0x0, 0x0, 0x0, // no token ttl
+								0x0, 0x0, // no client ID number
+								0x0, 0x0, // no major version
+								0x0, 0x0, // no minor version
 							},
 							cookieOut: []byte("the-cookie"),
 						},
@@ -4523,6 +4562,20 @@ func TestSessionUserInfo(t *testing.T) {
 		second.SetUserInfoFlag(wire.OServiceUserFlagUnavailable)
 		got = sessionUserInfo(instance, false)
 		assert.True(t, got.IsAway())
+	})
+
+	t.Run("the wireless flag is raised only when every connection is mobile", func(t *testing.T) {
+		instance := newTestInstance("me", sessOptUserInfoFlag(wire.OServiceUserFlagWireless))
+		second := instance.Session().AddInstance()
+
+		got := sessionUserInfo(instance, false)
+		flags, _ := got.Uint16BE(wire.OServiceUserInfoUserFlags)
+		assert.Zero(t, flags&wire.OServiceUserFlagWireless)
+
+		second.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+		got = sessionUserInfo(instance, false)
+		flags, _ = got.Uint16BE(wire.OServiceUserInfoUserFlags)
+		assert.NotZero(t, flags&wire.OServiceUserFlagWireless)
 	})
 
 	t.Run("the idle time is reported only when every connection is idle", func(t *testing.T) {

@@ -414,6 +414,7 @@ func TestCapabilityUUIDs(t *testing.T) {
 		{"CapHostStatusTextAware", CapHostStatusTextAware, "0946010a-4c7f-11d1-8222-444553540000"},
 		{"CapRTIM", CapRTIM, "0946010b-4c7f-11d1-8222-444553540000"},
 		{"CapSmartCaps", CapSmartCaps, "094601ff-4c7f-11d1-8222-444553540000"},
+		{"CapMobileClient", CapMobileClient, "09461323-4c7f-11d1-8222-444553540000"},
 		{"CapVoiceChat", CapVoiceChat, "09461341-4c7f-11d1-8222-444553540000"},
 		{"CapDirectPlay", CapDirectPlay, "09461342-4c7f-11d1-8222-444553540000"},
 		{"CapRouteFinder", CapRouteFinder, "09461344-4c7f-11d1-8222-444553540000"},

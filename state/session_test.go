@@ -555,6 +555,70 @@ func TestSession_TLVUserInfo(t *testing.T) {
 			},
 		},
 		{
+			name: "all instances wireless - wireless flag set",
+			givenSessionFn: func() *SessionInstance {
+				sg := NewSession()
+				sg.SetSignonTime(time.Unix(1, 0))
+				s1 := sg.AddInstance()
+				s1.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+				s2 := sg.AddInstance()
+				s2.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+				return s1
+			},
+			want: wire.TLVUserInfo{
+				TLVBlock: wire.TLVBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.OServiceUserInfoSignonTOD, uint32(1)),
+						wire.NewTLVBE(wire.OServiceUserInfoUserFlags, uint16(0x90)),
+						wire.NewTLVBE(wire.OServiceUserInfoStatus, uint32(0x0000)),
+						wire.NewTLVBE(wire.OServiceUserInfoMySubscriptions, uint32(0)),
+					},
+				},
+			},
+		},
+		{
+			name: "desktop instance, then wireless instance - wireless flag not set",
+			givenSessionFn: func() *SessionInstance {
+				sg := NewSession()
+				sg.SetSignonTime(time.Unix(1, 0))
+				s1 := sg.AddInstance()
+				s2 := sg.AddInstance()
+				s2.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+				return s1
+			},
+			want: wire.TLVUserInfo{
+				TLVBlock: wire.TLVBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.OServiceUserInfoSignonTOD, uint32(1)),
+						wire.NewTLVBE(wire.OServiceUserInfoUserFlags, uint16(0x10)),
+						wire.NewTLVBE(wire.OServiceUserInfoStatus, uint32(0x0000)),
+						wire.NewTLVBE(wire.OServiceUserInfoMySubscriptions, uint32(0)),
+					},
+				},
+			},
+		},
+		{
+			name: "wireless instance, then desktop instance - wireless flag not set",
+			givenSessionFn: func() *SessionInstance {
+				sg := NewSession()
+				sg.SetSignonTime(time.Unix(1, 0))
+				s1 := sg.AddInstance()
+				s1.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+				sg.AddInstance()
+				return s1
+			},
+			want: wire.TLVUserInfo{
+				TLVBlock: wire.TLVBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.OServiceUserInfoSignonTOD, uint32(1)),
+						wire.NewTLVBE(wire.OServiceUserInfoUserFlags, uint16(0x10)),
+						wire.NewTLVBE(wire.OServiceUserInfoStatus, uint32(0x0000)),
+						wire.NewTLVBE(wire.OServiceUserInfoMySubscriptions, uint32(0)),
+					},
+				},
+			},
+		},
+		{
 			name: "user is invisible",
 			givenSessionFn: func() *SessionInstance {
 				s := NewSession().AddInstance()

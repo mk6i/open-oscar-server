@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mk6i/open-oscar-server/state"
@@ -146,6 +147,9 @@ func (s LocateService) SetInfo(ctx context.Context, instance *state.SessionInsta
 		}
 
 		instance.SetCaps(caps)
+		if slices.Contains(caps, [16]byte(wire.CapMobileClient)) {
+			instance.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+		}
 
 		newMood := instance.Mood()
 		statusChanged := oldMood != newMood

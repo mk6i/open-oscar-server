@@ -981,13 +981,18 @@ func sessionUserInfo(instance *state.SessionInstance, multiInstance bool) wire.T
 	}
 	info.Append(wire.NewTLVBE(wire.OServiceUserInfoSigTime, sigTime))
 
-	// user flags are the same for every instance, except for the away flag,
-	// which is only set when every instance is away
+	// user flags are the same for every instance, except for the away and
+	// wireless flags, which are only set when every instance is away or mobile
 	userFlags := instance.UserInfoBitmask()
 	if sess.Away() {
 		userFlags |= wire.OServiceUserFlagUnavailable
 	} else {
 		userFlags &^= wire.OServiceUserFlagUnavailable
+	}
+	if sess.Wireless() {
+		userFlags |= wire.OServiceUserFlagWireless
+	} else {
+		userFlags &^= wire.OServiceUserFlagWireless
 	}
 	info.Append(wire.NewTLVBE(wire.OServiceUserInfoUserFlags, userFlags))
 

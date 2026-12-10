@@ -165,6 +165,10 @@ func (s AuthService) RegisterBOSSession(ctx context.Context, authCookie state.Se
 		sess.SetUserInfoFlag(wire.OServiceUserFlagBot)
 	}
 
+	if isMobileClient(authCookie) {
+		sess.SetUserInfoFlag(wire.OServiceUserFlagWireless)
+	}
+
 	sess.SetKerberosAuth(authCookie.KerberosAuth == 1)
 
 	// set string containing OSCAR client name and version
@@ -445,9 +449,24 @@ func (s AuthService) KerberosLogin(ctx context.Context, inBody wire.SNAC_0x050C_
 	}, nil
 }
 
+// isMobileClient reports whether the client version sent at login belongs to
+// a known mobile client.
+func isMobileClient(cookie state.ServerCookie) bool {
+	switch {
+	case cookie.ClientIDNum == 4 && cookie.MajorVer == 1 && cookie.MinorVer == 75:
+		return true // mobile login option in AimRemix and OscarStuff
+	case cookie.ClientIDNum == 284:
+		return true // MX240a
+	}
+	return false
+}
+
 // loginProperties represents the properties sent by the client at login.
 type loginProperties struct {
 	clientID                string
+	clientIDNum             uint16
+	majorVer                uint16
+	minorVer                uint16
 	isBUCPAuth              bool
 	isFLAPAuth              bool
 	isFLAPJavaAuth          bool
@@ -475,6 +494,15 @@ func (l *loginProperties) fromTLV(list wire.TLVList) error {
 	// extract client name and version
 	if clientID, found := list.String(wire.LoginTLVTagsClientIdentity); found {
 		l.clientID = clientID
+	}
+	if clientIDNum, found := list.Uint16BE(wire.LoginTLVTagsClientIDNumber); found {
+		l.clientIDNum = clientIDNum
+	}
+	if majorVer, found := list.Uint16BE(wire.LoginTLVTagsMajorVersion); found {
+		l.majorVer = majorVer
+	}
+	if minorVer, found := list.Uint16BE(wire.LoginTLVTagsMinorVersion); found {
+		l.minorVer = minorVer
 	}
 
 	// get the password from the appropriate TLV. older clients have a
@@ -671,6 +699,9 @@ func (s AuthService) loginSuccessResponse(ctx context.Context, props loginProper
 		ClientID:      props.clientID,
 		MultiConnFlag: props.multiConnFlag,
 		TokenTTL:      uint32(props.tokenTTL.Seconds()),
+		ClientIDNum:   props.clientIDNum,
+		MajorVer:      props.majorVer,
+		MinorVer:      props.minorVer,
 	}
 	if props.isKerberosPlaintextAuth || props.isKerberosRoastedAuth {
 		loginCookie.KerberosAuth = 1

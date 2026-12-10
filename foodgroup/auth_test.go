@@ -936,6 +936,67 @@ func TestAuthService_BUCPLoginRequest(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:        "AIM account exists, correct password, client version carried in cookie",
+			endpointCfg: config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "127.0.0.1:5190"}},
+			inputSNAC: wire.SNAC_0x17_0x02_BUCPLoginRequest{
+				TLVRestBlock: wire.TLVRestBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.LoginTLVTagsScreenName, user.DisplayScreenName),
+						wire.NewTLVBE(wire.LoginTLVTagsPasswordHash, user.StrongMD5Pass),
+						wire.NewTLVBE(wire.LoginTLVTagsClientIDNumber, uint16(4)),
+						wire.NewTLVBE(wire.LoginTLVTagsMajorVersion, uint16(1)),
+						wire.NewTLVBE(wire.LoginTLVTagsMinorVersion, uint16(75)),
+					},
+				},
+			},
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: user.IdentScreenName,
+							result:     &user,
+						},
+					},
+				},
+				cookieBakerParams: cookieBakerParams{
+					cookieIssueParams: cookieIssueParams{
+						{
+							ttlIn: state.DefaultCookieTTL,
+							dataIn: func() []byte {
+								loginCookie := state.ServerCookie{
+									TokenTTL:    uint32((state.DefaultCookieTTL).Seconds()),
+									ScreenName:  user.DisplayScreenName,
+									ClientIDNum: 4,
+									MajorVer:    1,
+									MinorVer:    75,
+								}
+								buf := &bytes.Buffer{}
+								assert.NoError(t, wire.MarshalBE(loginCookie, buf))
+								return buf.Bytes()
+							}(),
+							cookieOut: []byte("the-cookie"),
+						},
+					},
+				},
+			},
+			expectOutput: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.BUCP,
+					SubGroup:  wire.BUCPLoginResponse,
+				},
+				Body: wire.SNAC_0x17_0x03_BUCPLoginResponse{
+					TLVRestBlock: wire.TLVRestBlock{
+						TLVList: wire.TLVList{
+							wire.NewTLVBE(wire.LoginTLVTagsScreenName, user.DisplayScreenName),
+							wire.NewTLVBE(wire.LoginTLVTagsReconnectHere, "127.0.0.1:5190"),
+							wire.NewTLVBE(wire.LoginTLVTagsAuthorizationCookie, []byte("the-cookie")),
+							wire.NewTLVBE(wire.OServiceTLVTagsSSLState, uint8(0x00)),
+						},
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -2558,6 +2619,56 @@ func TestAuthService_RegisterBOSSession(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "successfully register a mobile session",
+			cookie: state.ServerCookie{
+				ScreenName:  screenName,
+				ClientIDNum: 4,
+				MajorVer:    1,
+				MinorVer:    75,
+			},
+			mockParams: mockParams{
+				sessionRegistryParams: sessionRegistryParams{
+					addSessionParams: addSessionParams{
+						{
+							screenName:  screenName,
+							doMultiSess: false,
+							result:      newTestInstance(screenName),
+						},
+					},
+				},
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result: &state.User{
+								IdentScreenName:   screenName.IdentScreenName(),
+								DisplayScreenName: screenName,
+							},
+						},
+					},
+				},
+				accountManagerParams: accountManagerParams{
+					accountManagerConfirmStatusParams: accountManagerConfirmStatusParams{
+						{
+							screenName:    screenName.IdentScreenName(),
+							confirmStatus: true,
+						},
+					},
+				},
+				bartItemManagerParams: bartItemManagerParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result:     nil,
+						},
+					},
+				},
+			},
+			wantSess: func(instance *state.SessionInstance) bool {
+				return instance.Session().AllUserInfoBitmask(wire.OServiceUserFlagWireless)
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -2901,6 +3012,40 @@ func TestAuthService_addLinkedAccountsTLV(t *testing.T) {
 			if tc.wantTLVCount > 0 {
 				assert.Equal(t, wire.OServiceTLVTagsLinkedAccounts, tlvs[0].Tag)
 			}
+		})
+	}
+}
+
+func TestIsMobileClient(t *testing.T) {
+	cases := []struct {
+		name   string
+		cookie state.ServerCookie
+		want   bool
+	}{
+		{
+			name: "no client version",
+			want: false,
+		},
+		{
+			name:   "mobile login, client ID 4 v1.75",
+			cookie: state.ServerCookie{ClientIDNum: 4, MajorVer: 1, MinorVer: 75},
+			want:   true,
+		},
+		{
+			name:   "desktop client, client ID 4 v5.9",
+			cookie: state.ServerCookie{ClientIDNum: 4, MajorVer: 5, MinorVer: 9},
+			want:   false,
+		},
+		{
+			name:   "MX240a, client ID 284",
+			cookie: state.ServerCookie{ClientIDNum: 284},
+			want:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, isMobileClient(tc.cookie))
 		})
 	}
 }

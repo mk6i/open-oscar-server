@@ -342,6 +342,11 @@ func (s *Session) Away() bool {
 	return true
 }
 
+// Wireless returns true if all instances are on a mobile device.
+func (s *Session) Wireless() bool {
+	return len(s.Instances()) > 0 && s.AllUserInfoBitmask(wire.OServiceUserFlagWireless)
+}
+
 // AwayMessage returns the away message from the last instance to set an away message.
 func (s *Session) AwayMessage() string {
 	s.mutex.RLock()
@@ -936,7 +941,8 @@ func (s *Session) userInfo() wire.TLVList {
 	instances := s.Instances()
 
 	// Use the first instance as a template for user flags. Most flags are static
-	// and should be consistent across all instances; only the "away" flag may vary.
+	// and should be consistent across all instances; only the "away" and
+	// "wireless" flags may vary.
 	// If instances differ in protocol type (ICQ vs AIM), that indicates an error.
 	var baseUserFlags uint16
 	if len(instances) > 0 {
@@ -947,6 +953,12 @@ func (s *Session) userInfo() wire.TLVList {
 		baseUserFlags |= wire.OServiceUserFlagUnavailable
 	} else {
 		baseUserFlags &^= wire.OServiceUserFlagUnavailable
+	}
+
+	if s.Wireless() {
+		baseUserFlags |= wire.OServiceUserFlagWireless
+	} else {
+		baseUserFlags &^= wire.OServiceUserFlagWireless
 	}
 
 	tlvs.Append(wire.NewTLVBE(wire.OServiceUserInfoUserFlags, baseUserFlags))

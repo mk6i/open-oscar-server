@@ -1184,6 +1184,17 @@ func TestOSCARProxy_RecvClientCmd_SetCaps(t *testing.T) {
 			wantMsg: []string{},
 		},
 		{
+			name:     "set mobile client cap forwarded to locate service",
+			givenCmd: `toc_set_caps 09461323-4C7F-11D1-8222-444553540000`,
+			wantSNACs: []wire.SNACMessage{
+				setInfoSNAC(1, wire.NewTLVBE(wire.LocateTLVTagsInfoCapabilities, []uuid.UUID{
+					wire.CapMobileClient,
+					wire.CapChat,
+				})),
+			},
+			wantMsg: []string{},
+		},
+		{
 			name:     "set capabilities with comma-separated list (TameClone format)",
 			givenCmd: `toc_set_caps 748F2420-6287-11D1-8222-444553540000,1348,134B,1341,1343,1FF,1345,1346,1347,`,
 			wantSNACs: []wire.SNACMessage{

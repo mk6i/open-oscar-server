@@ -763,6 +763,48 @@ func TestLocateService_SetInfo(t *testing.T) {
 				assert.True(t, session.Instance(1).Profile().IsZero())
 			},
 		},
+		{
+			name:     "set mobile client capability",
+			instance: newTestInstance("user_screen_name"),
+			inBody: wire.SNAC_0x02_0x04_LocateSetInfo{
+				TLVRestBlock: wire.TLVRestBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.LocateTLVTagsInfoCapabilities, wire.CapMobileClient[:]),
+					},
+				},
+			},
+			checkSession: func(t *testing.T, session *state.Session) {
+				assert.True(t, session.AllUserInfoBitmask(wire.OServiceUserFlagWireless))
+			},
+		},
+		{
+			name:     "set capabilities without mobile client keeps wireless flag",
+			instance: newTestInstance("user_screen_name", sessOptUserInfoFlag(wire.OServiceUserFlagWireless)),
+			inBody: wire.SNAC_0x02_0x04_LocateSetInfo{
+				TLVRestBlock: wire.TLVRestBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.LocateTLVTagsInfoCapabilities, wire.CapChat[:]),
+					},
+				},
+			},
+			checkSession: func(t *testing.T, session *state.Session) {
+				assert.True(t, session.AllUserInfoBitmask(wire.OServiceUserFlagWireless))
+			},
+		},
+		{
+			name:     "set capabilities without mobile client",
+			instance: newTestInstance("user_screen_name"),
+			inBody: wire.SNAC_0x02_0x04_LocateSetInfo{
+				TLVRestBlock: wire.TLVRestBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.LocateTLVTagsInfoCapabilities, wire.CapChat[:]),
+					},
+				},
+			},
+			checkSession: func(t *testing.T, session *state.Session) {
+				assert.False(t, session.AllUserInfoBitmask(wire.OServiceUserFlagWireless))
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

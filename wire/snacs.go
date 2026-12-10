@@ -103,6 +103,9 @@ const (
 	LoginTLVTagsReconnectHere             uint16 = 0x05
 	LoginTLVTagsAuthorizationCookie       uint16 = 0x06
 	LoginTLVTagsErrorSubcode              uint16 = 0x08
+	LoginTLVTagsClientIDNumber            uint16 = 0x16
+	LoginTLVTagsMajorVersion              uint16 = 0x17
+	LoginTLVTagsMinorVersion              uint16 = 0x18
 	LoginTLVTagsPasswordHash              uint16 = 0x25
 	LoginTLVTagsMultiConnFlags            uint16 = 0x4A
 	LoginTLVTagsMaxSendSize               uint16 = 0x8001
@@ -177,6 +180,8 @@ var (
 	CapRTIM = uuid.MustParse("0946010B-4C7F-11D1-8222-444553540000")
 	// CapSmartCaps indicates the client only asserts caps for services it is participating in
 	CapSmartCaps = uuid.MustParse("094601FF-4C7F-11D1-8222-444553540000")
+	// CapMobileClient indicates the client is a mobile device (Hiptop)
+	CapMobileClient = uuid.MustParse("09461323-4C7F-11D1-8222-444553540000")
 	// CapVoiceChat indicates the client supports voice chat (AIM)
 	CapVoiceChat = uuid.MustParse("09461341-4C7F-11D1-8222-444553540000")
 	// CapDirectPlay indicates the client supports direct play service (AIM)
