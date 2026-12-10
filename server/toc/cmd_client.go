@@ -864,7 +864,6 @@ func (s OSCARProxy) GetInfoURL(ctx context.Context, me *tocConn, args []byte) []
 
 	p := url.Values{}
 	p.Add("cookie", cookie)
-	p.Add("from", me.IdentScreenName().String())
 	p.Add("user", user)
 
 	return []string{fmt.Sprintf("GOTO_URL:profile:info?%s", p.Encode())}

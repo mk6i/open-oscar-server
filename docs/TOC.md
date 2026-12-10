@@ -1157,7 +1157,7 @@ GOTO_URL:<window_name>:<url>
 **Example:**
 
 ```
-GOTO_URL:profile:info?cookie=abc123&user=toctest2&from=toctest1
+GOTO_URL:profile:info?cookie=abc123&user=toctest2
 ```
 
 ### DIR_STATUS

@@ -94,6 +94,10 @@ func (s OSCARProxy) RateLimiterMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// httpIdentKey is the request context key for the screen name carried by the
+// authenticated HTTP cookie.
+type httpIdentKey struct{}
+
 // AuthMiddleware is an HTTP middleware that enforces authentication using an
 // authorization cookie provided as a query parameter. It validates and decrypts
 // the cookie before allowing the request to proceed.
@@ -103,7 +107,8 @@ func (s OSCARProxy) RateLimiterMiddleware(next http.Handler) http.Handler {
 //   - 400 Bad Request if the `cookie` parameter is missing.
 //   - 403 Forbidden if the cookie is invalid or cannot be decrypted.
 //
-// Requests with a valid cookie are passed to the next handler.
+// Requests with a valid cookie are passed to the next handler, with the
+// cookie's screen name stored in the request context.
 func (s OSCARProxy) AuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -121,38 +126,41 @@ func (s OSCARProxy) AuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		if _, _, err = s.CookieBaker.Crack(data); err != nil {
+		payload, _, err := s.CookieBaker.Crack(data)
+		if err != nil {
 			s.Logger.DebugContext(ctx, "error cracking auth cookie", "err", err.Error())
 			http.Error(w, "invalid auth cookie", http.StatusForbidden)
 			return
 		}
 
-		next.ServeHTTP(w, r)
+		ctx = context.WithValue(ctx, httpIdentKey{}, state.NewIdentScreenName(string(payload)))
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
 // ProfileHandler handles requests to retrieve a user's profile information.
-// It queries the LocateService to fetch profile data for the specified user.
+// It queries the LocateService to fetch profile data for the specified user,
+// acting as the user named by the authenticated cookie.
 //
-// The request must include the following query parameters:
-//   - `from`: The screen name of the user making the request.
+// The request must include the following query parameter:
 //   - `user`: The screen name of the user whose profile is being requested.
 //
-// If any required parameter is missing, it responds with a 400 Bad Request.
+// If the `user` parameter is missing, it responds with a 400 Bad Request.
 // If the requested user is unavailable, it responds with a 404 Not Found.
 func (s OSCARProxy) ProfileHandler(w http.ResponseWriter, r *http.Request) {
-	from := r.URL.Query().Get("from")
-	if from == "" {
-		http.Error(w, "required `from` param is missing", http.StatusBadRequest)
-		return
-	}
 	user := r.URL.Query().Get("user")
 	if user == "" {
 		http.Error(w, "required `user` param is missing", http.StatusBadRequest)
 		return
 	}
 
-	sess := s.SessionRetriever.RetrieveSession(state.NewIdentScreenName(from))
+	me, ok := r.Context().Value(httpIdentKey{}).(state.IdentScreenName)
+	if !ok {
+		http.Error(w, "invalid session", http.StatusForbidden)
+		return
+	}
+
+	sess := s.SessionRetriever.RetrieveSession(me)
 	if sess == nil {
 		http.Error(w, "invalid session", http.StatusForbidden)
 		return

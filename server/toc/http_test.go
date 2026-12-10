@@ -43,7 +43,7 @@ func TestOSCARProxy_NewServeMux(t *testing.T) {
 	}{
 		{
 			name:           "Successfully retrieve HTML profile",
-			path:           "/info?from=me&user=them&cookie=" + cookie,
+			path:           "/info?user=them&cookie=" + cookie,
 			expectedStatus: http.StatusOK,
 			expectedBody:   `<font lang="0"><a href="aim:GoChat?RoomName=General&amp;Exchange=4">Let's chat</font></a><br><br><font color="#ff0000" lang="0">colorfg</font><font color="#000000"> </font><font back="#00ff00">colorbg</font><font> </font><font size="4">big</font><font size="3"> <b></font><font>bold</b></font><font> <i></font><font>italic</i></font><font> <u></font><font>underline</u></font><font> 8-)</font><hr><s>strike</s><sub>sub</sub><sup>sup</sup>`,
 			mockParams: mockParams{
@@ -84,7 +84,7 @@ func TestOSCARProxy_NewServeMux(t *testing.T) {
 		},
 		{
 			name:           "Successfully retrieve plaintext profile",
-			path:           "/info?from=me&user=them&cookie=" + cookie,
+			path:           "/info?user=them&cookie=" + cookie,
 			expectedStatus: http.StatusOK,
 			expectedBody:   "My profile!",
 			mockParams: mockParams{
@@ -124,34 +124,28 @@ func TestOSCARProxy_NewServeMux(t *testing.T) {
 			},
 		},
 		{
-			name:           "Retrieve profile with missing `from` query param",
-			path:           "/info?user=them&cookie=" + cookie,
-			expectedStatus: http.StatusBadRequest,
-			expectedBody:   "required `from` param is missing",
-		},
-		{
-			name:           "Retrieve profile with missing `from` query param",
-			path:           "/info?from=me&cookie=" + cookie,
+			name:           "Retrieve profile with missing `user` query param",
+			path:           "/info?cookie=" + cookie,
 			expectedStatus: http.StatusBadRequest,
 			expectedBody:   "required `user` param is missing",
 		},
 		{
 			name:           "Retrieve profile with missing `cookie` query param",
-			path:           "/info?from=me&user=them",
+			path:           "/info?user=them",
 			expectedStatus: http.StatusBadRequest,
 			expectedBody:   "required `cookie` param is missing",
 		},
 		{
 			name: "Retrieve profile with invalid auth cookie",
 			path: func() string {
-				return "/info?from=me&user=them&cookie=" + base64.URLEncoding.EncodeToString([]byte("blahblah"))
+				return "/info?user=them&cookie=" + base64.URLEncoding.EncodeToString([]byte("blahblah"))
 			}(),
 			expectedStatus: http.StatusForbidden,
 			expectedBody:   "invalid auth cookie",
 		},
 		{
 			name:           "Retrieve profile, receive error from locate svc",
-			path:           "/info?from=me&user=them&cookie=" + cookie,
+			path:           "/info?user=them&cookie=" + cookie,
 			expectedStatus: http.StatusInternalServerError,
 			expectedBody:   "internal server error",
 			mockParams: mockParams{
@@ -193,7 +187,7 @@ func TestOSCARProxy_NewServeMux(t *testing.T) {
 		},
 		{
 			name:           "Retrieve profile, receive unknown response from locate svc",
-			path:           "/info?from=me&user=them&cookie=" + cookie,
+			path:           "/info?user=them&cookie=" + cookie,
 			expectedStatus: http.StatusInternalServerError,
 			expectedBody:   "internal server error",
 			mockParams: mockParams{
@@ -227,7 +221,7 @@ func TestOSCARProxy_NewServeMux(t *testing.T) {
 		},
 		{
 			name:           "Retrieve profile, user offline",
-			path:           "/info?from=me&user=them&cookie=" + cookie,
+			path:           "/info?user=them&cookie=" + cookie,
 			expectedStatus: http.StatusNotFound,
 			expectedBody:   "user is unavailable",
 			mockParams: mockParams{
@@ -263,7 +257,7 @@ func TestOSCARProxy_NewServeMux(t *testing.T) {
 		},
 		{
 			name:           "Retrieve profile, receive error code from locate svc",
-			path:           "/info?from=me&user=them&cookie=" + cookie,
+			path:           "/info?user=them&cookie=" + cookie,
 			expectedStatus: http.StatusInternalServerError,
 			expectedBody:   "internal server error",
 			mockParams: mockParams{

@@ -3268,7 +3268,7 @@ func TestOSCARProxy_RecvClientCmd_GetInfoURL(t *testing.T) {
 					},
 				},
 			},
-			wantMsg: []string{"GOTO_URL:profile:info?cookie=6d6f6e73746572&from=me&user=them"},
+			wantMsg: []string{"GOTO_URL:profile:info?cookie=6d6f6e73746572&user=them"},
 		},
 		{
 			name:     "request user info, get cookie issue error",
