@@ -30,6 +30,17 @@ type AccountManager interface {
 
 	// SetBotStatus updates the flag that indicates whether the user is a bot.
 	SetBotStatus(ctx context.Context, isBot bool, screenName state.IdentScreenName) error
+
+	// UpdateConfirmStatus sets whether a user account has been confirmed.
+	UpdateConfirmStatus(ctx context.Context, screenName state.IdentScreenName, confirmStatus bool) error
+
+	// SetAdminStatus updates the flag that indicates whether the user is a
+	// server administrator.
+	SetAdminStatus(ctx context.Context, isAdmin bool, screenName state.IdentScreenName) error
+
+	// SetAOLStatus updates the flag that indicates whether the user is an AOL
+	// user.
+	SetAOLStatus(ctx context.Context, isAOL bool, screenName state.IdentScreenName) error
 }
 
 // BARTAssetManager defines methods for managing BART (Buddy ART) assets.
@@ -232,6 +243,8 @@ type userHandle struct {
 	IsICQ           bool   `json:"is_icq"`
 	SuspendedStatus string `json:"suspended_status"`
 	IsBot           bool   `json:"is_bot"`
+	IsAdmin         bool   `json:"is_admin"`
+	IsAOL           bool   `json:"is_aol"`
 }
 
 type aimChatUserHandle struct {
@@ -249,11 +262,16 @@ type userAccountHandle struct {
 	IsICQ           bool   `json:"is_icq"`
 	SuspendedStatus string `json:"suspended_status"`
 	IsBot           bool   `json:"is_bot"`
+	IsAdmin         bool   `json:"is_admin"`
+	IsAOL           bool   `json:"is_aol"`
 }
 
 type userAccountPatch struct {
 	SuspendedStatusText *string `json:"suspended_status"`
 	IsBot               *bool   `json:"is_bot"`
+	Confirmed           *bool   `json:"confirmed"`
+	IsAdmin             *bool   `json:"is_admin"`
+	IsAOL               *bool   `json:"is_aol"`
 }
 
 type sessionHandle struct {

@@ -2520,6 +2520,98 @@ func TestAuthService_RegisterBOSSession(t *testing.T) {
 			},
 		},
 		{
+			name:   "successfully register an AIM admin session",
+			cookie: aimAuthCookie,
+			mockParams: mockParams{
+				sessionRegistryParams: sessionRegistryParams{
+					addSessionParams: addSessionParams{
+						{
+							screenName:  screenName,
+							doMultiSess: false,
+							result:      newTestInstance(screenName),
+						},
+					},
+				},
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result: &state.User{
+								IdentScreenName:   screenName.IdentScreenName(),
+								DisplayScreenName: screenName,
+								IsAdmin:           true,
+							},
+						},
+					},
+				},
+				accountManagerParams: accountManagerParams{
+					accountManagerConfirmStatusParams: accountManagerConfirmStatusParams{
+						{
+							screenName:    screenName.IdentScreenName(),
+							confirmStatus: true,
+						},
+					},
+				},
+				bartItemManagerParams: bartItemManagerParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result:     nil,
+						},
+					},
+				},
+			},
+			wantSess: func(instance *state.SessionInstance) bool {
+				return instance.Session().AllUserInfoBitmask(wire.OServiceUserFlagAdministrator)
+			},
+		},
+		{
+			name:   "successfully register an AIM AOL session",
+			cookie: aimAuthCookie,
+			mockParams: mockParams{
+				sessionRegistryParams: sessionRegistryParams{
+					addSessionParams: addSessionParams{
+						{
+							screenName:  screenName,
+							doMultiSess: false,
+							result:      newTestInstance(screenName),
+						},
+					},
+				},
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result: &state.User{
+								IdentScreenName:   screenName.IdentScreenName(),
+								DisplayScreenName: screenName,
+								IsAOL:             true,
+							},
+						},
+					},
+				},
+				accountManagerParams: accountManagerParams{
+					accountManagerConfirmStatusParams: accountManagerConfirmStatusParams{
+						{
+							screenName:    screenName.IdentScreenName(),
+							confirmStatus: true,
+						},
+					},
+				},
+				bartItemManagerParams: bartItemManagerParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result:     nil,
+						},
+					},
+				},
+			},
+			wantSess: func(instance *state.SessionInstance) bool {
+				return instance.Session().AllUserInfoBitmask(wire.OServiceUserFlagAOL)
+			},
+		},
+		{
 			name:   "successfully register an ICQ session",
 			cookie: icqAuthCookie,
 			mockParams: mockParams{

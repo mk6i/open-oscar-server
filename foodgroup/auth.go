@@ -165,6 +165,14 @@ func (s AuthService) RegisterBOSSession(ctx context.Context, authCookie state.Se
 		sess.SetUserInfoFlag(wire.OServiceUserFlagBot)
 	}
 
+	if u.IsAdmin {
+		sess.SetUserInfoFlag(wire.OServiceUserFlagAdministrator)
+	}
+
+	if u.IsAOL {
+		sess.SetUserInfoFlag(wire.OServiceUserFlagAOL)
+	}
+
 	if isMobileClient(authCookie) {
 		sess.SetUserInfoFlag(wire.OServiceUserFlagWireless)
 	}

@@ -35,6 +35,9 @@ type accountManagerParams struct {
 	ConfirmStatusParams
 	updateSuspendedStatusParams
 	setBotStatusParams
+	updateConfirmStatusParams
+	setAdminStatusParams
+	setAOLStatusParams
 }
 
 // EmailAddressParams is the list of parameters passed at the mock
@@ -73,6 +76,30 @@ type updateSuspendedStatusParams []struct {
 // accountManager.SetBotStatus call site
 type setBotStatusParams []struct {
 	isBot      bool
+	screenName state.IdentScreenName
+	err        error
+}
+
+// updateConfirmStatusParams is the list of parameters passed at the mock
+// accountManager.UpdateConfirmStatus call site
+type updateConfirmStatusParams []struct {
+	screenName    state.IdentScreenName
+	confirmStatus bool
+	err           error
+}
+
+// setAdminStatusParams is the list of parameters passed at the mock
+// accountManager.SetAdminStatus call site
+type setAdminStatusParams []struct {
+	isAdmin    bool
+	screenName state.IdentScreenName
+	err        error
+}
+
+// setAOLStatusParams is the list of parameters passed at the mock
+// accountManager.SetAOLStatus call site
+type setAOLStatusParams []struct {
+	isAOL      bool
 	screenName state.IdentScreenName
 	err        error
 }

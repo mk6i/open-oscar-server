@@ -34,6 +34,12 @@ paths:
                       type: boolean
                       nullable: true
                       description: Indicates whether the user is a bot.
+                    is_admin:
+                      type: boolean
+                      description: Indicates whether the user is a server administrator.
+                    is_aol:
+                      type: boolean
+                      description: Indicates whether the user is an AOL user.
     post:
       summary: Create a new user
       description: Create a new AIM or ICQ user account.
@@ -123,6 +129,12 @@ paths:
                     type: boolean
                     nullable: true
                     description: Indicates whether the user is a bot.
+                  is_admin:
+                    type: boolean
+                    description: Indicates whether the user is a server administrator.
+                  is_aol:
+                    type: boolean
+                    description: Indicates whether the user is an AOL user.
         '404':
           description: User not found.
     patch:
@@ -153,6 +165,24 @@ paths:
                   description: >
                     Indicates whether the account is for a bot. Bots are exempt from rate limiting... make sure you
                     trust the bot and bot owner before enabling this flag.
+                confirmed:
+                  type: boolean
+                  nullable: true
+                  description: >
+                    Indicates whether the account is confirmed. Unconfirmed accounts carry the unconfirmed user class
+                    flag. Takes effect the next time the user signs on.
+                is_admin:
+                  type: boolean
+                  nullable: true
+                  description: >
+                    Indicates whether the user is a server administrator. This only changes how clients display the
+                    user. Takes effect the next time the user signs on.
+                is_aol:
+                  type: boolean
+                  nullable: true
+                  description: >
+                    Indicates whether the user is an AOL user. This only changes how clients display the user. Takes
+                    effect the next time the user signs on.
       responses:
         '204':
           description: Successfully updated user account
