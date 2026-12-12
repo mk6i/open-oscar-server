@@ -640,6 +640,8 @@ func TestSQLiteUserStore_Users(t *testing.T) {
 		{
 			IdentScreenName:   NewIdentScreenName("userB"),
 			DisplayScreenName: "userB",
+			IsAdmin:           true,
+			IsAOL:             true,
 		},
 		{
 			IdentScreenName:   NewIdentScreenName("userC"),
@@ -657,6 +659,8 @@ func TestSQLiteUserStore_Users(t *testing.T) {
 		err := f.InsertUser(context.Background(), u)
 		assert.NoError(t, err)
 	}
+	assert.NoError(t, f.SetAdminStatus(context.Background(), true, NewIdentScreenName("userB")))
+	assert.NoError(t, f.SetAOLStatus(context.Background(), true, NewIdentScreenName("userB")))
 
 	have, err := f.AllUsers(context.Background())
 	assert.NoError(t, err)
@@ -4418,6 +4422,84 @@ func TestSQLiteUserStore_SetBotStatus(t *testing.T) {
 	user, err = f.User(context.Background(), screenName)
 	assert.NoError(t, err)
 	assert.False(t, user.IsBot)
+}
+
+func TestSQLiteUserStore_SetAdminStatus(t *testing.T) {
+	defer func() {
+		assert.NoError(t, os.Remove(testFile))
+	}()
+
+	f, err := NewSQLiteUserStore(testFile)
+	assert.NoError(t, err)
+
+	screenName := NewIdentScreenName("userA")
+
+	insertedUser := &User{
+		IdentScreenName:   screenName,
+		DisplayScreenName: DisplayScreenName("usera"),
+		AuthKey:           "theauthkey",
+		StrongMD5Pass:     []byte("thepasshash"),
+		IsAdmin:           false,
+	}
+	err = f.InsertUser(context.Background(), *insertedUser)
+	assert.NoError(t, err)
+
+	user, err := f.User(context.Background(), screenName)
+	assert.NoError(t, err)
+	assert.False(t, user.IsAdmin)
+
+	err = f.SetAdminStatus(context.Background(), true, screenName)
+	assert.NoError(t, err)
+
+	user, err = f.User(context.Background(), screenName)
+	assert.NoError(t, err)
+	assert.True(t, user.IsAdmin)
+
+	err = f.SetAdminStatus(context.Background(), false, screenName)
+	assert.NoError(t, err)
+
+	user, err = f.User(context.Background(), screenName)
+	assert.NoError(t, err)
+	assert.False(t, user.IsAdmin)
+}
+
+func TestSQLiteUserStore_SetAOLStatus(t *testing.T) {
+	defer func() {
+		assert.NoError(t, os.Remove(testFile))
+	}()
+
+	f, err := NewSQLiteUserStore(testFile)
+	assert.NoError(t, err)
+
+	screenName := NewIdentScreenName("userA")
+
+	insertedUser := &User{
+		IdentScreenName:   screenName,
+		DisplayScreenName: DisplayScreenName("usera"),
+		AuthKey:           "theauthkey",
+		StrongMD5Pass:     []byte("thepasshash"),
+		IsAOL:             false,
+	}
+	err = f.InsertUser(context.Background(), *insertedUser)
+	assert.NoError(t, err)
+
+	user, err := f.User(context.Background(), screenName)
+	assert.NoError(t, err)
+	assert.False(t, user.IsAOL)
+
+	err = f.SetAOLStatus(context.Background(), true, screenName)
+	assert.NoError(t, err)
+
+	user, err = f.User(context.Background(), screenName)
+	assert.NoError(t, err)
+	assert.True(t, user.IsAOL)
+
+	err = f.SetAOLStatus(context.Background(), false, screenName)
+	assert.NoError(t, err)
+
+	user, err = f.User(context.Background(), screenName)
+	assert.NoError(t, err)
+	assert.False(t, user.IsAOL)
 }
 
 func TestSQLiteUserStore_SetWarnLevel(t *testing.T) {

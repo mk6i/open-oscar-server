@@ -398,6 +398,8 @@ func getUserHandler(w http.ResponseWriter, r *http.Request, userManager UserMana
 			IsICQ:           u.IsICQ,
 			SuspendedStatus: suspendedStatus,
 			IsBot:           u.IsBot,
+			IsAdmin:         u.IsAdmin,
+			IsAOL:           u.IsAOL,
 		}
 	}
 
@@ -869,6 +871,8 @@ func getUserAccountHandler(w http.ResponseWriter, r *http.Request, userManager U
 		IsICQ:           user.IsICQ,
 		SuspendedStatus: suspendedStatusText,
 		IsBot:           user.IsBot,
+		IsAdmin:         user.IsAdmin,
+		IsAOL:           user.IsAOL,
 	}
 
 	if err := json.NewEncoder(w).Encode(out); err != nil {
@@ -929,6 +933,33 @@ func patchUserAccountHandler(w http.ResponseWriter, r *http.Request, userManager
 
 	if input.IsBot != nil && user.IsBot != *input.IsBot {
 		if err := a.SetBotStatus(r.Context(), *input.IsBot, user.IdentScreenName); err != nil {
+			logger.Error("error in PATCH /user/{screenname}/account", "err", err.Error())
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		modifiedUser = true
+	}
+
+	if input.Confirmed != nil && user.ConfirmStatus != *input.Confirmed {
+		if err := a.UpdateConfirmStatus(r.Context(), user.IdentScreenName, *input.Confirmed); err != nil {
+			logger.Error("error in PATCH /user/{screenname}/account", "err", err.Error())
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		modifiedUser = true
+	}
+
+	if input.IsAdmin != nil && user.IsAdmin != *input.IsAdmin {
+		if err := a.SetAdminStatus(r.Context(), *input.IsAdmin, user.IdentScreenName); err != nil {
+			logger.Error("error in PATCH /user/{screenname}/account", "err", err.Error())
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		modifiedUser = true
+	}
+
+	if input.IsAOL != nil && user.IsAOL != *input.IsAOL {
+		if err := a.SetAOLStatus(r.Context(), *input.IsAOL, user.IdentScreenName); err != nil {
 			logger.Error("error in PATCH /user/{screenname}/account", "err", err.Error())
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return

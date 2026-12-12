@@ -248,6 +248,132 @@ func (_c *mockAccountManager_RegStatus_Call) RunAndReturn(run func(ctx context.C
 	return _c
 }
 
+// SetAOLStatus provides a mock function for the type mockAccountManager
+func (_mock *mockAccountManager) SetAOLStatus(ctx context.Context, isAOL bool, screenName state.IdentScreenName) error {
+	ret := _mock.Called(ctx, isAOL, screenName)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetAOLStatus")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, bool, state.IdentScreenName) error); ok {
+		r0 = returnFunc(ctx, isAOL, screenName)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockAccountManager_SetAOLStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetAOLStatus'
+type mockAccountManager_SetAOLStatus_Call struct {
+	*mock.Call
+}
+
+// SetAOLStatus is a helper method to define mock.On call
+//   - ctx context.Context
+//   - isAOL bool
+//   - screenName state.IdentScreenName
+func (_e *mockAccountManager_Expecter) SetAOLStatus(ctx any, isAOL any, screenName any) *mockAccountManager_SetAOLStatus_Call {
+	return &mockAccountManager_SetAOLStatus_Call{Call: _e.mock.On("SetAOLStatus", ctx, isAOL, screenName)}
+}
+
+func (_c *mockAccountManager_SetAOLStatus_Call) Run(run func(ctx context.Context, isAOL bool, screenName state.IdentScreenName)) *mockAccountManager_SetAOLStatus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 bool
+		if args[1] != nil {
+			arg1 = args[1].(bool)
+		}
+		var arg2 state.IdentScreenName
+		if args[2] != nil {
+			arg2 = args[2].(state.IdentScreenName)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockAccountManager_SetAOLStatus_Call) Return(err error) *mockAccountManager_SetAOLStatus_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockAccountManager_SetAOLStatus_Call) RunAndReturn(run func(ctx context.Context, isAOL bool, screenName state.IdentScreenName) error) *mockAccountManager_SetAOLStatus_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetAdminStatus provides a mock function for the type mockAccountManager
+func (_mock *mockAccountManager) SetAdminStatus(ctx context.Context, isAdmin bool, screenName state.IdentScreenName) error {
+	ret := _mock.Called(ctx, isAdmin, screenName)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetAdminStatus")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, bool, state.IdentScreenName) error); ok {
+		r0 = returnFunc(ctx, isAdmin, screenName)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockAccountManager_SetAdminStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetAdminStatus'
+type mockAccountManager_SetAdminStatus_Call struct {
+	*mock.Call
+}
+
+// SetAdminStatus is a helper method to define mock.On call
+//   - ctx context.Context
+//   - isAdmin bool
+//   - screenName state.IdentScreenName
+func (_e *mockAccountManager_Expecter) SetAdminStatus(ctx any, isAdmin any, screenName any) *mockAccountManager_SetAdminStatus_Call {
+	return &mockAccountManager_SetAdminStatus_Call{Call: _e.mock.On("SetAdminStatus", ctx, isAdmin, screenName)}
+}
+
+func (_c *mockAccountManager_SetAdminStatus_Call) Run(run func(ctx context.Context, isAdmin bool, screenName state.IdentScreenName)) *mockAccountManager_SetAdminStatus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 bool
+		if args[1] != nil {
+			arg1 = args[1].(bool)
+		}
+		var arg2 state.IdentScreenName
+		if args[2] != nil {
+			arg2 = args[2].(state.IdentScreenName)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockAccountManager_SetAdminStatus_Call) Return(err error) *mockAccountManager_SetAdminStatus_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockAccountManager_SetAdminStatus_Call) RunAndReturn(run func(ctx context.Context, isAdmin bool, screenName state.IdentScreenName) error) *mockAccountManager_SetAdminStatus_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // SetBotStatus provides a mock function for the type mockAccountManager
 func (_mock *mockAccountManager) SetBotStatus(ctx context.Context, isBot bool, screenName state.IdentScreenName) error {
 	ret := _mock.Called(ctx, isBot, screenName)
@@ -307,6 +433,69 @@ func (_c *mockAccountManager_SetBotStatus_Call) Return(err error) *mockAccountMa
 }
 
 func (_c *mockAccountManager_SetBotStatus_Call) RunAndReturn(run func(ctx context.Context, isBot bool, screenName state.IdentScreenName) error) *mockAccountManager_SetBotStatus_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateConfirmStatus provides a mock function for the type mockAccountManager
+func (_mock *mockAccountManager) UpdateConfirmStatus(ctx context.Context, screenName state.IdentScreenName, confirmStatus bool) error {
+	ret := _mock.Called(ctx, screenName, confirmStatus)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateConfirmStatus")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName, bool) error); ok {
+		r0 = returnFunc(ctx, screenName, confirmStatus)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockAccountManager_UpdateConfirmStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateConfirmStatus'
+type mockAccountManager_UpdateConfirmStatus_Call struct {
+	*mock.Call
+}
+
+// UpdateConfirmStatus is a helper method to define mock.On call
+//   - ctx context.Context
+//   - screenName state.IdentScreenName
+//   - confirmStatus bool
+func (_e *mockAccountManager_Expecter) UpdateConfirmStatus(ctx any, screenName any, confirmStatus any) *mockAccountManager_UpdateConfirmStatus_Call {
+	return &mockAccountManager_UpdateConfirmStatus_Call{Call: _e.mock.On("UpdateConfirmStatus", ctx, screenName, confirmStatus)}
+}
+
+func (_c *mockAccountManager_UpdateConfirmStatus_Call) Run(run func(ctx context.Context, screenName state.IdentScreenName, confirmStatus bool)) *mockAccountManager_UpdateConfirmStatus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.IdentScreenName
+		if args[1] != nil {
+			arg1 = args[1].(state.IdentScreenName)
+		}
+		var arg2 bool
+		if args[2] != nil {
+			arg2 = args[2].(bool)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockAccountManager_UpdateConfirmStatus_Call) Return(err error) *mockAccountManager_UpdateConfirmStatus_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockAccountManager_UpdateConfirmStatus_Call) RunAndReturn(run func(ctx context.Context, screenName state.IdentScreenName, confirmStatus bool) error) *mockAccountManager_UpdateConfirmStatus_Call {
 	_c.Call.Return(run)
 	return _c
 }

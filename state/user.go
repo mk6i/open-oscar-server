@@ -195,6 +195,10 @@ type User struct {
 	TOCConfig string
 	// IsBot indicates whether the user is a bot.
 	IsBot bool
+	// IsAdmin indicates whether the user is a server administrator.
+	IsAdmin bool
+	// IsAOL indicates whether the user is an AOL user.
+	IsAOL bool
 	// LastWarnUpdate is the timestamp when the user's warning level was last updated.
 	LastWarnUpdate time.Time
 	// LastWarnLevel is the warning level when the user last signed off.

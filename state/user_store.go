@@ -109,7 +109,7 @@ func (f SQLiteUserStore) runMigrations() error {
 }
 
 func (f SQLiteUserStore) AllUsers(ctx context.Context) ([]User, error) {
-	q := `SELECT identScreenName, displayScreenName, isICQ, isBot FROM users`
+	q := `SELECT identScreenName, displayScreenName, isICQ, isBot, isAdmin, isAOL FROM users`
 	rows, err := f.db.QueryContext(ctx, q)
 	if err != nil {
 		return nil, err
@@ -119,8 +119,8 @@ func (f SQLiteUserStore) AllUsers(ctx context.Context) ([]User, error) {
 	var users []User
 	for rows.Next() {
 		var identSN, displaySN string
-		var isICQ, isBot bool
-		if err := rows.Scan(&identSN, &displaySN, &isICQ, &isBot); err != nil {
+		var isICQ, isBot, isAdmin, isAOL bool
+		if err := rows.Scan(&identSN, &displaySN, &isICQ, &isBot, &isAdmin, &isAOL); err != nil {
 			return nil, err
 		}
 		users = append(users, User{
@@ -128,6 +128,8 @@ func (f SQLiteUserStore) AllUsers(ctx context.Context) ([]User, error) {
 			DisplayScreenName: DisplayScreenName(displaySN),
 			IsICQ:             isICQ,
 			IsBot:             isBot,
+			IsAdmin:           isAdmin,
+			IsAOL:             isAOL,
 		})
 	}
 
@@ -732,6 +734,8 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			regStatus,
 			suspendedStatus,
 			isBot,
+			isAdmin,
+			isAOL,
 			isICQ,
 			icq_affiliations_currentCode1,
 			icq_affiliations_currentCode2,
@@ -837,6 +841,8 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			&u.RegStatus,
 			&u.SuspendedStatus,
 			&u.IsBot,
+			&u.IsAdmin,
+			&u.IsAOL,
 			&u.IsICQ,
 			&u.ICQInfo.Affiliations.CurrentCode1,
 			&u.ICQInfo.Affiliations.CurrentCode2,
@@ -1784,6 +1790,26 @@ func (f SQLiteUserStore) SetBotStatus(ctx context.Context, isBot bool, screenNam
 		WHERE identScreenName = ?
 	`
 	_, err := f.db.ExecContext(ctx, q, isBot, screenName.String())
+	return err
+}
+
+func (f SQLiteUserStore) SetAdminStatus(ctx context.Context, isAdmin bool, screenName IdentScreenName) error {
+	q := `
+		UPDATE users
+		SET isAdmin = ?
+		WHERE identScreenName = ?
+	`
+	_, err := f.db.ExecContext(ctx, q, isAdmin, screenName.String())
+	return err
+}
+
+func (f SQLiteUserStore) SetAOLStatus(ctx context.Context, isAOL bool, screenName IdentScreenName) error {
+	q := `
+		UPDATE users
+		SET isAOL = ?
+		WHERE identScreenName = ?
+	`
+	_, err := f.db.ExecContext(ctx, q, isAOL, screenName.String())
 	return err
 }
 
