@@ -1,6 +1,7 @@
 package oscar
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/patrickmn/go-cache"
+	"github.com/pires/go-proxyproto"
 	"golang.org/x/time/rate"
 
 	"github.com/mk6i/open-oscar-server/config"
@@ -258,10 +260,57 @@ func (s *Server) handleConnection(ctx context.Context, conn net.Conn, endpointCf
 		_ = conn.Close()
 		s.connWg.Done()
 	}()
-	ctx = middleware.WithIP(ctx, conn.RemoteAddr().String())
-	if err := s.handler(ctx, conn, endpointCfg); err != nil {
+
+	served := conn
+	if endpointCfg.IsSSL {
+		proxied, err := readProxyHeader(conn)
+		if err != nil {
+			s.logger.InfoContext(ctx, "rejected SSL listener connection without a valid PROXY protocol header",
+				"remote_addr", conn.RemoteAddr().String(), "err", err.Error())
+			return
+		}
+		served = proxied
+	}
+
+	ctx = middleware.WithIP(ctx, served.RemoteAddr().String())
+	if err := s.handler(ctx, served, endpointCfg); err != nil {
 		s.logger.InfoContext(ctx, "user session failed", "err", err.Error())
 	}
+}
+
+// proxyHeaderTimeout bounds the wait for the PROXY protocol header, which an
+// SSL terminator sends as soon as it connects.
+const proxyHeaderTimeout = 10 * time.Second
+
+// readProxyHeader reads the PROXY protocol (v1 or v2) header the SSL
+// terminator prepends to conn, and returns a connection whose RemoteAddr is
+// the client address the header carries. A LOCAL header, or one without a TCP
+// source address, keeps the terminator's address.
+func readProxyHeader(conn net.Conn) (net.Conn, error) {
+	br := bufio.NewReader(conn)
+	_ = conn.SetReadDeadline(time.Now().Add(proxyHeaderTimeout))
+	header, err := proxyproto.Read(br)
+	_ = conn.SetReadDeadline(time.Time{})
+	if err != nil {
+		return nil, err
+	}
+
+	remote := conn.RemoteAddr()
+	if src, _, ok := header.TCPAddrs(); ok && !header.Command.IsLocal() {
+		remote = src
+	}
+	return proxiedConn{prefixConn: prefixConn{Conn: conn, r: br}, remote: remote}, nil
+}
+
+// proxiedConn is a connection that arrived through an SSL terminator, whose
+// RemoteAddr is the client address from the PROXY protocol header.
+type proxiedConn struct {
+	prefixConn
+	remote net.Addr
+}
+
+func (c proxiedConn) RemoteAddr() net.Addr {
+	return c.remote
 }
 
 func (s *Server) cleanupListeners() {

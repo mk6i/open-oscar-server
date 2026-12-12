@@ -7,16 +7,19 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/pires/go-proxyproto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"golang.org/x/time/rate"
 
 	"github.com/mk6i/open-oscar-server/config"
+	"github.com/mk6i/open-oscar-server/server/oscar/middleware"
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
 )
@@ -135,6 +138,10 @@ func TestServer_ListenAndServeAndShutdown(t *testing.T) {
 		conn, err := net.Dial("tcp", "localhost"+endpoints[i].ListenAddress)
 		assert.NoError(t, err)
 
+		if endpoints[i].IsSSL {
+			_, err = conn.Write([]byte("PROXY TCP4 203.0.113.7 10.0.0.1 1234 5191\r\n"))
+			assert.NoError(t, err)
+		}
 		_, err = conn.Write([]byte(responses[i] + "\n"))
 		assert.NoError(t, err)
 	}
@@ -153,6 +160,167 @@ func TestServer_ListenAndServeAndShutdown(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.ElementsMatch(t, received, responses)
+}
+
+func TestReadProxyHeader(t *testing.T) {
+	peer := &net.TCPAddr{IP: net.ParseIP("172.18.0.3"), Port: 40000}
+	src4 := &net.TCPAddr{IP: net.ParseIP("203.0.113.7").To4(), Port: 1234}
+	dst4 := &net.TCPAddr{IP: net.ParseIP("10.0.0.1").To4(), Port: 5191}
+	src6 := &net.TCPAddr{IP: net.ParseIP("2001:db8::7"), Port: 1234}
+	dst6 := &net.TCPAddr{IP: net.ParseIP("2001:db8::1"), Port: 5191}
+
+	format := func(h *proxyproto.Header) []byte {
+		b, err := h.Format()
+		assert.NoError(t, err)
+		return b
+	}
+
+	tests := []struct {
+		name       string
+		header     []byte
+		wantRemote string
+		wantErr    error
+	}{
+		{
+			name:       "v1 TCP4 header gives the client address",
+			header:     []byte("PROXY TCP4 203.0.113.7 10.0.0.1 1234 5191\r\n"),
+			wantRemote: "203.0.113.7:1234",
+		},
+		{
+			name:       "v2 TCP6 header gives the client address",
+			header:     format(proxyproto.HeaderProxyFromAddrs(2, src6, dst6)),
+			wantRemote: "[2001:db8::7]:1234",
+		},
+		{
+			name:       "v2 TCP4 header gives the client address",
+			header:     format(proxyproto.HeaderProxyFromAddrs(2, src4, dst4)),
+			wantRemote: "203.0.113.7:1234",
+		},
+		{
+			name:       "v2 LOCAL header keeps the terminator address",
+			header:     format(&proxyproto.Header{Version: 2, Command: proxyproto.LOCAL}),
+			wantRemote: peer.String(),
+		},
+		{
+			name:       "v1 UNKNOWN header keeps the terminator address",
+			header:     []byte("PROXY UNKNOWN\r\n"),
+			wantRemote: peer.String(),
+		},
+		{
+			name:    "missing header is rejected",
+			header:  []byte("*\x01\x00\x01"),
+			wantErr: proxyproto.ErrNoProxyProtocol,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clientConn, serverConn := net.Pipe()
+			defer func() { _ = clientConn.Close() }()
+			defer func() { _ = serverConn.Close() }()
+
+			payload := []byte("after the header")
+			go func() {
+				_, _ = clientConn.Write(append(append([]byte{}, tt.header...), payload...))
+			}()
+
+			conn, err := readProxyHeader(fakeConn{Conn: serverConn, remote: peer})
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.wantRemote, conn.RemoteAddr().String())
+
+			// bytes after the header reach the connection's reader intact
+			got := make([]byte, len(payload))
+			_, err = io.ReadFull(conn, got)
+			assert.NoError(t, err)
+			assert.Equal(t, payload, got)
+		})
+	}
+}
+
+func TestServer_handleConnection_ProxyHeader(t *testing.T) {
+	peer := &net.TCPAddr{IP: net.ParseIP("172.18.0.3"), Port: 40000}
+	header := []byte("PROXY TCP4 203.0.113.7 10.0.0.1 1234 5191\r\n")
+	sslEndpoint, _ := config.ListenerGroup{
+		BOSListenAddressSSL:  ":5191",
+		BOSAdvertisedHostSSL: "localhost:5193",
+	}.SSLEndpoint()
+
+	tests := []struct {
+		name        string
+		endpoint    config.Endpoint
+		sent        []byte
+		wantHandled bool
+		wantRemote  string
+		wantRead    string
+	}{
+		{
+			name:        "SSL endpoint serves the client address from the header",
+			endpoint:    sslEndpoint,
+			sent:        append(append([]byte{}, header...), "hello\n"...),
+			wantHandled: true,
+			wantRemote:  "203.0.113.7:1234",
+			wantRead:    "hello\n",
+		},
+		{
+			name:        "SSL endpoint drops a connection without a header",
+			endpoint:    sslEndpoint,
+			sent:        []byte("hello\n"),
+			wantHandled: false,
+		},
+		{
+			name:        "plain endpoint leaves a header unparsed",
+			endpoint:    config.ListenerGroup{BOSListenAddress: ":5190"}.PlainEndpoint(),
+			sent:        append(append([]byte{}, header...), "hello\n"...),
+			wantHandled: true,
+			wantRemote:  peer.String(),
+			wantRead:    string(header),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clientConn, serverConn := net.Pipe()
+			defer func() { _ = clientConn.Close() }()
+
+			server := NewServer(nil, nil, nil, nil, slog.Default(), nil, nil, nil,
+				wire.DefaultSNACRateLimits(), nil, nil,
+				func(ctx context.Context, instance *state.SessionInstance) error { return nil },
+				func(ctx context.Context, instance *state.SessionInstance) {},
+			)
+
+			handled := false
+			var gotRemote, gotCtxIP, gotRead string
+			server.handler = func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error {
+				handled = true
+				gotRemote = conn.RemoteAddr().String()
+				gotCtxIP, _ = middleware.IPFromContext(ctx)
+				gotRead, _ = bufio.NewReader(conn).ReadString('\n')
+				return nil
+			}
+
+			go func() {
+				_, _ = clientConn.Write(tt.sent)
+			}()
+
+			conn := fakeConn{Conn: serverConn, remote: peer}
+			assert.True(t, server.trackConn(conn))
+			server.handleConnection(context.Background(), conn, tt.endpoint)
+
+			assert.Equal(t, tt.wantHandled, handled)
+			if tt.wantHandled {
+				assert.Equal(t, tt.wantRemote, gotRemote)
+				assert.Equal(t, tt.wantRemote, gotCtxIP)
+				assert.Equal(t, tt.wantRead, gotRead)
+			}
+			// handleConnection closes the connection either way
+			_, err := clientConn.Write([]byte("x"))
+			assert.ErrorIs(t, err, io.ErrClosedPipe)
+		})
+	}
 }
 
 type fakeConn struct {
@@ -508,6 +676,127 @@ func TestOscarServer_RouteConnection_BOS(t *testing.T) {
 	assert.NoError(t, rt.routeConnection(context.Background(), clientFake, config.Endpoint{}))
 
 	wg.Wait()
+}
+
+// A BOS connection on the SSL listener gets the client address from the PROXY
+// protocol header as its session address.
+func TestServer_handleConnection_ProxyHeaderSessionAddr(t *testing.T) {
+	tests := []struct {
+		name     string
+		header   string
+		wantAddr netip.AddrPort
+	}{
+		{
+			name:     "IPv4 client",
+			header:   "PROXY TCP4 203.0.113.7 10.0.0.1 1234 5191\r\n",
+			wantAddr: netip.MustParseAddrPort("203.0.113.7:1234"),
+		},
+		{
+			name:     "IPv6 client",
+			header:   "PROXY TCP6 2001:db8::7 2001:db8::1 1234 5191\r\n",
+			wantAddr: netip.MustParseAddrPort("[2001:db8::7]:1234"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			instance := state.NewSession().AddInstance()
+			clientConn, serverConn := net.Pipe()
+
+			go func() {
+				_, err := clientConn.Write([]byte(tt.header))
+				assert.NoError(t, err)
+
+				// < receive FLAPSignonFrame
+				flap := wire.FLAPFrame{}
+				assert.NoError(t, wire.UnmarshalBE(&flap, clientConn))
+
+				// > send FLAPSignonFrame with a login cookie
+				signon := wire.FLAPSignonFrame{FLAPVersion: 1}
+				signon.Append(wire.NewTLVBE(wire.OServiceTLVTagsLoginCookie, []byte("the-cookie")))
+				buf := &bytes.Buffer{}
+				assert.NoError(t, wire.MarshalBE(signon, buf))
+				flap = wire.FLAPFrame{StartMarker: 42, FrameType: wire.FLAPFrameSignon, Payload: buf.Bytes()}
+				assert.NoError(t, wire.MarshalBE(flap, clientConn))
+
+				flapc := wire.NewFlapClient(0, clientConn, clientConn)
+
+				// < receive SNAC_0x01_0x03_OServiceHostOnline
+				frame := wire.SNACFrame{}
+				assert.NoError(t, flapc.ReceiveSNAC(&frame, &wire.SNAC_0x01_0x03_OServiceHostOnline{}))
+
+				// > send a request so the session reaches the SNAC handler
+				frame = wire.SNACFrame{FoodGroup: wire.OService, SubGroup: wire.OServiceClientOnline}
+				assert.NoError(t, flapc.SendSNAC(frame, struct{}{}))
+			}()
+
+			authService := newMockAuthService(t)
+			authService.EXPECT().
+				CrackCookie(mock.Anything).
+				Return(state.ServerCookie{Service: wire.BOS}, time.Now().Add(time.Minute), nil)
+			authService.EXPECT().
+				RegisterBOSSession(mock.Anything, state.ServerCookie{Service: wire.BOS}, mock.Anything).
+				Run(func(ctx context.Context, cookie state.ServerCookie, conf func(*state.Session)) {
+					if conf != nil {
+						conf(instance.Session())
+					}
+				}).
+				Return(instance, nil)
+			authService.EXPECT().
+				Signout(mock.Anything, instance.Session())
+
+			onlineNotifier := newMockOnlineNotifier(t)
+			onlineNotifier.EXPECT().
+				HostOnline(mock.Anything).
+				Return(wire.SNACMessage{
+					Frame: wire.SNACFrame{FoodGroup: wire.OService, SubGroup: wire.OServiceHostOnline},
+					Body:  wire.SNAC_0x01_0x03_OServiceHostOnline{},
+				})
+
+			buddyListRegistry := newMockBuddyListRegistry(t)
+			buddyListRegistry.EXPECT().RegisterBuddyList(mock.Anything, mock.Anything).Return(nil)
+			buddyListRegistry.EXPECT().UnregisterBuddyList(mock.Anything, mock.Anything).Return(nil)
+
+			departureNotifier := newMockDepartureNotifier(t)
+			departureNotifier.EXPECT().BroadcastBuddyDeparted(mock.Anything, mock.Anything).Return(nil)
+
+			chatSessionManager := newMockChatSessionManager(t)
+			chatSessionManager.EXPECT().RemoveUserFromAllChats(mock.Anything)
+
+			var gotAddr *netip.AddrPort
+			rt := oscarServer{
+				rateLimitUpdater:   noopRateLimitUpdater{},
+				authService:        authService,
+				logger:             slog.Default(),
+				onlineNotifier:     onlineNotifier,
+				buddyListRegistry:  buddyListRegistry,
+				chatSessionManager: chatSessionManager,
+				departureNotifier:  departureNotifier,
+				snacHandler: func(ctx context.Context, serverType uint16, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter, endpointCfg config.Endpoint) error {
+					gotAddr = instance.RemoteAddr()
+					return clientConn.Close()
+				},
+				recalcWarning:  func(ctx context.Context, instance *state.SessionInstance) error { return nil },
+				lowerWarnLevel: func(ctx context.Context, instance *state.SessionInstance) {},
+			}
+
+			server := NewServer(nil, nil, nil, nil, slog.Default(), nil, nil, nil,
+				wire.DefaultSNACRateLimits(), nil, nil, nil, nil)
+			server.handler = rt.routeConnection
+
+			sslEndpoint, _ := config.ListenerGroup{
+				BOSListenAddressSSL:  ":5191",
+				BOSAdvertisedHostSSL: "localhost:5193",
+			}.SSLEndpoint()
+			conn := fakeConn{Conn: serverConn, remote: &net.TCPAddr{IP: net.ParseIP("172.18.0.3"), Port: 40000}}
+			assert.True(t, server.trackConn(conn))
+			server.handleConnection(context.Background(), conn, sslEndpoint)
+
+			if assert.NotNil(t, gotAddr) {
+				assert.Equal(t, tt.wantAddr, *gotAddr)
+			}
+		})
+	}
 }
 
 // Set up a multi-instance session and connect as the second instance.
