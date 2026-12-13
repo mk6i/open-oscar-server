@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -210,6 +211,12 @@ func (h *AimHandler) StartSession(w http.ResponseWriter, r *http.Request) {
 		h.Logger.ErrorContext(ctx, "failed to create OSCAR session", "err", err.Error())
 		SendEnvelopeStatus(w, r, http.StatusServiceUnavailable, "unable to establish session", h.Logger)
 		return
+	}
+
+	if remoteAddr, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		instance.SetRemoteAddr(&remoteAddr)
+	} else {
+		h.Logger.DebugContext(ctx, "session has no remote address", "remote_addr", r.RemoteAddr, "err", err.Error())
 	}
 
 	if err = instance.Session().RunOnce(h.FnSessInit(instance)); err != nil {
@@ -903,12 +910,16 @@ func buildMyInfo(screenName state.DisplayScreenName, webState, buddyIcon, moodIc
 	}
 }
 
+// requestScheme returns the scheme the client reached the server with. It
+// trusts X-Forwarded-Proto only on listeners set to client_addr=x_forwarded_for.
 func requestScheme(r *http.Request) string {
 	if r.TLS != nil {
 		return "https"
 	}
-	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-		return proto
+	if isForwarded(r.Context()) {
+		if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
+			return proto
+		}
 	}
 	return "http"
 }

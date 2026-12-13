@@ -20,14 +20,44 @@ var (
 	errNoBOSListeners = errors.New("at least one BOS listener is required")
 )
 
-// Custom error types for URI-related errors
+// listenerVar is a listener URI variable and the entry format it accepts.
+type listenerVar struct {
+	Name   string
+	Format string
+}
+
+var (
+	bosListenersVar = listenerVar{
+		Name:   "OSCAR_LISTENERS",
+		Format: "NAME://HOST:PORT[?client_addr=proxy_protocol] (e.g., LOCAL://0.0.0.0:5190)",
+	}
+	bosListenersSSLVar = listenerVar{
+		Name:   "OSCAR_LISTENERS_SSL",
+		Format: "NAME://HOST:PORT[?client_addr=proxy_protocol] (e.g., LOCAL://0.0.0.0:5191?client_addr=proxy_protocol)",
+	}
+	bosAdvertisedPlainVar = listenerVar{
+		Name:   "OSCAR_ADVERTISED_LISTENERS_PLAIN",
+		Format: "NAME://HOST:PORT (e.g., LOCAL://127.0.0.1:5190)",
+	}
+	bosAdvertisedSSLVar = listenerVar{
+		Name:   "OSCAR_ADVERTISED_LISTENERS_SSL",
+		Format: "NAME://HOST:PORT (e.g., LOCAL://127.0.0.1:5193)",
+	}
+	kerberosListenersVar = listenerVar{
+		Name:   "KERBEROS_LISTENERS",
+		Format: "NAME://HOST:PORT[?client_addr=x_forwarded_for] (e.g., LOCAL://0.0.0.0:1088)",
+	}
+)
+
+// uriFormatError reports an invalid entry in a listener URI variable.
 type uriFormatError struct {
+	Var listenerVar
 	URI string
 	Err error
 }
 
 func (e uriFormatError) Error() string {
-	return fmt.Sprintf("invalid listener URI %q: %v. Valid format: SCHEME://HOST:PORT (e.g., LOCAL://0.0.0.0:5190)", e.URI, e.Err)
+	return fmt.Sprintf("invalid %s entry %q: %v. Valid format: %s", e.Var.Name, e.URI, e.Err, e.Var.Format)
 }
 
 type Build struct {
@@ -95,6 +125,13 @@ type ListenerGroup struct {
 	BOSAdvertisedHostPlain string
 	BOSAdvertisedHostSSL   string
 	KerberosListenAddress  string
+	// BOSListenProxyProtocol and BOSListenProxyProtocolSSL report that the
+	// matching listener takes the client address from a PROXY protocol header;
+	// KerberosForwardedFor, that the Kerberos listener takes it from
+	// X-Forwarded-For. Otherwise the TCP connection's address is used.
+	BOSListenProxyProtocol    bool
+	BOSListenProxyProtocolSSL bool
+	KerberosForwardedFor      bool
 }
 
 // HasSSL reports whether clients can reach this group over SSL. Config
@@ -105,7 +142,7 @@ func (g ListenerGroup) HasSSL() bool {
 
 // PlainEndpoint returns the group's plaintext BOS socket.
 func (g ListenerGroup) PlainEndpoint() Endpoint {
-	return Endpoint{Group: g, ListenAddress: g.BOSListenAddress}
+	return Endpoint{Group: g, ListenAddress: g.BOSListenAddress, ProxyProtocol: g.BOSListenProxyProtocol}
 }
 
 // SSLEndpoint returns the socket that receives decrypted traffic from the
@@ -114,7 +151,7 @@ func (g ListenerGroup) SSLEndpoint() (ep Endpoint, ok bool) {
 	if !g.HasSSL() {
 		return Endpoint{}, false
 	}
-	return Endpoint{Group: g, ListenAddress: g.BOSListenAddressSSL, IsSSL: true}, true
+	return Endpoint{Group: g, ListenAddress: g.BOSListenAddressSSL, IsSSL: true, ProxyProtocol: g.BOSListenProxyProtocolSSL}, true
 }
 
 // Endpoints returns every BOS socket the group binds.
@@ -127,11 +164,22 @@ func (g ListenerGroup) Endpoints() []Endpoint {
 }
 
 // Endpoint is a single BOS socket. IsSSL means traffic arrives from an SSL
-// terminator, so clients that connect here stay on the SSL path.
+// terminator, so clients that connect here stay on the SSL path. ProxyProtocol
+// means each connection starts with a PROXY protocol header carrying the client
+// address.
 type Endpoint struct {
 	Group         ListenerGroup
 	ListenAddress string
 	IsSSL         bool
+	ProxyProtocol bool
+}
+
+// ListenerVar returns the variable that configures the endpoint's listener.
+func (e Endpoint) ListenerVar() string {
+	if e.IsSSL {
+		return bosListenersSSLVar.Name
+	}
+	return bosListenersVar.Name
 }
 
 // AdvertisedHost returns the BOS host clients on this endpoint reconnect to.
@@ -145,15 +193,15 @@ func (e Endpoint) AdvertisedHost() string {
 //go:generate go run ../cmd/config_generator unix settings.env basic
 //go:generate go run ../cmd/config_generator unix ssl/settings.env ssl
 type Config struct {
-	BOSListeners            []string `envconfig:"OSCAR_LISTENERS" required:"true" basic:"LOCAL://0.0.0.0:5190" ssl:"LOCAL://0.0.0.0:5190" description:"Network listeners for core OSCAR services. For multi-homed servers, allows users to connect from multiple networks. For example, you can allow both LAN and Internet clients to connect to the same server using different connection settings.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- Listener names and ports must be unique\n\t- Listener names are user-defined\n\t- Each listener needs a listener in OSCAR_ADVERTISED_LISTENERS_PLAIN\n\nExamples:\n\t// Listen on all interfaces\n\tLAN://0.0.0.0:5190\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:5190,LAN://192.168.1.10:5191"`
+	BOSListeners            []string `envconfig:"OSCAR_LISTENERS" required:"true" basic:"LOCAL://0.0.0.0:5190" ssl:"LOCAL://0.0.0.0:5190" description:"Network listeners for core OSCAR services. For multi-homed servers, allows users to connect from multiple networks. For example, you can allow both LAN and Internet clients to connect to the same server using different connection settings.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- Listener names and ports must be unique\n\t- Listener names are user-defined\n\t- Each listener needs a listener in OSCAR_ADVERTISED_LISTENERS_PLAIN\n\t- Append ?client_addr=proxy_protocol if nginx sends PROXY protocol headers to this listener (proxy_protocol on). The server needs it to see the client's IP address.\n\nExamples:\n\t// Listen on all interfaces\n\tLAN://0.0.0.0:5190\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:5190,LAN://192.168.1.10:5191\n\t// Behind a proxy that sends PROXY protocol headers\n\tLAN://0.0.0.0:5190?client_addr=proxy_protocol"`
 	BOSAdvertisedHostsPlain []string `envconfig:"OSCAR_ADVERTISED_LISTENERS_PLAIN" required:"true" basic:"LOCAL://127.0.0.1:5190" ssl:"LOCAL://ras.dev:5190" description:"Hostnames published by the server that clients connect to for accessing various OSCAR services. These hostnames are NOT the bind addresses. For multi-homed use servers, allows clients to connect using separate hostnames per network.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- Each listener config must correspond to a config in OSCAR_LISTENERS\n\t- Clients MUST be able to connect to these hostnames\n\nExamples:\n\t// Local LAN config, server behind NAT\n\tLAN://192.168.1.10:5190\n\t// Separate Internet and LAN config\n\tWAN://aim.example.com:5190,LAN://192.168.1.10:5191"`
-	BOSListenersSSL         []string `envconfig:"OSCAR_LISTENERS_SSL" required:"false" basic:"" ssl:"LOCAL://0.0.0.0:5191" description:"Network listeners for core OSCAR services that receive decrypted traffic from an SSL terminator such as nginx. Clients that connect through these listeners are redirected to the hostnames in OSCAR_ADVERTISED_LISTENERS_SSL, keeping them on the SSL path for the rest of the session. The terminator must start each connection with a PROXY protocol (v1 or v2) header carrying the client address; connections without one are rejected.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- Listener names and ports must be unique\n\t- Each listener needs a listener in OSCAR_LISTENERS and OSCAR_ADVERTISED_LISTENERS_SSL\n\t- A listener without a matching OSCAR_ADVERTISED_LISTENERS_SSL entry is not started\n\nExamples:\n\t// Listen on all interfaces\n\tLAN://0.0.0.0:5191\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:5191,LAN://192.168.1.10:5192"`
+	BOSListenersSSL         []string `envconfig:"OSCAR_LISTENERS_SSL" required:"false" basic:"" ssl:"LOCAL://0.0.0.0:5191?client_addr=proxy_protocol" description:"Network listeners for core OSCAR services that receive decrypted traffic from an SSL terminator such as nginx. Clients that connect through these listeners are redirected to the hostnames in OSCAR_ADVERTISED_LISTENERS_SSL, keeping them on the SSL path for the rest of the session.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- Listener names and ports must be unique\n\t- Each listener needs a listener in OSCAR_LISTENERS and OSCAR_ADVERTISED_LISTENERS_SSL\n\t- A listener without a matching OSCAR_ADVERTISED_LISTENERS_SSL entry is not started\n\t- Supports ?client_addr=proxy_protocol, as described in OSCAR_LISTENERS. The bundled nginx config sends PROXY protocol headers, so its listeners need it\n\nExamples:\n\t// Behind the bundled nginx config, on all interfaces\n\tLAN://0.0.0.0:5191?client_addr=proxy_protocol\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:5191?client_addr=proxy_protocol,LAN://192.168.1.10:5192?client_addr=proxy_protocol"`
 	BOSAdvertisedHostsSSL   []string `envconfig:"OSCAR_ADVERTISED_LISTENERS_SSL" required:"false" basic:"" ssl:"LOCAL://ras.dev:5193" description:"Same as OSCAR_ADVERTISED_LISTENERS_PLAIN, except the hostname is for the server that terminates SSL. Each listener defined here must have a matching listener in OSCAR_LISTENERS_SSL for the terminator to forward decrypted traffic to."`
-	KerberosListeners       []string `envconfig:"KERBEROS_LISTENERS" required:"false" basic:"" ssl:"LOCAL://0.0.0.0:1088" description:"Network listeners for Kerberos authentication. See OSCAR_LISTENERS doc for more details.\n\nExamples:\n\t// Listen on all interfaces\n\tLAN://0.0.0.0:1088\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:1088,LAN://192.168.1.10:1087"`
+	KerberosListeners       []string `envconfig:"KERBEROS_LISTENERS" required:"false" basic:"" ssl:"LOCAL://0.0.0.0:1088?client_addr=x_forwarded_for" description:"Network listeners for Kerberos authentication.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- A listener starts only if its name matches a listener in OSCAR_LISTENERS_SSL\n\nAppend ?client_addr=x_forwarded_for if nginx proxies Kerberos requests to this listener. The server needs it to see the client's IP address.\n\nExamples:\n\t// Listen on all interfaces\n\tLAN://0.0.0.0:1088\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:1088,LAN://192.168.1.10:1087"`
 	TOCListeners            []string `envconfig:"TOC_LISTENERS" required:"true" basic:"0.0.0.0:9898" ssl:"0.0.0.0:9898" description:"Network listeners for TOC protocol service.\n\nFormat: Comma-separated list of hostname:port pairs.\n\nExamples:\n\t// All interfaces\n\t0.0.0.0:9898\n\t// Multiple listeners\n\t0.0.0.0:9898,192.168.1.10:9899"`
 	APIListener             string   `envconfig:"API_LISTENER" required:"true" basic:"127.0.0.1:8080" ssl:"127.0.0.1:8080" description:"Network listener for management API binds to. Only 1 listener can be specified. (Default 127.0.0.1 restricts to same machine only)."`
 	WebAPIEnabled           bool     `envconfig:"WEBAPI_ENABLED" required:"false" default:"true" basic:"true" ssl:"true" description:"Enable the WebAPI, which serves web-based AIM clients such as AIM Express. When enabled, the server listens on WEBAPI_LISTENERS."`
-	WebAPIListeners         []string `envconfig:"WEBAPI_LISTENERS" required:"false" basic:"0.0.0.0:8081" ssl:"0.0.0.0:8081" description:"Network listeners for WebAPI.\n\nFormat: Comma-separated list of hostname:port pairs.\n\nExamples:\n\t// All interfaces\n\t0.0.0.0:8081\n\t// Multiple listeners\n\t0.0.0.0:8081,192.168.1.10:8082"`
+	WebAPIListeners         []string `envconfig:"WEBAPI_LISTENERS" required:"false" basic:"0.0.0.0:8081" ssl:"0.0.0.0:8081?client_addr=x_forwarded_for" description:"Network listeners for WebAPI.\n\nFormat: Comma-separated list of hostname:port pairs. Append ?client_addr=x_forwarded_for if nginx proxies Web API requests to this listener. The server needs it to see the client's IP address and whether the client connected over HTTPS.\n\nExamples:\n\t// All interfaces\n\t0.0.0.0:8081\n\t// Multiple listeners\n\t0.0.0.0:8081,192.168.1.10:8082"`
 	WebAPIAllowedOrigins    []string `envconfig:"WEBAPI_ALLOWED_ORIGINS" required:"false" basic:"http://localhost:*" ssl:"http://localhost:*" description:"Origins allowed to call the WebAPI from a browser (CORS). A browser blocks a cross-origin response whose origin is not listed here, so the client serving the web app must appear in this list.\n\nFormat:\n\t- Comma-separated list of [SCHEME]://[HOSTNAME]:[PORT]\n\t- An origin is the scheme, host and port together: a client served from another port needs its own entry\n\t- Omit the port when it is the scheme default, the way a browser writes it: https://aim.example.com, not https://aim.example.com:443\n\t- No trailing slash, path, query or fragment\n\t- An entry may contain one wildcard (*) standing in for 0 or more characters, in the host or the port: https://*.example.com, http://localhost:* . Only one wildcard per entry, the scheme cannot be wildcarded, and matching one costs a little more per request\n\t- A lone * allows any origin, which is also what an unset or empty value means\n\nExamples:\n\t// Single origin\n\thttps://ras.dev\n\t// Web app on a separate port, plus the API host itself\n\thttp://localhost:8000,https://ras.dev\n\t// Any origin (development only)\n\t*"`
 
 	DBPath                 string `envconfig:"DB_PATH" required:"true" basic:"oscar.sqlite" ssl:"oscar.sqlite" description:"The path to the SQLite database file. The file and DB schema are auto-created if they doesn't exist."`
@@ -223,9 +271,87 @@ func (c *ICQLegacyConfig) DirectConnectionEnabled(version int) bool {
 	return false
 }
 
+// WebAPIListener is a Web API socket. ForwardedFor means the client address
+// and scheme come from the X-Forwarded-For and X-Forwarded-Proto headers.
+type WebAPIListener struct {
+	Address      string
+	ForwardedFor bool
+}
+
+// ParseWebAPIListeners parses WEBAPI_LISTENERS: HOST:PORT entries, each with an
+// optional ?client_addr=x_forwarded_for parameter. Every entry is bound as
+// given, and an empty address binds :80 on all interfaces, so empty entries are
+// rejected.
+func (c *Config) ParseWebAPIListeners() ([]WebAPIListener, error) {
+	const validFormat = "Valid format: HOST:PORT[?client_addr=x_forwarded_for] (e.g., 0.0.0.0:8081)"
+
+	listeners := make([]WebAPIListener, 0, len(c.WebAPIListeners))
+	for _, entry := range c.WebAPIListeners {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			return nil, fmt.Errorf("invalid web API listeners %q: empty entry. Remove the trailing or doubled comma from WEBAPI_LISTENERS", strings.Join(c.WebAPIListeners, ","))
+		}
+
+		addr, rawQuery, _ := strings.Cut(entry, "?")
+		addr = strings.TrimSpace(addr)
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid WEBAPI_LISTENERS entry %q: %v. %s", entry, err, validFormat)
+		}
+		if host == "" {
+			return nil, fmt.Errorf("invalid WEBAPI_LISTENERS entry %q: missing host. %s", entry, validFormat)
+		}
+		if port == "" {
+			return nil, fmt.Errorf("invalid WEBAPI_LISTENERS entry %q: missing port. %s", entry, validFormat)
+		}
+		if _, err := net.LookupPort("tcp", port); err != nil {
+			return nil, fmt.Errorf("invalid WEBAPI_LISTENERS entry %q: invalid port %q. %s", entry, port, validFormat)
+		}
+
+		forwardedFor, err := clientAddrParam(rawQuery, clientAddrForwardedFor)
+		if err != nil {
+			return nil, fmt.Errorf("invalid WEBAPI_LISTENERS entry %q: %v. %s", entry, err, validFormat)
+		}
+
+		listeners = append(listeners, WebAPIListener{Address: addr, ForwardedFor: forwardedFor})
+	}
+	return listeners, nil
+}
+
+// Sources a listener's ?client_addr= parameter can name for the client address.
+// Without the parameter, the TCP connection's address is used.
+const (
+	clientAddrProxyProtocol = "proxy_protocol"
+	clientAddrForwardedFor  = "x_forwarded_for"
+)
+
+// clientAddrParam reports whether a listener's query string sets
+// client_addr=<source>, the only parameter a listener accepts and the only
+// source its kind of listener supports.
+func clientAddrParam(rawQuery string, source string) (bool, error) {
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return false, err
+	}
+	for key := range q {
+		if key != "client_addr" {
+			return false, fmt.Errorf("unknown parameter %q", key)
+		}
+	}
+	switch values := q["client_addr"]; {
+	case len(values) == 0:
+		return false, nil
+	case len(values) > 1:
+		return false, errors.New("client_addr is set more than once")
+	case values[0] != source:
+		return false, fmt.Errorf("client_addr must be %q on this listener, got %q", source, values[0])
+	}
+	return true, nil
+}
+
 func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 	// Helper function to parse and validate a single URI
-	parseURI := func(uriStr string) (*url.URL, error) {
+	parseURI := func(v listenerVar, uriStr string) (*url.URL, error) {
 		uriStr = strings.TrimSpace(uriStr)
 		if uriStr == "" {
 			return nil, nil
@@ -233,25 +359,39 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 
 		u, err := url.Parse(uriStr)
 		if err != nil {
-			return nil, uriFormatError{URI: uriStr, Err: err}
+			return nil, uriFormatError{Var: v, URI: uriStr, Err: err}
 		}
 		switch {
 		case u.Scheme == "":
-			return nil, uriFormatError{URI: uriStr, Err: errors.New("missing scheme")}
+			return nil, uriFormatError{Var: v, URI: uriStr, Err: errors.New("missing scheme")}
 		case u.Hostname() == "":
-			return nil, uriFormatError{URI: uriStr, Err: errors.New("missing host")}
+			return nil, uriFormatError{Var: v, URI: uriStr, Err: errors.New("missing host")}
 		case u.Port() == "":
-			return nil, uriFormatError{URI: uriStr, Err: errors.New("missing port")}
+			return nil, uriFormatError{Var: v, URI: uriStr, Err: errors.New("missing port")}
+		case u.User != nil:
+			return nil, uriFormatError{Var: v, URI: uriStr, Err: errors.New("unexpected user info")}
+		case u.Path != "" && u.Path != "/":
+			return nil, uriFormatError{Var: v, URI: uriStr, Err: fmt.Errorf("unexpected path %q", u.Path)}
+		case u.Fragment != "" || strings.Contains(uriStr, "#"):
+			return nil, uriFormatError{Var: v, URI: uriStr, Err: errors.New("unexpected #; parameters follow ?")}
 		}
 
 		return u, nil
+	}
+
+	// noParams rejects query parameters on an advertised address.
+	noParams := func(v listenerVar, uriStr string, u *url.URL) error {
+		if u.RawQuery != "" {
+			return uriFormatError{Var: v, URI: uriStr, Err: errors.New("advertised addresses take no parameters")}
+		}
+		return nil
 	}
 
 	m := make(map[string]*ListenerGroup)
 
 	// Parse BOS listeners
 	for _, uriStr := range c.BOSListeners {
-		u, err := parseURI(uriStr)
+		u, err := parseURI(bosListenersVar, uriStr)
 		if err != nil {
 			return nil, err
 		}
@@ -265,12 +405,17 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 		if m[u.Scheme].BOSListenAddress != "" {
 			return nil, errDuplicateListener
 		}
+		proxyProtocol, err := clientAddrParam(u.RawQuery, clientAddrProxyProtocol)
+		if err != nil {
+			return nil, uriFormatError{Var: bosListenersVar, URI: uriStr, Err: err}
+		}
 		m[u.Scheme].BOSListenAddress = net.JoinHostPort(u.Hostname(), u.Port())
+		m[u.Scheme].BOSListenProxyProtocol = proxyProtocol
 	}
 
 	// Parse SSL BOS listeners
 	for _, uriStr := range c.BOSListenersSSL {
-		u, err := parseURI(uriStr)
+		u, err := parseURI(bosListenersSSLVar, uriStr)
 		if err != nil {
 			return nil, err
 		}
@@ -284,12 +429,17 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 		if m[u.Scheme].BOSListenAddressSSL != "" {
 			return nil, errDuplicateListener
 		}
+		proxyProtocol, err := clientAddrParam(u.RawQuery, clientAddrProxyProtocol)
+		if err != nil {
+			return nil, uriFormatError{Var: bosListenersSSLVar, URI: uriStr, Err: err}
+		}
 		m[u.Scheme].BOSListenAddressSSL = net.JoinHostPort(u.Hostname(), u.Port())
+		m[u.Scheme].BOSListenProxyProtocolSSL = proxyProtocol
 	}
 
 	// Parse plaintext BOS advertised listeners
 	for _, uriStr := range c.BOSAdvertisedHostsPlain {
-		u, err := parseURI(uriStr)
+		u, err := parseURI(bosAdvertisedPlainVar, uriStr)
 		if err != nil {
 			return nil, err
 		}
@@ -299,6 +449,9 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 
 		if _, ok := m[u.Scheme]; !ok {
 			m[u.Scheme] = &ListenerGroup{}
+		}
+		if err := noParams(bosAdvertisedPlainVar, uriStr, u); err != nil {
+			return nil, err
 		}
 		if m[u.Scheme].BOSAdvertisedHostPlain != "" {
 			return nil, errDuplicateListener
@@ -308,7 +461,7 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 
 	// Parse SSL BOS advertised listeners
 	for _, uriStr := range c.BOSAdvertisedHostsSSL {
-		u, err := parseURI(uriStr)
+		u, err := parseURI(bosAdvertisedSSLVar, uriStr)
 		if err != nil {
 			return nil, err
 		}
@@ -319,6 +472,9 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 		if _, ok := m[u.Scheme]; !ok {
 			m[u.Scheme] = &ListenerGroup{}
 		}
+		if err := noParams(bosAdvertisedSSLVar, uriStr, u); err != nil {
+			return nil, err
+		}
 		if m[u.Scheme].BOSAdvertisedHostSSL != "" {
 			return nil, errDuplicateListener
 		}
@@ -327,7 +483,7 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 
 	// Parse Kerberos listeners
 	for _, uriStr := range c.KerberosListeners {
-		u, err := parseURI(uriStr)
+		u, err := parseURI(kerberosListenersVar, uriStr)
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +497,12 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 		if m[u.Scheme].KerberosListenAddress != "" {
 			return nil, errDuplicateListener
 		}
+		forwardedFor, err := clientAddrParam(u.RawQuery, clientAddrForwardedFor)
+		if err != nil {
+			return nil, uriFormatError{Var: kerberosListenersVar, URI: uriStr, Err: err}
+		}
 		m[u.Scheme].KerberosListenAddress = net.JoinHostPort(u.Hostname(), u.Port())
+		m[u.Scheme].KerberosForwardedFor = forwardedFor
 	}
 
 	ret := make([]ListenerGroup, 0, len(m))
@@ -353,7 +514,7 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 		case v.BOSListenAddress == "":
 			return nil, fmt.Errorf("missing BOS listen address for listener `%s://`", k)
 		case v.HasSSL() && v.BOSListenAddressSSL == "":
-			return nil, fmt.Errorf("missing SSL BOS listen address for listener `%s://`. OSCAR_ADVERTISED_LISTENERS_SSL defines this listener, so OSCAR_LISTENERS_SSL needs a matching entry for the SSL terminator (e.g. OSCAR_LISTENERS_SSL=%s://0.0.0.0:5191)", k, strings.ToUpper(k))
+			return nil, fmt.Errorf("missing SSL BOS listen address for listener `%s://`. OSCAR_ADVERTISED_LISTENERS_SSL defines this listener, so OSCAR_LISTENERS_SSL needs a matching entry for the SSL terminator (e.g. OSCAR_LISTENERS_SSL=%s://0.0.0.0:5191?client_addr=proxy_protocol)", k, strings.ToUpper(k))
 		}
 		v.Name = k
 		ret = append(ret, *v)
@@ -471,26 +632,8 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("invalid API listener %q: missing port. Valid format: HOST:PORT (e.g., 127.0.0.1:8080)", c.APIListener)
 	}
 
-	// Validate WebAPIListeners (format: hostname:port pairs, no scheme). Every
-	// entry is bound as given, and an empty address binds :80 on all interfaces.
-	for _, listener := range c.WebAPIListeners {
-		listener = strings.TrimSpace(listener)
-		if listener == "" {
-			return fmt.Errorf("invalid web API listeners %q: empty entry. Remove the trailing or doubled comma from WEBAPI_LISTENERS", strings.Join(c.WebAPIListeners, ","))
-		}
-
-		host, port, err := net.SplitHostPort(listener)
-		if err != nil {
-			return fmt.Errorf("invalid web API listener %q: %v. Valid format: HOST:PORT (e.g., 0.0.0.0:8081)", listener, err)
-		}
-
-		if host == "" {
-			return fmt.Errorf("invalid web API listener %q: missing host. Valid format: HOST:PORT (e.g., 0.0.0.0:8081)", listener)
-		}
-
-		if port == "" {
-			return fmt.Errorf("invalid web API listener %q: missing port. Valid format: HOST:PORT (e.g., 0.0.0.0:8081)", listener)
-		}
+	if _, err := c.ParseWebAPIListeners(); err != nil {
+		return err
 	}
 
 	// Validate WebAPIAllowedOrigins (format: scheme://host[:port], or * for any).

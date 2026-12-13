@@ -49,7 +49,6 @@ services:
       - "5190:5190"
       - "8080:8080"
       - "9898:9898"
-      - "1088:1088"
       - "4000:4000/udp"
     env_file:
       - ./config/ssl/settings.env

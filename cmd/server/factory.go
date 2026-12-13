@@ -45,6 +45,7 @@ type Container struct {
 	sqLiteUserStore        *state.SQLiteUserStore
 	webAPISessionManager   *webapi.SessionManager
 	Listeners              []config.ListenerGroup
+	webAPIListeners        []config.WebAPIListener
 	feedbagSvc             *foodgroup.FeedbagService
 	icqService             *foodgroup.ICQService
 }
@@ -69,6 +70,11 @@ func MakeCommonDeps() (Container, error) {
 	c.Listeners, err = c.cfg.ParseListenersCfg()
 	if err != nil {
 		return c, fmt.Errorf("unable to parse listener config: %s", err.Error())
+	}
+
+	c.webAPIListeners, err = c.cfg.ParseWebAPIListeners()
+	if err != nil {
+		return c, fmt.Errorf("unable to parse web API listener config: %s", err.Error())
 	}
 
 	c.legacyCharset, err = c.cfg.ParseICBMLegacyCharset()
@@ -570,7 +576,7 @@ func WebAPI(deps Container) *webapi.Server {
 		AllowedOrigins:     deps.cfg.WebAPIAllowedOrigins,
 	}
 
-	return webapi.NewServer(deps.cfg.WebAPIListeners, logger, handler, deps.webAPISessionManager)
+	return webapi.NewServer(deps.webAPIListeners, logger, handler, deps.webAPISessionManager)
 }
 
 // ICQLegacy creates a legacy ICQ server for v2-v5 protocols.

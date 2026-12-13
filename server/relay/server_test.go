@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"io"
@@ -312,4 +313,27 @@ func TestServer_serve_evenFileWrites(t *testing.T) {
 	require.NoError(t, err)
 	expectBytes(t, recipient, "odd") // the last byte gets through once the wait ends
 	exchange(t, sender, recipient)
+}
+
+// bufferedTestConn stands in for a connection the OSCAR server routes to the
+// relay, which already reads through a buffer.
+type bufferedTestConn struct {
+	net.Conn
+	br *bufio.Reader
+}
+
+func (c bufferedTestConn) BufferedReader() *bufio.Reader { return c.br }
+
+func TestNewPeerConn(t *testing.T) {
+	serverEnd, clientEnd := net.Pipe()
+	defer func() { _ = serverEnd.Close() }()
+	defer func() { _ = clientEnd.Close() }()
+
+	t.Run("reuses the buffer of a routed connection", func(t *testing.T) {
+		br := bufio.NewReader(serverEnd)
+		assert.Same(t, br, newPeerConn(bufferedTestConn{Conn: serverEnd, br: br}).r)
+	})
+	t.Run("adds a buffer to a connection from its own listener", func(t *testing.T) {
+		assert.NotNil(t, newPeerConn(serverEnd).r)
+	})
 }

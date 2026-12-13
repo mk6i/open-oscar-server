@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -318,6 +319,112 @@ func TestNewKerberosServer_ServesSSLGroupsOnly(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.wantAddrs, haveAddrs)
+		})
+	}
+}
+
+func TestForwardedFor(t *testing.T) {
+	tests := []struct {
+		name       string
+		header     []string
+		wantStatus int
+		wantRemote string
+	}{
+		{
+			name:       "single entry is the client address",
+			header:     []string{"203.0.113.7"},
+			wantStatus: http.StatusOK,
+			wantRemote: "203.0.113.7:0",
+		},
+		{
+			name:       "entries a client sent ahead of the proxy's are ignored",
+			header:     []string{"198.51.100.1, 203.0.113.7"},
+			wantStatus: http.StatusOK,
+			wantRemote: "203.0.113.7:0",
+		},
+		{
+			name:       "last entry of the last header line wins",
+			header:     []string{"198.51.100.1", "198.51.100.2, 203.0.113.7"},
+			wantStatus: http.StatusOK,
+			wantRemote: "203.0.113.7:0",
+		},
+		{
+			name:       "IPv6 client",
+			header:     []string{"2001:db8::7"},
+			wantStatus: http.StatusOK,
+			wantRemote: "[2001:db8::7]:0",
+		},
+		{
+			name:       "IPv4-mapped IPv6 client is reported as IPv4",
+			header:     []string{"::ffff:203.0.113.7"},
+			wantStatus: http.StatusOK,
+			wantRemote: "203.0.113.7:0",
+		},
+		{
+			name:       "missing header is rejected",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "invalid entry is rejected",
+			header:     []string{"203.0.113.7, unknown"},
+			wantStatus: http.StatusBadRequest,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotRemote string
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotRemote = r.RemoteAddr
+			})
+
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			req.RemoteAddr = "172.18.0.3:40000"
+			for _, v := range tt.header {
+				req.Header.Add("X-Forwarded-For", v)
+			}
+			rec := httptest.NewRecorder()
+			logs := &bytes.Buffer{}
+			forwardedFor(next, slog.New(slog.NewTextHandler(logs, nil))).ServeHTTP(rec, req)
+
+			assert.Equal(t, tt.wantStatus, rec.Code)
+			if tt.wantStatus == http.StatusBadRequest {
+				assert.Contains(t, logs.String(), "level=WARN")
+				assert.Contains(t, logs.String(), "remove ?client_addr=x_forwarded_for from its KERBEROS_LISTENERS entry")
+			}
+			assert.Equal(t, tt.wantRemote, gotRemote)
+			// the caller's request is left as it was
+			assert.Equal(t, "172.18.0.3:40000", req.RemoteAddr)
+		})
+	}
+}
+
+func TestNewKerberosServer_ForwardedForListener(t *testing.T) {
+	tests := []struct {
+		name         string
+		forwardedFor bool
+		wantRejected bool
+	}{
+		{name: "x_forwarded_for listener rejects a request without X-Forwarded-For", forwardedFor: true, wantRejected: true},
+		{name: "listener without client_addr does not look for X-Forwarded-For", forwardedFor: false, wantRejected: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := NewKerberosServer([]config.ListenerGroup{
+				{
+					KerberosListenAddress: "127.0.0.1:1088",
+					BOSAdvertisedHostSSL:  "localhost:5193",
+					KerberosForwardedFor:  tt.forwardedFor,
+				},
+			}, slog.Default(), newMockAuthService(t))
+
+			rec := httptest.NewRecorder()
+			srv.servers[0].Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+
+			// forwardedFor answers "bad request"; postHandler fails the empty
+			// body with a message of its own
+			assert.Equal(t, tt.wantRejected, rec.Body.String() == "bad request\n")
 		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ func allowAnyOrigin(opts cors.Options) cors.Options {
 	return opts
 }
 
-func NewServer(listeners []string, logger *slog.Logger, handler Handler, sessionManager *SessionManager) *Server {
+func NewServer(listeners []config.WebAPIListener, logger *slog.Logger, handler Handler, sessionManager *SessionManager) *Server {
 	servers := make([]*http.Server, 0, len(listeners))
 
 	authMiddleware := NewAuthMiddleware(logger)
@@ -185,9 +186,14 @@ func NewServer(listeners []string, logger *slog.Logger, handler Handler, session
 			SendError(w, r, http.StatusNotFound, "not found")
 		})
 
+		h := RequestLogger(logger, corsHandler.Handler(mux))
+		if l.ForwardedFor {
+			h = forwardedFor(h, logger)
+		}
+
 		servers = append(servers, &http.Server{
-			Addr:    l,
-			Handler: RequestLogger(logger, corsHandler.Handler(mux)),
+			Addr:    l.Address,
+			Handler: h,
 		})
 	}
 
@@ -354,6 +360,50 @@ type Handler struct {
 func (h Handler) GetHelloWorldHandler(w http.ResponseWriter, r *http.Request) {
 	h.Logger.Info("webapi root GET", "remote", r.RemoteAddr, "host", r.Host, "path", r.URL.Path)
 	SendOK(w, r, nil, h.Logger)
+}
+
+// forwardedRequestKey marks a request's context when its listener trusts the
+// proxy's forwarding headers, so its X-Forwarded-Proto header can be trusted.
+type forwardedRequestKey struct{}
+
+// isForwarded reports whether the request's listener trusts the proxy's
+// forwarding headers.
+func isForwarded(ctx context.Context) bool {
+	forwarded, _ := ctx.Value(forwardedRequestKey{}).(bool)
+	return forwarded
+}
+
+// forwardedFor serves requests that a proxy forwards, with RemoteAddr set to
+// the last X-Forwarded-For entry: the client address the proxy appended. Its
+// port is 0, since the header carries none. Requests without a valid entry are
+// rejected.
+func forwardedFor(next http.Handler, logger *slog.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		addr, err := lastForwardedFor(r.Header)
+		if err != nil {
+			logger.WarnContext(r.Context(), "rejected a request without a valid X-Forwarded-For entry. If the proxy in front of this listener doesn't set one, remove ?client_addr=x_forwarded_for from its WEBAPI_LISTENERS entry", "remote_addr", r.RemoteAddr, "err", err.Error())
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		forwarded := r.WithContext(context.WithValue(r.Context(), forwardedRequestKey{}, true))
+		forwarded.RemoteAddr = netip.AddrPortFrom(addr, 0).String()
+		next.ServeHTTP(w, forwarded)
+	})
+}
+
+// lastForwardedFor returns the last address in the X-Forwarded-For headers.
+func lastForwardedFor(h http.Header) (netip.Addr, error) {
+	values := h.Values("X-Forwarded-For")
+	if len(values) == 0 {
+		return netip.Addr{}, errors.New("missing X-Forwarded-For header")
+	}
+	entries := strings.Split(values[len(values)-1], ",")
+	last := strings.TrimSpace(entries[len(entries)-1])
+	addr, err := netip.ParseAddr(last)
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("invalid X-Forwarded-For entry %q: %w", last, err)
+	}
+	return addr.Unmap(), nil
 }
 
 // corsOptions maps the configured origin allowlist onto rs/cors.

@@ -8,6 +8,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"strings"
 
 	"golang.org/x/sync/errgroup"
 
@@ -38,9 +40,14 @@ func NewKerberosServer(groups []config.ListenerGroup, logger *slog.Logger, authS
 			postHandler(writer, request, authService, logger, endpoint)
 		})
 
+		var handler http.Handler = mux
+		if group.KerberosForwardedFor {
+			handler = forwardedFor(mux, logger)
+		}
+
 		servers = append(servers, &http.Server{
 			Addr:    group.KerberosListenAddress,
-			Handler: mux,
+			Handler: handler,
 		})
 	}
 
@@ -89,6 +96,39 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		s.logger.Info("shutdown complete")
 	}
 	return nil
+}
+
+// forwardedFor serves requests that a proxy forwards, with RemoteAddr set to
+// the last X-Forwarded-For entry: the client address the proxy appended. Its
+// port is 0, since the header carries none. Requests without a valid entry are
+// rejected.
+func forwardedFor(next http.Handler, logger *slog.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		addr, err := lastForwardedFor(r.Header)
+		if err != nil {
+			logger.WarnContext(r.Context(), "rejected a request without a valid X-Forwarded-For entry. If the proxy in front of this listener doesn't set one, remove ?client_addr=x_forwarded_for from its KERBEROS_LISTENERS entry", "remote_addr", r.RemoteAddr, "err", err.Error())
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		forwarded := *r
+		forwarded.RemoteAddr = netip.AddrPortFrom(addr, 0).String()
+		next.ServeHTTP(w, &forwarded)
+	})
+}
+
+// lastForwardedFor returns the last address in the X-Forwarded-For headers.
+func lastForwardedFor(h http.Header) (netip.Addr, error) {
+	values := h.Values("X-Forwarded-For")
+	if len(values) == 0 {
+		return netip.Addr{}, errors.New("missing X-Forwarded-For header")
+	}
+	entries := strings.Split(values[len(values)-1], ",")
+	last := strings.TrimSpace(entries[len(entries)-1])
+	addr, err := netip.ParseAddr(last)
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("invalid X-Forwarded-For entry %q: %w", last, err)
+	}
+	return addr.Unmap(), nil
 }
 
 // postHandler handles AIM-style Kerberos authentication for AIM 6.0+.

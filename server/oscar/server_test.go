@@ -51,17 +51,19 @@ func TestServer_ListenAndServeAndShutdown(t *testing.T) {
 
 	var msgWg sync.WaitGroup
 
-	// the second group terminates SSL, so it binds :15001 and :15002
+	// the second group terminates SSL, so it binds :15001 and :15002, and a
+	// proxy forwards to its SSL listener
 	groups := []config.ListenerGroup{
 		{
 			BOSListenAddress:       ":15000",
 			BOSAdvertisedHostPlain: "localhost",
 		},
 		{
-			BOSListenAddress:       ":15001",
-			BOSListenAddressSSL:    ":15002",
-			BOSAdvertisedHostPlain: "localhost",
-			BOSAdvertisedHostSSL:   "localhost",
+			BOSListenAddress:          ":15001",
+			BOSListenAddressSSL:       ":15002",
+			BOSAdvertisedHostPlain:    "localhost",
+			BOSAdvertisedHostSSL:      "localhost",
+			BOSListenProxyProtocolSSL: true,
 		},
 	}
 	var endpoints []config.Endpoint
@@ -138,7 +140,7 @@ func TestServer_ListenAndServeAndShutdown(t *testing.T) {
 		conn, err := net.Dial("tcp", "localhost"+endpoints[i].ListenAddress)
 		assert.NoError(t, err)
 
-		if endpoints[i].IsSSL {
+		if endpoints[i].ProxyProtocol {
 			_, err = conn.Write([]byte("PROXY TCP4 203.0.113.7 10.0.0.1 1234 5191\r\n"))
 			assert.NoError(t, err)
 		}
@@ -224,13 +226,14 @@ func TestReadProxyHeader(t *testing.T) {
 				_, _ = clientConn.Write(append(append([]byte{}, tt.header...), payload...))
 			}()
 
-			conn, err := readProxyHeader(fakeConn{Conn: serverConn, remote: peer})
+			conn := newBufferedConn(fakeConn{Conn: serverConn, remote: peer})
+			remote, err := readProxyHeader(conn)
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
 				return
 			}
 			assert.NoError(t, err)
-			assert.Equal(t, tt.wantRemote, conn.RemoteAddr().String())
+			assert.Equal(t, tt.wantRemote, remote.String())
 
 			// bytes after the header reach the connection's reader intact
 			got := make([]byte, len(payload))
@@ -244,10 +247,17 @@ func TestReadProxyHeader(t *testing.T) {
 func TestServer_handleConnection_ProxyHeader(t *testing.T) {
 	peer := &net.TCPAddr{IP: net.ParseIP("172.18.0.3"), Port: 40000}
 	header := []byte("PROXY TCP4 203.0.113.7 10.0.0.1 1234 5191\r\n")
-	sslEndpoint, _ := config.ListenerGroup{
+	group := config.ListenerGroup{
+		BOSListenAddress:     ":5190",
 		BOSListenAddressSSL:  ":5191",
 		BOSAdvertisedHostSSL: "localhost:5193",
-	}.SSLEndpoint()
+	}
+	proxiedGroup := group
+	proxiedGroup.BOSListenProxyProtocol = true
+	proxiedGroup.BOSListenProxyProtocolSSL = true
+
+	sslEndpoint, _ := group.SSLEndpoint()
+	proxiedSSLEndpoint, _ := proxiedGroup.SSLEndpoint()
 
 	tests := []struct {
 		name        string
@@ -258,22 +268,38 @@ func TestServer_handleConnection_ProxyHeader(t *testing.T) {
 		wantRead    string
 	}{
 		{
-			name:        "SSL endpoint serves the client address from the header",
-			endpoint:    sslEndpoint,
+			name:        "proxy_protocol SSL endpoint serves the client address from the header",
+			endpoint:    proxiedSSLEndpoint,
 			sent:        append(append([]byte{}, header...), "hello\n"...),
 			wantHandled: true,
 			wantRemote:  "203.0.113.7:1234",
 			wantRead:    "hello\n",
 		},
 		{
-			name:        "SSL endpoint drops a connection without a header",
-			endpoint:    sslEndpoint,
+			name:        "proxy_protocol plain endpoint serves the client address from the header",
+			endpoint:    proxiedGroup.PlainEndpoint(),
+			sent:        append(append([]byte{}, header...), "hello\n"...),
+			wantHandled: true,
+			wantRemote:  "203.0.113.7:1234",
+			wantRead:    "hello\n",
+		},
+		{
+			name:        "proxy_protocol endpoint drops a connection without a header",
+			endpoint:    proxiedGroup.PlainEndpoint(),
 			sent:        []byte("hello\n"),
 			wantHandled: false,
 		},
 		{
-			name:        "plain endpoint leaves a header unparsed",
-			endpoint:    config.ListenerGroup{BOSListenAddress: ":5190"}.PlainEndpoint(),
+			name:        "SSL endpoint without client_addr leaves a header unparsed",
+			endpoint:    sslEndpoint,
+			sent:        append(append([]byte{}, header...), "hello\n"...),
+			wantHandled: true,
+			wantRemote:  peer.String(),
+			wantRead:    string(header),
+		},
+		{
+			name:        "plain endpoint without client_addr leaves a header unparsed",
+			endpoint:    group.PlainEndpoint(),
 			sent:        append(append([]byte{}, header...), "hello\n"...),
 			wantHandled: true,
 			wantRemote:  peer.String(),
@@ -321,6 +347,53 @@ func TestServer_handleConnection_ProxyHeader(t *testing.T) {
 			assert.ErrorIs(t, err, io.ErrClosedPipe)
 		})
 	}
+}
+
+// A client_addr=proxy_protocol listener drops a connection that sends nothing
+// once the PROXY header wait runs out, and says how to fix the listener. OSCAR
+// clients send nothing until the server's hello, so this is what they see
+// when no proxy adds a header.
+func TestServer_handleConnection_silentProxyProtocolClient(t *testing.T) {
+	defer func(timeout time.Duration) { proxyHeaderTimeout = timeout }(proxyHeaderTimeout)
+	proxyHeaderTimeout = 50 * time.Millisecond
+
+	clientConn, serverConn := net.Pipe()
+	defer func() { _ = clientConn.Close() }()
+
+	logs := &bytes.Buffer{}
+	server := NewServer(nil, nil, nil, nil, slog.New(slog.NewTextHandler(logs, nil)), nil, nil, nil,
+		wire.DefaultSNACRateLimits(), nil, nil,
+		func(ctx context.Context, instance *state.SessionInstance) error { return nil },
+		func(ctx context.Context, instance *state.SessionInstance) {},
+	)
+	handled := false
+	server.handler = func(context.Context, net.Conn, config.Endpoint) error {
+		handled = true
+		return nil
+	}
+
+	endpoint, _ := config.ListenerGroup{
+		BOSListenAddressSSL:       ":5191",
+		BOSAdvertisedHostSSL:      "localhost:5193",
+		BOSListenProxyProtocolSSL: true,
+	}.SSLEndpoint()
+	conn := fakeConn{Conn: serverConn, remote: &net.TCPAddr{IP: net.ParseIP("172.18.0.3"), Port: 40000}}
+	assert.True(t, server.trackConn(conn))
+
+	done := make(chan struct{})
+	go func() {
+		server.handleConnection(context.Background(), conn, endpoint)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("handleConnection kept waiting for a PROXY protocol header")
+	}
+
+	assert.False(t, handled)
+	assert.Contains(t, logs.String(), "level=WARN")
+	assert.Contains(t, logs.String(), "remove ?client_addr=proxy_protocol from its OSCAR_LISTENERS_SSL entry")
 }
 
 type fakeConn struct {
@@ -467,7 +540,7 @@ func TestOscarServer_RouteConnection_Auth_BUCP(t *testing.T) {
 				logger:           slog.Default(),
 				ipRateLimiter:    NewIPRateLimiter(rate.Every(1*time.Minute), 10, 1*time.Minute),
 			}
-			assert.NoError(t, rt.routeConnection(context.Background(), clientFake, config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "localhost:5190"}}))
+			assert.NoError(t, rt.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "localhost:5190"}}))
 
 			_ = serverConn.Close()
 			<-clientDone
@@ -546,12 +619,22 @@ func TestOscarServer_RouteConnection_Auth_FLAP(t *testing.T) {
 		logger:           slog.Default(),
 		ipRateLimiter:    NewIPRateLimiter(rate.Every(1*time.Minute), 10, 1*time.Minute),
 	}
-	assert.NoError(t, rt.routeConnection(context.Background(), clientFake, config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "localhost:5190"}}))
+	assert.NoError(t, rt.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "localhost:5190"}}))
 
 	wg.Wait()
 }
 
 func TestOscarServer_RouteConnection_BOS(t *testing.T) {
+	t.Run("frames sent separately", func(t *testing.T) {
+		testRouteConnectionBOS(t, false)
+	})
+	// the session must see a frame that arrived with the signon frame
+	t.Run("signon and the next frame in one write", func(t *testing.T) {
+		testRouteConnectionBOS(t, true)
+	})
+}
+
+func testRouteConnectionBOS(t *testing.T, oneWrite bool) {
 	instance := state.NewSession().AddInstance()
 
 	clientConn, serverConn := net.Pipe()
@@ -583,7 +666,19 @@ func TestOscarServer_RouteConnection_BOS(t *testing.T) {
 			FrameType:   wire.FLAPFrameSignon,
 			Payload:     buf.Bytes(),
 		}
-		assert.NoError(t, wire.MarshalBE(flap, clientConn))
+		out := &bytes.Buffer{}
+		assert.NoError(t, wire.MarshalBE(flap, out))
+
+		// the first request that should get relayed to BOSRouter.Handle
+		clientOnline := wire.SNACFrame{
+			FoodGroup: wire.OService,
+			SubGroup:  wire.OServiceClientOnline,
+		}
+		if oneWrite {
+			assert.NoError(t, wire.NewFlapClient(0, nil, out).SendSNAC(clientOnline, struct{}{}))
+		}
+		_, err := clientConn.Write(out.Bytes())
+		assert.NoError(t, err)
 
 		flapc := wire.NewFlapClient(0, clientConn, clientConn)
 
@@ -592,12 +687,9 @@ func TestOscarServer_RouteConnection_BOS(t *testing.T) {
 		body := wire.SNAC_0x01_0x03_OServiceHostOnline{}
 		assert.NoError(t, flapc.ReceiveSNAC(&frame, &body))
 
-		// send the first request that should get relayed to BOSRouter.Handle
-		frame = wire.SNACFrame{
-			FoodGroup: wire.OService,
-			SubGroup:  wire.OServiceClientOnline,
+		if !oneWrite {
+			assert.NoError(t, flapc.SendSNAC(clientOnline, struct{}{}))
 		}
-		assert.NoError(t, flapc.SendSNAC(frame, struct{}{}))
 	}()
 
 	wg := &sync.WaitGroup{}
@@ -673,7 +765,7 @@ func TestOscarServer_RouteConnection_BOS(t *testing.T) {
 			defer wg.Done()
 		},
 	}
-	assert.NoError(t, rt.routeConnection(context.Background(), clientFake, config.Endpoint{}))
+	assert.NoError(t, rt.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{}))
 
 	wg.Wait()
 }
@@ -785,8 +877,9 @@ func TestServer_handleConnection_ProxyHeaderSessionAddr(t *testing.T) {
 			server.handler = rt.routeConnection
 
 			sslEndpoint, _ := config.ListenerGroup{
-				BOSListenAddressSSL:  ":5191",
-				BOSAdvertisedHostSSL: "localhost:5193",
+				BOSListenAddressSSL:       ":5191",
+				BOSAdvertisedHostSSL:      "localhost:5193",
+				BOSListenProxyProtocolSSL: true,
 			}.SSLEndpoint()
 			conn := fakeConn{Conn: serverConn, remote: &net.TCPAddr{IP: net.ParseIP("172.18.0.3"), Port: 40000}}
 			assert.True(t, server.trackConn(conn))
@@ -908,7 +1001,7 @@ func TestOscarServer_RouteConnection_BOS_MultiSessionSignoff(t *testing.T) {
 			defer wg.Done()
 		},
 	}
-	assert.NoError(t, rt.routeConnection(context.Background(), clientFake, config.Endpoint{}))
+	assert.NoError(t, rt.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{}))
 
 	wg.Wait()
 }
@@ -971,7 +1064,7 @@ func TestOscarServer_RouteConnection_BOS_MaxConcurrentSessionsReached(t *testing
 		authService:      authService,
 		logger:           slog.Default(),
 	}
-	assert.NoError(t, rt.routeConnection(context.Background(), clientFake, config.Endpoint{}))
+	assert.NoError(t, rt.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{}))
 
 	wg.Wait()
 }
@@ -1083,7 +1176,7 @@ func TestOscarServer_RouteConnection_Chat(t *testing.T) {
 		chatSessionManager: chatSessionManager,
 		departureNotifier:  departureNotifier,
 	}
-	assert.NoError(t, rt.routeConnection(context.Background(), clientFake, config.Endpoint{}))
+	assert.NoError(t, rt.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{}))
 
 	wg.Wait()
 
@@ -1186,7 +1279,7 @@ func TestOscarServer_RouteConnection_Admin(t *testing.T) {
 		chatSessionManager: chatSessionManager,
 		departureNotifier:  departureNotifier,
 	}
-	assert.NoError(t, rt.routeConnection(context.Background(), clientFake, config.Endpoint{}))
+	assert.NoError(t, rt.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{}))
 
 	wg.Wait()
 }
@@ -1208,7 +1301,7 @@ func Test_oscarServer_dispatchIncomingMessages_shutdownSignoff(t *testing.T) {
 		instance := state.NewSession().AddInstance()
 		instance.SetMultiConnFlag(wire.MultiConnFlagsRecentClient)
 		flapc := wire.NewFlapClient(0, serverConn, serverConn)
-		err := srv.dispatchIncomingMessages(ctx, wire.BOS, instance, flapc, serverConn, config.Endpoint{})
+		err := srv.dispatchIncomingMessages(ctx, wire.BOS, instance, flapc, config.Endpoint{})
 		assert.NoError(t, err)
 	}()
 
@@ -1238,7 +1331,7 @@ func Test_oscarServer_dispatchIncomingMessages_disconnect_old_client(t *testing.
 			logger:           slog.Default(),
 		}
 		flapc := wire.NewFlapClient(0, serverConn, serverConn)
-		err := srv.dispatchIncomingMessages(ctx, wire.BOS, instance, flapc, serverConn, config.Endpoint{})
+		err := srv.dispatchIncomingMessages(ctx, wire.BOS, instance, flapc, config.Endpoint{})
 		assert.NoError(t, err)
 	}()
 
@@ -1268,7 +1361,7 @@ func Test_oscarServer_dispatchIncomingMessages_disconnect_new_client(t *testing.
 			logger:           slog.Default(),
 		}
 		flapc := wire.NewFlapClient(0, serverConn, serverConn)
-		err := srv.dispatchIncomingMessages(ctx, wire.BOS, instance, flapc, serverConn, config.Endpoint{})
+		err := srv.dispatchIncomingMessages(ctx, wire.BOS, instance, flapc, config.Endpoint{})
 		assert.NoError(t, err)
 	}()
 
@@ -1373,7 +1466,9 @@ func Test_oscarServer_receiveSessMessages_BOS_integration(t *testing.T) {
 
 	// Run the server handler in background so we can drive the session
 	doneServer := make(chan error, 1)
-	go func() { doneServer <- server.routeConnection(context.Background(), clientFake, config.Endpoint{}) }()
+	go func() {
+		doneServer <- server.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{})
+	}()
 
 	// Wait for HostOnline to be received so session is ready
 	select {
@@ -1509,7 +1604,9 @@ func Test_oscarServer_receiveSessMessages_Chat_integration(t *testing.T) {
 
 	// Run the server handler in background so we can drive the session
 	doneServer := make(chan error, 1)
-	go func() { doneServer <- server.routeConnection(context.Background(), clientFake, config.Endpoint{}) }()
+	go func() {
+		doneServer <- server.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{})
+	}()
 
 	// Wait for HostOnline to be received so session is ready
 	select {
@@ -1645,6 +1742,45 @@ func TestServer_ServeConn(t *testing.T) {
 	server.connMu.Unlock()
 }
 
+// An in-memory connection never carries a PROXY protocol header, so ServeConn
+// serves it straight away with its own address even when the first group's
+// plain listener expects one.
+func TestServer_ServeConn_proxyProtocolListener(t *testing.T) {
+	group := config.ListenerGroup{
+		Name:                   "LOCAL",
+		BOSListenAddress:       ":5190",
+		BOSAdvertisedHostPlain: "127.0.0.1:5190",
+		BOSListenProxyProtocol: true,
+	}
+	server := newServeConnTestServer(group)
+
+	type served struct {
+		endpoint config.Endpoint
+		remote   net.Addr
+	}
+	servedCh := make(chan served, 1)
+	server.handler = func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error {
+		servedCh <- served{endpoint: endpointCfg, remote: conn.RemoteAddr()}
+		return nil
+	}
+
+	serverEnd, clientEnd := net.Pipe()
+	defer func() { _ = clientEnd.Close() }()
+	clientAddr := &net.TCPAddr{IP: net.IPv4(10, 0, 0, 5), Port: 4321}
+
+	assert.NoError(t, server.ServeConn(fakeConn{Conn: serverEnd, remote: clientAddr}))
+	select {
+	case got := <-servedCh:
+		assert.False(t, got.endpoint.ProxyProtocol)
+		assert.Equal(t, group.BOSListenAddress, got.endpoint.ListenAddress)
+		assert.Equal(t, clientAddr, got.remote)
+	case <-time.After(time.Second):
+		t.Fatal("ServeConn waited for a PROXY protocol header")
+	}
+
+	assert.NoError(t, server.Shutdown(context.Background()))
+}
+
 func TestServer_ServeConn_afterShutdown(t *testing.T) {
 	server := newServeConnTestServer(config.ListenerGroup{Name: "LOCAL"})
 
@@ -1668,13 +1804,23 @@ func TestServer_RouteFirstBytes(t *testing.T) {
 	flap := []byte{0x2a, 0x01, 0x00, 0x01, 0x00, 0x00}
 
 	tests := []struct {
-		name      string
-		send      []byte
-		wantRoute bool
+		name       string
+		send       []byte
+		proxyProto bool
+		wantRoute  bool
+		wantRemote string
 	}{
 		{name: "a client the route wants goes to it", send: odc, wantRoute: true},
 		{name: "a client that waits goes to OSCAR"},
 		{name: "a client that speaks something else goes to OSCAR", send: flap},
+		{
+			name:       "a PROXY protocol client the route wants goes to it with its own address",
+			send:       odc,
+			proxyProto: true,
+			wantRoute:  true,
+			wantRemote: "203.0.113.7:1234",
+		},
+		{name: "a PROXY protocol client that speaks something else goes to OSCAR", send: flap, proxyProto: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1694,7 +1840,9 @@ func TestServer_RouteFirstBytes(t *testing.T) {
 					return nil
 				},
 			}
-			srv.RouteFirstBytes(20*time.Millisecond, func(first []byte, _ net.Addr) func(net.Conn) {
+			var gotRemote string
+			srv.RouteFirstBytes(20*time.Millisecond, func(first []byte, remote net.Addr) func(net.Conn) {
+				gotRemote = remote.String()
 				if string(first) != "ODC2" {
 					return nil
 				}
@@ -1709,17 +1857,29 @@ func TestServer_RouteFirstBytes(t *testing.T) {
 			client, err := net.Dial("tcp", ln.Addr().String())
 			assert.NoError(t, err)
 			defer func() { _ = client.Close() }()
-			_, err = client.Write(tt.send)
+			sent := tt.send
+			if tt.proxyProto {
+				sent = append([]byte("PROXY TCP4 203.0.113.7 10.0.0.1 1234 5190\r\n"), tt.send...)
+			}
+			_, err = client.Write(sent)
 			assert.NoError(t, err)
 
 			conn, err := ln.Accept()
 			assert.NoError(t, err)
 			defer func() { _ = conn.Close() }()
-			assert.NoError(t, srv.handler(context.Background(), conn, config.Endpoint{}))
+			served := newBufferedConn(conn)
+			if tt.proxyProto {
+				served.remote, err = readProxyHeader(served)
+				assert.NoError(t, err)
+			}
+			assert.NoError(t, srv.handler(context.Background(), served, config.Endpoint{ProxyProtocol: tt.proxyProto}))
 
 			if tt.wantRoute {
 				assert.Equal(t, tt.send, <-routed)
 				assert.Empty(t, oscared)
+				if tt.wantRemote != "" {
+					assert.Equal(t, tt.wantRemote, gotRemote)
+				}
 				return
 			}
 			assert.Equal(t, append([]byte{}, tt.send...), append([]byte{}, <-oscared...))
@@ -1727,3 +1887,110 @@ func TestServer_RouteFirstBytes(t *testing.T) {
 		})
 	}
 }
+
+// A client that sends fewer than four bytes before the wait runs out goes to
+// OSCAR, which reads those bytes and the ones that follow.
+func TestServer_RouteFirstBytes_partialFirstBytes(t *testing.T) {
+	flap := []byte{0x2a, 0x01, 0x00, 0x01, 0x00, 0x00}
+
+	oscared := make(chan []byte, 1)
+	srv := &Server{
+		logger: slog.Default(),
+		handler: func(_ context.Context, conn net.Conn, _ config.Endpoint) error {
+			b := make([]byte, len(flap))
+			_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+			_, err := io.ReadFull(conn, b)
+			assert.NoError(t, err)
+			oscared <- b
+			return nil
+		},
+	}
+	var gotFirst []byte
+	srv.RouteFirstBytes(20*time.Millisecond, func(first []byte, _ net.Addr) func(net.Conn) {
+		gotFirst = append([]byte{}, first...)
+		return nil
+	})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	assert.NoError(t, err)
+	defer func() { _ = ln.Close() }()
+	client, err := net.Dial("tcp", ln.Addr().String())
+	assert.NoError(t, err)
+	defer func() { _ = client.Close() }()
+
+	_, err = client.Write(flap[:2])
+	assert.NoError(t, err)
+	// the rest arrives after the wait has run out
+	time.AfterFunc(100*time.Millisecond, func() { _, _ = client.Write(flap[2:]) })
+
+	conn, err := ln.Accept()
+	assert.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	assert.NoError(t, srv.handler(context.Background(), newBufferedConn(conn), config.Endpoint{}))
+
+	assert.Equal(t, flap[:2], gotFirst)
+	assert.Equal(t, flap, <-oscared)
+}
+
+// A listener without client_addr=proxy_protocol drops a connection that starts
+// with a PROXY protocol header, and logs the parameter to set, instead of
+// reading the header as a FLAP frame and waiting for the rest of it.
+func TestOscarServer_RouteConnection_UnexpectedProxyHeader(t *testing.T) {
+	v2Header, err := proxyproto.HeaderProxyFromAddrs(2,
+		&net.TCPAddr{IP: net.ParseIP("203.0.113.7"), Port: 1234},
+		&net.TCPAddr{IP: net.ParseIP("10.0.0.1"), Port: 5191}).Format()
+	assert.NoError(t, err)
+
+	tests := []struct {
+		name         string
+		header       []byte
+		ssl          bool
+		wantVariable string
+		wantErr      bool
+	}{
+		{name: "v1 header on a plain listener", header: []byte("PROXY TCP4 203.0.113.7 10.0.0.1 1234 5191\r\n"), wantVariable: "OSCAR_LISTENERS entry"},
+		{name: "v1 header on an SSL listener", header: []byte("PROXY TCP4 203.0.113.7 10.0.0.1 1234 5191\r\n"), ssl: true, wantVariable: "OSCAR_LISTENERS_SSL entry"},
+		{name: "v2 header", header: v2Header, ssl: true, wantVariable: "OSCAR_LISTENERS_SSL entry"},
+		// a header proxyproto can't parse fails the connection without the hint
+		{name: "malformed v1 header", header: []byte("PROXY garbage\r\n"), wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serverConn, clientConn := net.Pipe()
+			defer func() { _ = clientConn.Close() }()
+			addr := &net.TCPAddr{IP: net.ParseIP("172.18.0.3"), Port: 40000}
+
+			go func() {
+				// < receive the server's FLAP hello, then > send a PROXY header
+				flap := wire.FLAPFrame{}
+				_ = wire.UnmarshalBE(&flap, clientConn)
+				_, _ = clientConn.Write(tt.header)
+			}()
+
+			logs := &bytes.Buffer{}
+			rt := oscarServer{logger: slog.New(slog.NewTextHandler(logs, nil))}
+			endpoint := config.Endpoint{ListenAddress: ":5191", IsSSL: tt.ssl}
+
+			done := make(chan error, 1)
+			go func() {
+				done <- rt.routeConnection(context.Background(), newBufferedConn(fakeConn{Conn: serverConn, local: addr, remote: addr}), endpoint)
+			}()
+			select {
+			case err := <-done:
+				if tt.wantErr {
+					assert.Error(t, err)
+					return
+				}
+				assert.NoError(t, err)
+			case <-time.After(time.Second):
+				t.Fatal("routeConnection waited on a PROXY protocol header")
+			}
+			assert.Contains(t, logs.String(), "level=WARN")
+			assert.Contains(t, logs.String(), "Append ?client_addr=proxy_protocol to this listener's "+tt.wantVariable)
+		})
+	}
+}
+
+// The relay reuses the buffer of a connection routed to it through this method.
+var _ interface{ BufferedReader() *bufio.Reader } = bufferedConn{}

@@ -88,45 +88,66 @@ type Server struct {
 	handler func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error
 }
 
-// RouteFirstBytes offers TCP connections to route, with up to four bytes they
-// sent within wait, and hands them to the function it returns instead of OSCAR.
-// OSCAR clients wait for the server's hello, so the hello is held back for up
-// to wait. Call it before ListenAndServe.
+// RouteFirstBytes offers plain-listener TCP connections to route, with up to
+// four bytes they sent within wait, and hands them to the function it returns
+// instead of OSCAR. A client_addr=proxy_protocol connection is offered with
+// the client address from its header. The bytes are peeked, so whoever serves
+// the connection still reads them; first is valid only during the call to
+// route. OSCAR clients wait for the server's hello, so the hello is held back
+// for up to wait. Call it before ListenAndServe.
 func (s *Server) RouteFirstBytes(wait time.Duration, route func(first []byte, remote net.Addr) func(conn net.Conn)) {
 	next := s.handler
 	s.handler = func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error {
-		if _, isTCP := conn.(*net.TCPConn); !isTCP || endpointCfg.IsSSL {
+		bc := conn.(bufferedConn)
+		if _, isTCP := bc.Conn.(*net.TCPConn); !isTCP || endpointCfg.IsSSL {
 			return next(ctx, conn, endpointCfg)
 		}
 
 		started := time.Now()
-		first := make([]byte, 4)
 		_ = conn.SetReadDeadline(started.Add(wait))
-		n, err := io.ReadFull(conn, first)
+		first, err := bc.br.Peek(4)
 		_ = conn.SetReadDeadline(time.Time{})
 		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
 			return err
 		}
 
-		replay := prefixConn{Conn: conn, r: io.MultiReader(bytes.NewReader(first[:n]), conn)}
-		if serve := route(first[:n], conn.RemoteAddr()); serve != nil {
+		if serve := route(first, conn.RemoteAddr()); serve != nil {
 			s.logger.InfoContext(ctx, "routed connection by first bytes", "after", time.Since(started).String())
-			serve(replay)
+			serve(conn)
 			return nil
 		}
-		return next(ctx, replay, endpointCfg)
+		return next(ctx, conn, endpointCfg)
 	}
 }
 
-// prefixConn is a connection that reads from r, which holds bytes already read
-// from the connection ahead of the connection itself.
-type prefixConn struct {
+// bufferedConn is a connection read through br, the one buffer every
+// connection gets, so that peeking at its bytes doesn't consume them. remote,
+// when set, is the client address from a PROXY protocol header.
+type bufferedConn struct {
 	net.Conn
-	r io.Reader
+	br     *bufio.Reader
+	remote net.Addr
 }
 
-func (c prefixConn) Read(b []byte) (int, error) {
-	return c.r.Read(b)
+func newBufferedConn(conn net.Conn) bufferedConn {
+	return bufferedConn{Conn: conn, br: bufio.NewReader(conn)}
+}
+
+func (c bufferedConn) Read(b []byte) (int, error) {
+	return c.br.Read(b)
+}
+
+func (c bufferedConn) RemoteAddr() net.Addr {
+	if c.remote != nil {
+		return c.remote
+	}
+	return c.Conn.RemoteAddr()
+}
+
+// BufferedReader returns the buffer the connection reads through, so a server
+// it is handed to can peek without adding a buffer of its own.
+func (c bufferedConn) BufferedReader() *bufio.Reader {
+	return c.br
 }
 
 func (s *Server) ListenAndServe() error {
@@ -143,7 +164,8 @@ func (s *Server) ListenAndServe() error {
 				"listener", group.Name,
 				"listen_address", endpoint.ListenAddress,
 				"advertised_host", endpoint.AdvertisedHost(),
-				"ssl", endpoint.IsSSL)
+				"ssl", endpoint.IsSSL,
+				"proxy_protocol", endpoint.ProxyProtocol)
 
 			s.listeners = append(s.listeners, ln)
 			s.listenWg.Add(1)
@@ -220,16 +242,19 @@ func panicError(r any) error {
 // ServeConn serves a connection that didn't come from one of the server's
 // listeners, such as an in-memory connection opened by the TOC server, as if
 // it had arrived on the plain listener of the server's first listener group.
-// The server serves it on a goroutine of its own that Shutdown waits for, and
-// ServeConn returns without waiting for the connection to end. Once the
-// server has begun shutting down, ServeConn closes conn and returns
-// ErrServerClosed.
+// No proxy stands in front of such a connection, so its own RemoteAddr is the
+// client address even when that listener expects a PROXY protocol header. The
+// server serves it on a goroutine of its own that Shutdown waits for, and
+// ServeConn returns without waiting for the connection to end. Once the server
+// has begun shutting down, ServeConn closes conn and returns ErrServerClosed.
 func (s *Server) ServeConn(conn net.Conn) error {
 	if !s.trackConn(conn) {
 		_ = conn.Close()
 		return ErrServerClosed
 	}
-	go s.handleConnection(s.shutdownCtx, conn, s.listenerGroups[0].PlainEndpoint())
+	endpoint := s.listenerGroups[0].PlainEndpoint()
+	endpoint.ProxyProtocol = false
+	go s.handleConnection(s.shutdownCtx, conn, endpoint)
 	return nil
 }
 
@@ -261,15 +286,15 @@ func (s *Server) handleConnection(ctx context.Context, conn net.Conn, endpointCf
 		s.connWg.Done()
 	}()
 
-	served := conn
-	if endpointCfg.IsSSL {
-		proxied, err := readProxyHeader(conn)
+	served := newBufferedConn(conn)
+	if endpointCfg.ProxyProtocol {
+		remote, err := readProxyHeader(served)
 		if err != nil {
-			s.logger.InfoContext(ctx, "rejected SSL listener connection without a valid PROXY protocol header",
-				"remote_addr", conn.RemoteAddr().String(), "err", err.Error())
+			s.logger.WarnContext(ctx, "dropped a connection without a valid PROXY protocol header. Turn on PROXY protocol in the proxy in front of this listener (proxy_protocol on in nginx), or remove ?client_addr=proxy_protocol from its "+endpointCfg.ListenerVar()+" entry",
+				"listen_address", endpointCfg.ListenAddress, "remote_addr", conn.RemoteAddr().String(), "err", err.Error())
 			return
 		}
-		served = proxied
+		served.remote = remote
 	}
 
 	ctx = middleware.WithIP(ctx, served.RemoteAddr().String())
@@ -278,39 +303,25 @@ func (s *Server) handleConnection(ctx context.Context, conn net.Conn, endpointCf
 	}
 }
 
-// proxyHeaderTimeout bounds the wait for the PROXY protocol header, which an
-// SSL terminator sends as soon as it connects.
-const proxyHeaderTimeout = 10 * time.Second
+// proxyHeaderTimeout bounds the wait for the PROXY protocol header, which a
+// proxy sends as soon as it connects.
+var proxyHeaderTimeout = 10 * time.Second
 
-// readProxyHeader reads the PROXY protocol (v1 or v2) header the SSL
-// terminator prepends to conn, and returns a connection whose RemoteAddr is
-// the client address the header carries. A LOCAL header, or one without a TCP
-// source address, keeps the terminator's address.
-func readProxyHeader(conn net.Conn) (net.Conn, error) {
-	br := bufio.NewReader(conn)
+// readProxyHeader reads the PROXY protocol (v1 or v2) header the proxy
+// prepends to conn, and returns the client address the header carries. A
+// LOCAL header, or one without a TCP source address, gives the proxy's address.
+func readProxyHeader(conn bufferedConn) (net.Addr, error) {
 	_ = conn.SetReadDeadline(time.Now().Add(proxyHeaderTimeout))
-	header, err := proxyproto.Read(br)
+	header, err := proxyproto.Read(conn.br)
 	_ = conn.SetReadDeadline(time.Time{})
 	if err != nil {
 		return nil, err
 	}
 
-	remote := conn.RemoteAddr()
 	if src, _, ok := header.TCPAddrs(); ok && !header.Command.IsLocal() {
-		remote = src
+		return src, nil
 	}
-	return proxiedConn{prefixConn: prefixConn{Conn: conn, r: br}, remote: remote}, nil
-}
-
-// proxiedConn is a connection that arrived through an SSL terminator, whose
-// RemoteAddr is the client address from the PROXY protocol header.
-type proxiedConn struct {
-	prefixConn
-	remote net.Addr
-}
-
-func (c proxiedConn) RemoteAddr() net.Addr {
-	return c.remote
+	return conn.Conn.RemoteAddr(), nil
 }
 
 func (s *Server) cleanupListeners() {
@@ -342,12 +353,27 @@ func (s oscarServer) routeConnection(ctx context.Context, conn net.Conn, endpoin
 		return err
 	}
 
-	flapc := wire.NewFlapClient(100, conn, conn)
+	// flapc reads through the connection's buffer for the rest of the session
+	br := conn.(bufferedConn).br
+	flapc := wire.NewFlapClient(100, br, conn)
 
 	// send flap signon with server capabilities
 	if err := flapc.SendSignonFrame(nil); err != nil {
 		return err
 	}
+
+	// a PROXY protocol header here would otherwise be read as a FLAP frame
+	// whose length never arrives
+	if !endpointCfg.ProxyProtocol {
+		if _, err := proxyproto.Read(br); err == nil {
+			s.logger.WarnContext(ctx, "dropped a connection that starts with a PROXY protocol header. Append ?client_addr=proxy_protocol to this listener's "+endpointCfg.ListenerVar()+" entry",
+				"listen_address", endpointCfg.ListenAddress)
+			return nil
+		} else if !errors.Is(err, proxyproto.ErrNoProxyProtocol) {
+			return err
+		}
+	}
+
 	flap, err := flapc.ReceiveSignonFrame()
 	if err != nil {
 		return err
@@ -519,7 +545,7 @@ func (s oscarServer) connectToOSCARService(
 		return err
 	}
 
-	return s.dispatchIncomingMessages(ctx, cookie.Service, instance, flapc, conn, endpointCfg)
+	return s.dispatchIncomingMessages(ctx, cookie.Service, instance, flapc, endpointCfg)
 }
 
 func shuttingDown(ctx context.Context) bool {
@@ -710,7 +736,6 @@ func (s oscarServer) dispatchIncomingMessages(
 	fg uint16,
 	instance *state.SessionInstance,
 	flapc *wire.FlapClient,
-	r io.ReadCloser,
 	endpointCfg config.Endpoint,
 ) error {
 	defer func() {
@@ -732,8 +757,8 @@ func (s oscarServer) dispatchIncomingMessages(
 		}()
 
 		for {
-			frame := wire.FLAPFrame{}
-			if err := wire.UnmarshalBE(&frame, r); err != nil {
+			frame, err := flapc.ReceiveFLAP()
+			if err != nil {
 				errCh <- err
 				return
 			}

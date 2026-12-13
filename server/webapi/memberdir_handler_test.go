@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"github.com/mk6i/open-oscar-server/config"
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
 )
@@ -358,7 +359,7 @@ func TestServer_MemberDirUpdateIsRoutedForGETAndPOST(t *testing.T) {
 	// Go 1.22 mux patterns are method-exact, so registering only GET sends a POST to
 	// the catch-all 404. Neither request below carries an aimsid, so a routed one
 	// is rejected by the session middleware (400) and an unrouted one 404s.
-	srv := NewServer([]string{"127.0.0.1:0"}, slog.Default(), Handler{Logger: slog.Default()},
+	srv := NewServer([]config.WebAPIListener{{Address: "127.0.0.1:0"}}, slog.Default(), Handler{Logger: slog.Default()},
 		NewSessionManager())
 	require.NotEmpty(t, srv.servers)
 	mux := srv.servers[0].Handler

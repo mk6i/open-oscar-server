@@ -78,6 +78,147 @@ func TestParseListenersCfg(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name:                   "client addresses from proxy headers",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190?client_addr=proxy_protocol"},
+			bosListenersSSL:        []string{"LOCAL://0.0.0.0:5191?client_addr=proxy_protocol"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			bosAdvertisedHostsSSL:  []string{"LOCAL://127.0.0.1:5193"},
+			kerberosListeners:      []string{"LOCAL://0.0.0.0:1088?client_addr=x_forwarded_for"},
+			want: []ListenerGroup{
+				{
+					Name:                      "local",
+					BOSListenAddress:          "0.0.0.0:5190",
+					BOSListenAddressSSL:       "0.0.0.0:5191",
+					BOSAdvertisedHostPlain:    "127.0.0.1:5190",
+					BOSAdvertisedHostSSL:      "127.0.0.1:5193",
+					KerberosListenAddress:     "0.0.0.0:1088",
+					BOSListenProxyProtocol:    true,
+					BOSListenProxyProtocolSSL: true,
+					KerberosForwardedFor:      true,
+				},
+			},
+		},
+		{
+			name:                   "client address from proxy headers on one listener only",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190"},
+			bosListenersSSL:        []string{"LOCAL://0.0.0.0:5191?client_addr=proxy_protocol"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			bosAdvertisedHostsSSL:  []string{"LOCAL://127.0.0.1:5193"},
+			want: []ListenerGroup{
+				{
+					Name:                      "local",
+					BOSListenAddress:          "0.0.0.0:5190",
+					BOSListenAddressSSL:       "0.0.0.0:5191",
+					BOSAdvertisedHostPlain:    "127.0.0.1:5190",
+					BOSAdvertisedHostSSL:      "127.0.0.1:5193",
+					BOSListenProxyProtocolSSL: true,
+				},
+			},
+		},
+		{
+			name:                   "OSCAR listener rejects x_forwarded_for",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190?client_addr=x_forwarded_for"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			wantErr:                true,
+			errContains:            `client_addr must be "proxy_protocol" on this listener, got "x_forwarded_for"`,
+		},
+		{
+			name:                   "Kerberos listener rejects proxy_protocol",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			kerberosListeners:      []string{"LOCAL://0.0.0.0:1088?client_addr=proxy_protocol"},
+			wantErr:                true,
+			errContains:            `client_addr must be "x_forwarded_for" on this listener, got "proxy_protocol"`,
+		},
+		{
+			name:                   "client_addr set twice",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190?client_addr=proxy_protocol&client_addr=proxy_protocol"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			wantErr:                true,
+			errContains:            "client_addr is set more than once",
+		},
+		{
+			name:                   "malformed listener query",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190?client_addr=proxy_protocol;x"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			wantErr:                true,
+			errContains:            "invalid semicolon separator in query",
+		},
+		{
+			name:                   "# instead of ? before a listener parameter",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190#client_addr=proxy_protocol"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			wantErr:                true,
+			errContains:            "invalid OSCAR_LISTENERS entry \"LOCAL://0.0.0.0:5190#client_addr=proxy_protocol\": unexpected #; parameters follow ?",
+		},
+		{
+			name:                   "path in a listener URI",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			kerberosListeners:      []string{"LOCAL://0.0.0.0:1088/kerberos?client_addr=x_forwarded_for"},
+			wantErr:                true,
+			errContains:            `invalid KERBEROS_LISTENERS entry "LOCAL://0.0.0.0:1088/kerberos?client_addr=x_forwarded_for": unexpected path "/kerberos"`,
+		},
+		{
+			name:                   "trailing slash in a listener URI",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190/"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			want: []ListenerGroup{
+				{
+					Name:                   "local",
+					BOSListenAddress:       "0.0.0.0:5190",
+					BOSAdvertisedHostPlain: "127.0.0.1:5190",
+				},
+			},
+		},
+		{
+			name:                   "user info in an advertised address",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LOCAL://admin@127.0.0.1:5190"},
+			wantErr:                true,
+			errContains:            `invalid OSCAR_ADVERTISED_LISTENERS_PLAIN entry "LOCAL://admin@127.0.0.1:5190": unexpected user info`,
+		},
+		{
+			name:                   "empty client_addr",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190?client_addr="},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			wantErr:                true,
+			errContains:            `client_addr must be "proxy_protocol" on this listener, got ""`,
+		},
+		{
+			name:                   "SSL listener error shows the client_addr format",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190"},
+			bosListenersSSL:        []string{"LOCAL://0.0.0.0:5191?client_addr=PROXY_PROTOCOL"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			bosAdvertisedHostsSSL:  []string{"LOCAL://127.0.0.1:5193"},
+			wantErr:                true,
+			errContains:            `invalid OSCAR_LISTENERS_SSL entry "LOCAL://0.0.0.0:5191?client_addr=PROXY_PROTOCOL": client_addr must be "proxy_protocol" on this listener, got "PROXY_PROTOCOL". Valid format: NAME://HOST:PORT[?client_addr=proxy_protocol] (e.g., LOCAL://0.0.0.0:5191?client_addr=proxy_protocol)`,
+		},
+		{
+			name:                   "unknown listener parameter",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			kerberosListeners:      []string{"LOCAL://0.0.0.0:1088?client=x_forwarded_for"},
+			wantErr:                true,
+			errContains:            `unknown parameter "client"`,
+		},
+		{
+			name:                   "parameter on an advertised address",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190?client_addr=proxy_protocol"},
+			wantErr:                true,
+			errContains:            "advertised addresses take no parameters",
+		},
+		{
+			name:                   "parameter on an SSL advertised address",
+			bosListeners:           []string{"LOCAL://0.0.0.0:5190"},
+			bosListenersSSL:        []string{"LOCAL://0.0.0.0:5191"},
+			bosAdvertisedListeners: []string{"LOCAL://127.0.0.1:5190"},
+			bosAdvertisedHostsSSL:  []string{"LOCAL://127.0.0.1:5193?client_addr=proxy_protocol"},
+			wantErr:                true,
+			errContains:            "advertised addresses take no parameters",
+		},
+		{
 			name:                   "missing BOS advertised host",
 			bosListeners:           []string{"LOCAL://0.0.0.0:5190"},
 			bosAdvertisedListeners: []string{},
@@ -165,7 +306,7 @@ func TestParseListenersCfg(t *testing.T) {
 			kerberosListeners:      []string{},
 			want:                   nil,
 			wantErr:                true,
-			errContains:            "Valid format: SCHEME://HOST:PORT",
+			errContains:            "Valid format: NAME://HOST:PORT[?client_addr=proxy_protocol]",
 		},
 		{
 			name:                   "BOS listener missing port",
@@ -729,7 +870,7 @@ func TestConfigValidate(t *testing.T) {
 				WebAPIListeners: []string{"0.0.0.0"},
 			},
 			wantErr:     true,
-			errContains: "invalid web API listener \"0.0.0.0\": address 0.0.0.0: missing port in address",
+			errContains: "invalid WEBAPI_LISTENERS entry \"0.0.0.0\": address 0.0.0.0: missing port in address",
 		},
 		{
 			name: "invalid web API listener - missing host",
@@ -739,7 +880,7 @@ func TestConfigValidate(t *testing.T) {
 				WebAPIListeners: []string{":8081"},
 			},
 			wantErr:     true,
-			errContains: "invalid web API listener \":8081\": missing host",
+			errContains: "invalid WEBAPI_LISTENERS entry \":8081\": missing host",
 		},
 		{
 			name: "invalid web API listener - malformed",
@@ -749,7 +890,7 @@ func TestConfigValidate(t *testing.T) {
 				WebAPIListeners: []string{"invalid-format"},
 			},
 			wantErr:     true,
-			errContains: "invalid web API listener \"invalid-format\": address invalid-format: missing port in address",
+			errContains: "invalid WEBAPI_LISTENERS entry \"invalid-format\": address invalid-format: missing port in address",
 		},
 		{
 			name: "invalid web API listener in comma-separated list",
@@ -759,7 +900,7 @@ func TestConfigValidate(t *testing.T) {
 				WebAPIListeners: []string{"0.0.0.0:8081", "invalid-format", "192.168.1.10:8082"},
 			},
 			wantErr:     true,
-			errContains: "invalid web API listener \"invalid-format\": address invalid-format: missing port in address",
+			errContains: "invalid WEBAPI_LISTENERS entry \"invalid-format\": address invalid-format: missing port in address",
 		},
 		{
 			name: "valid multiple web API allowed origins",
@@ -1090,6 +1231,96 @@ func TestConfigValidate(t *testing.T) {
 
 			if err != nil {
 				t.Errorf("Config.Validate() unexpected error = %v", err)
+			}
+		})
+	}
+}
+
+func TestParseWebAPIListeners(t *testing.T) {
+	tests := []struct {
+		name        string
+		listeners   []string
+		want        []WebAPIListener
+		errContains string
+	}{
+		{
+			name:      "plain listeners",
+			listeners: []string{"0.0.0.0:8081", " 192.168.1.10:8082 "},
+			want: []WebAPIListener{
+				{Address: "0.0.0.0:8081"},
+				{Address: "192.168.1.10:8082"},
+			},
+		},
+		{
+			name:      "client address from X-Forwarded-For",
+			listeners: []string{"0.0.0.0:8081?client_addr=x_forwarded_for", "[::]:8082?client_addr=x_forwarded_for"},
+			want: []WebAPIListener{
+				{Address: "0.0.0.0:8081", ForwardedFor: true},
+				{Address: "[::]:8082", ForwardedFor: true},
+			},
+		},
+		{
+			name:        "proxy_protocol is not supported",
+			listeners:   []string{"0.0.0.0:8081?client_addr=proxy_protocol"},
+			errContains: `client_addr must be "x_forwarded_for" on this listener, got "proxy_protocol"`,
+		},
+		{
+			name:        "client_addr set twice",
+			listeners:   []string{"0.0.0.0:8081?client_addr=x_forwarded_for&client_addr=x_forwarded_for"},
+			errContains: "client_addr is set more than once",
+		},
+		{
+			name:        "unknown parameter",
+			listeners:   []string{"0.0.0.0:8081?client=x_forwarded_for"},
+			errContains: `unknown parameter "client"`,
+		},
+		{
+			name:        "malformed query",
+			listeners:   []string{"0.0.0.0:8081?client_addr=%zz"},
+			errContains: `invalid WEBAPI_LISTENERS entry "0.0.0.0:8081?client_addr=%zz"`,
+		},
+		{
+			name:      "space before the parameter",
+			listeners: []string{"0.0.0.0:8081 ?client_addr=x_forwarded_for"},
+			want:      []WebAPIListener{{Address: "0.0.0.0:8081", ForwardedFor: true}},
+		},
+		{
+			name:        "# instead of ? before the parameter",
+			listeners:   []string{"0.0.0.0:8081#client_addr=x_forwarded_for"},
+			errContains: `invalid WEBAPI_LISTENERS entry "0.0.0.0:8081#client_addr=x_forwarded_for": invalid port "8081#client_addr=x_forwarded_for"`,
+		},
+		{
+			name:        "path before the parameter",
+			listeners:   []string{"0.0.0.0:8081/?client_addr=x_forwarded_for"},
+			errContains: `invalid port "8081/"`,
+		},
+		{
+			name:        "missing port before the parameter",
+			listeners:   []string{"0.0.0.0?client_addr=x_forwarded_for"},
+			errContains: `invalid WEBAPI_LISTENERS entry "0.0.0.0?client_addr=x_forwarded_for"`,
+		},
+		{
+			name:        "empty entry",
+			listeners:   []string{"0.0.0.0:8081", ""},
+			errContains: "empty entry",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &Config{WebAPIListeners: tt.listeners}
+			got, err := c.ParseWebAPIListeners()
+			if tt.errContains != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.errContains) {
+					t.Fatalf("ParseWebAPIListeners() error = %v, want error containing %q", err, tt.errContains)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseWebAPIListeners() unexpected error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("ParseWebAPIListeners() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

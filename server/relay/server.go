@@ -236,7 +236,17 @@ func (s *Server) serve(conn net.Conn, logger *slog.Logger) error {
 	}
 	logger = logger.With("cookie", fmt.Sprintf("%x", sess.cookie))
 	logger.Info("client paired")
-	return s.meet(sess, peerConn{Conn: conn, r: bufio.NewReader(conn)}, logger)
+	return s.meet(sess, newPeerConn(conn), logger)
+}
+
+// newPeerConn reads conn through the buffer the OSCAR server already gave a
+// connection it routed here, or through a new one for the relay's own
+// listeners.
+func newPeerConn(conn net.Conn) peerConn {
+	if bc, ok := conn.(interface{ BufferedReader() *bufio.Reader }); ok {
+		return peerConn{Conn: conn, r: bc.BufferedReader()}
+	}
+	return peerConn{Conn: conn, r: bufio.NewReader(conn)}
 }
 
 // meet waits for the other side of the session, then relays until one side

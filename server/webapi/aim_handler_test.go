@@ -1,13 +1,16 @@
 package webapi
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"testing"
 	"time"
@@ -576,3 +579,57 @@ func TestAimHandler_RemoveTempBuddy_KeepsPresenceOnFailure(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "online", got.State)
 }
+
+// StartSession gives the OSCAR session the request's client address, which a
+// client_addr=x_forwarded_for listener has already taken from X-Forwarded-For.
+func TestAimHandler_StartSession_RemoteAddr(t *testing.T) {
+	tests := []struct {
+		name       string
+		remoteAddr string
+		want       *netip.AddrPort
+	}{
+		{
+			name:       "IPv4 client from an x_forwarded_for listener",
+			remoteAddr: "203.0.113.7:0",
+			want:       ptrTo(netip.MustParseAddrPort("203.0.113.7:0")),
+		},
+		{
+			name:       "IPv6 client",
+			remoteAddr: "[2001:db8::7]:1234",
+			want:       ptrTo(netip.MustParseAddrPort("[2001:db8::7]:1234")),
+		},
+		{
+			name:       "unparsable address leaves the session without one",
+			remoteAddr: "not-an-address",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			instance := state.NewSession().AddInstance()
+			h := &AimHandler{
+				AuthService: &testAuthService{
+					crackCookie: crackSignedCookie,
+					registerBOSSession: func(context.Context, state.ServerCookie, func(*state.Session)) (*state.SessionInstance, error) {
+						return instance, nil
+					},
+				},
+				Logger: slog.Default(),
+				// stop the handler once the session is registered
+				FnSessInit: func(*state.SessionInstance) func() error {
+					return func() error { return errors.New("stop") }
+				},
+			}
+
+			token := base64.URLEncoding.EncodeToString(signedCookieFor("me"))
+			req := httptest.NewRequest(http.MethodGet, "/aim/startSession?f=json&a="+url.QueryEscape(token), nil)
+			req.RemoteAddr = tt.remoteAddr
+			rr := httptest.NewRecorder()
+			h.StartSession(rr, req)
+
+			assert.Equal(t, tt.want, instance.RemoteAddr())
+		})
+	}
+}
+
+func ptrTo[T any](v T) *T { return &v }

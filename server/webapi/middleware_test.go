@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/mk6i/open-oscar-server/config"
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
 )
@@ -235,7 +236,7 @@ func testServerHandler(t *testing.T, allowedOrigins []string) http.Handler {
 		Logger:         slog.Default(),
 		AllowedOrigins: allowedOrigins,
 	}
-	srv := NewServer([]string{"127.0.0.1:0"}, slog.Default(), handler, NewSessionManager())
+	srv := NewServer([]config.WebAPIListener{{Address: "127.0.0.1:0"}}, slog.Default(), handler, NewSessionManager())
 	require.NotEmpty(t, srv.servers)
 	return srv.servers[0].Handler
 }

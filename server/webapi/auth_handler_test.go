@@ -22,10 +22,11 @@ import (
 )
 
 // testAuthService implements AuthService for the auth-handler tests (only
-// FLAPLogin and CrackCookie are exercised).
+// FLAPLogin, CrackCookie and RegisterBOSSession are exercised).
 type testAuthService struct {
-	flapLogin   func(ctx context.Context, inFrame wire.FLAPSignonFrame, endpointCfg config.Endpoint) (wire.TLVRestBlock, error)
-	crackCookie func(authCookie []byte) (state.ServerCookie, time.Time, error)
+	flapLogin          func(ctx context.Context, inFrame wire.FLAPSignonFrame, endpointCfg config.Endpoint) (wire.TLVRestBlock, error)
+	crackCookie        func(authCookie []byte) (state.ServerCookie, time.Time, error)
+	registerBOSSession func(ctx context.Context, authCookie state.ServerCookie, conf func(sess *state.Session)) (*state.SessionInstance, error)
 }
 
 func (t *testAuthService) BUCPChallenge(ctx context.Context, bodyIn wire.SNAC_0x17_0x06_BUCPChallengeRequest, newUUID func() uuid.UUID) (wire.SNACMessage, error) {
@@ -72,6 +73,9 @@ func crackSignedCookieExpiring(remaining time.Duration) func([]byte) (state.Serv
 }
 
 func (t *testAuthService) RegisterBOSSession(ctx context.Context, authCookie state.ServerCookie, conf func(sess *state.Session)) (*state.SessionInstance, error) {
+	if t.registerBOSSession != nil {
+		return t.registerBOSSession(ctx, authCookie, conf)
+	}
 	return nil, nil
 }
 
@@ -831,12 +835,41 @@ func TestAuthHandler_LoginPSP_POST_InvalidCredentials(t *testing.T) {
 }
 
 func TestDefaultLoginSuccURL(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "http://ras.dev/_cqr/login/login.psp", nil)
-	assert.Equal(t, "http://ras.dev/", defaultLoginSuccURL(req))
+	tests := []struct {
+		name           string
+		forwardedProto string
+		forwarded      bool
+		want           string
+	}{
+		{
+			name: "plain request",
+			want: "http://ras.dev/",
+		},
+		{
+			name:           "x_forwarded_for listener takes the scheme from X-Forwarded-Proto",
+			forwardedProto: "https",
+			forwarded:      true,
+			want:           "https://ras.dev/",
+		},
+		{
+			name:           "listener without client_addr ignores X-Forwarded-Proto",
+			forwardedProto: "https",
+			want:           "http://ras.dev/",
+		},
+	}
 
-	// TLS terminated upstream, so the scheme only survives in the header.
-	req.Header.Set("X-Forwarded-Proto", "https")
-	assert.Equal(t, "https://ras.dev/", defaultLoginSuccURL(req))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "http://ras.dev/_cqr/login/login.psp", nil)
+			if tt.forwardedProto != "" {
+				req.Header.Set("X-Forwarded-Proto", tt.forwardedProto)
+			}
+			if tt.forwarded {
+				req = req.WithContext(context.WithValue(req.Context(), forwardedRequestKey{}, true))
+			}
+			assert.Equal(t, tt.want, defaultLoginSuccURL(req))
+		})
+	}
 }
 
 func TestSafeLoginRedirectURL(t *testing.T) {
