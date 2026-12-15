@@ -385,7 +385,7 @@ func OSCAR(deps Container) *oscar.Server {
 		}.Handle,
 		oServiceService,
 		deps.snacRateLimits,
-		oscar.NewIPRateLimiter(rate.Every(1*time.Minute), 10, 1*time.Minute),
+		oscar.NewIPRateLimiter(rate.Every(1*time.Minute), 10),
 		deps.Listeners,
 		deps.icbmSvc.RestoreWarningLevel,
 		deps.icbmSvc.UpdateWarnLevel,
@@ -465,7 +465,7 @@ func TOC(deps Container, oscarServer *oscar.Server) *toc.Server {
 		toc.OSCARProxy{
 			CookieBaker:       deps.hmacCookieBaker,
 			DirSearchService:  foodgroup.NewODirService(logger, deps.sqLiteUserStore),
-			HTTPIPRateLimiter: toc.NewIPRateLimiter(rate.Every(1*time.Minute), 10, 1*time.Minute),
+			HTTPIPRateLimiter: toc.NewIPRateLimiter(rate.Every(6*time.Second), 10), // profile and directory lookups
 			LocateService: foodgroup.NewLocateService(
 				deps.sqLiteUserStore,
 				deps.inMemorySessionManager,
@@ -632,6 +632,7 @@ func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
 		buddyService,                // buddyService
 		deps.icbmSvc,
 		sessionManager, // legacySessionManager
+		icq_legacy.NewIPRateLimiter(rate.Every(1*time.Minute), 10),
 		logger,
 	)
 

@@ -79,10 +79,11 @@ func TestProperty_ServiceBehavioralEquivalence(t *testing.T) {
 			newMockBuddyService(t),
 			newMockICBMService(t),
 			&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+			newUnlimitedLoginLimiter(),
 			slog.Default(),
 		)
 
-		result, err := svc.AuthenticateUser(context.Background(), AuthRequest{
+		result, err := svc.AuthenticateUser(context.Background(), testClientAddr, AuthRequest{
 			UIN:      uin,
 			Password: password,
 		})

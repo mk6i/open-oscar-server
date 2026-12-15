@@ -106,32 +106,39 @@ func (l *channelListener) Addr() net.Addr {
 }
 
 // IPRateLimiter provides per-IP rate limiting using a token bucket algorithm.
-// It caches individual rate limiters per IP address with automatic TTL expiration.
+// An IP's limiter is dropped once its bucket would be full again, counted from
+// the IP's last request, so dropping it never resets a limit early.
 type IPRateLimiter struct {
+	mu    sync.Mutex
 	cache *cache.Cache // In-memory cache of rate limiters keyed by IP
 	rate  rate.Limit   // Allowed request rate (events per second)
 	burst int          // Maximum burst size
+	ttl   time.Duration
 }
 
-// NewIPRateLimiter returns a new IPRateLimiter that limits each IP to the specified
-// rate and burst, with limiter state expiring after the given TTL.
-// Entries are retained for up to 2×TTL to reduce churn under frequent lookups.
-func NewIPRateLimiter(rate rate.Limit, burst int, ttl time.Duration) *IPRateLimiter {
+// NewIPRateLimiter returns a new IPRateLimiter that allows each IP burst
+// requests, refilled at rate r.
+func NewIPRateLimiter(r rate.Limit, burst int) *IPRateLimiter {
+	// an IP's bucket is full again after ttl, so forgetting it loses nothing
+	ttl := time.Duration(float64(burst) / float64(r) * float64(time.Second))
 	return &IPRateLimiter{
-		cache: cache.New(ttl, 2*ttl),
-		rate:  rate,
+		cache: cache.New(ttl, ttl),
+		rate:  r,
 		burst: burst,
+		ttl:   ttl,
 	}
 }
 
 // Allow returns true if the request from the given IP is allowed under its rate limit.
 // If no limiter exists for the IP, one is created and tracked in the cache.
 func (l *IPRateLimiter) Allow(ip string) (allowed bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	limiter, found := l.cache.Get(ip)
 	if !found {
 		limiter = rate.NewLimiter(l.rate, l.burst)
-		l.cache.Set(ip, limiter, cache.DefaultExpiration)
 	}
+	l.cache.Set(ip, limiter, l.ttl)
 	return limiter.(*rate.Limiter).Allow()
 }
 

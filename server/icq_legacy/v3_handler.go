@@ -255,7 +255,7 @@ func (h *V3Handler) handleGetDeps(addr *net.UDPAddr, seq1, seq2 uint16, data []b
 		Version:  ICQLegacyVersionV3,
 	}
 
-	loginOK, err := h.service.ValidateCredentials(ctx, authReq.UIN, authReq.Password)
+	loginOK, err := h.service.ValidateCredentials(ctx, addr, authReq.UIN, authReq.Password)
 	if err != nil {
 		h.logger.Error("getdeps authentication error", "err", err, "uin", uin)
 		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))
@@ -341,7 +341,7 @@ func (h *V3Handler) handleLogin(session *LegacySession, addr *net.UDPAddr, seq1,
 		Version:  ICQLegacyVersionV3,
 	}
 
-	authResult, err := h.service.AuthenticateUser(ctx, authReq)
+	authResult, err := h.service.AuthenticateUser(ctx, addr, authReq)
 	if err != nil {
 		h.logger.Error("login authentication error", "err", err, "uin", uin)
 		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))

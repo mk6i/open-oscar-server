@@ -122,7 +122,7 @@ func (h *V1Handler) handleV1Login(session *LegacySession, addr *net.UDPAddr, pac
 		Version:  ICQLegacyVersionV1,
 	}
 
-	authResult, err := h.service.AuthenticateUser(ctx, authReq)
+	authResult, err := h.service.AuthenticateUser(ctx, addr, authReq)
 	if err != nil || !authResult.Success {
 		h.logger.Info("V1 login failed - invalid credentials", "uin", uin)
 		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seqNum, ICQLegacyVersionV1))

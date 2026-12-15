@@ -294,9 +294,10 @@ type AuthService interface {
 // It defines all business logic operations that protocol handlers delegate to,
 // keeping handlers thin and protocol-independent logic centralized.
 type LegacyService interface {
-	// ValidateCredentials checks if the given UIN and password are valid.
-	// Returns true if credentials are valid, false otherwise.
-	ValidateCredentials(ctx context.Context, uin uint32, password string) (bool, error)
+	// ValidateCredentials checks if the given UIN and password are valid, for
+	// a client at addr. Returns true if credentials are valid, false otherwise,
+	// and false once addr has used up its login attempts.
+	ValidateCredentials(ctx context.Context, addr *net.UDPAddr, uin uint32, password string) (bool, error)
 
 	// AuthenticateUser validates user credentials and returns authentication result.
 	// This is the service layer method for authentication that handlers call after
@@ -305,7 +306,8 @@ type LegacyService interface {
 	// The method does NOT contain any protocol-specific packet building logic.
 	// Handlers are responsible for building protocol-specific responses based on
 	// the returned AuthResult.
-	AuthenticateUser(ctx context.Context, req AuthRequest) (*AuthResult, error)
+	// A client at addr that has used up its login attempts gets a failed result.
+	AuthenticateUser(ctx context.Context, addr *net.UDPAddr, req AuthRequest) (*AuthResult, error)
 
 	// RegisterNewUser creates a new user account for legacy ICQ registration.
 	// Returns the newly assigned UIN on success.

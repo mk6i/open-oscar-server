@@ -417,7 +417,7 @@ func (h *V5Handler) handleGetDeps(session *LegacySession, addr *net.UDPAddr, pkt
 		Version:  ICQLegacyVersionV5,
 	}
 
-	loginOK, err := h.service.ValidateCredentials(ctx, authReq.UIN, authReq.Password)
+	loginOK, err := h.service.ValidateCredentials(ctx, addr, authReq.UIN, authReq.Password)
 	if err != nil {
 		h.logger.Error("V5 getdeps authentication error", "err", err, "uin", uin)
 		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(pkt.SessionID, uin, pkt.SeqNum2))
@@ -1212,7 +1212,7 @@ func (h *V5Handler) handleLogin(session *LegacySession, addr *net.UDPAddr, pkt *
 		Version:  ICQLegacyVersionV5,
 	}
 
-	authResult, err := h.service.AuthenticateUser(ctx, authReq)
+	authResult, err := h.service.AuthenticateUser(ctx, addr, authReq)
 	if err != nil {
 		h.logger.Error("V5 login authentication error", "err", err, "uin", pkt.UIN)
 		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(pkt.SessionID, pkt.UIN, pkt.SeqNum2))

@@ -528,7 +528,7 @@ func TestV5Handler_HandleGetDeps(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdGetDeps, v5GetDepsData(testV5UIN, "secret")),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().ValidateCredentials(mock.Anything, testV5UIN, "secret").Return(true, nil).Once()
+					e.Service.EXPECT().ValidateCredentials(mock.Anything, mock.Anything, testV5UIN, "secret").Return(true, nil).Once()
 					e.Sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 				},
 				nil,
@@ -540,7 +540,7 @@ func TestV5Handler_HandleGetDeps(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdGetDeps, v5GetDepsData(testV5UIN, "wrong")),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().ValidateCredentials(mock.Anything, testV5UIN, "wrong").Return(false, nil).Once()
+					e.Service.EXPECT().ValidateCredentials(mock.Anything, mock.Anything, testV5UIN, "wrong").Return(false, nil).Once()
 					e.Sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).
 						Run(func(_ *net.UDPAddr, p []byte) {
 							assert.Equal(t, ICQLegacySrvWrongPasswd, v5ServerCommand(p))
@@ -555,7 +555,7 @@ func TestV5Handler_HandleGetDeps(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdGetDeps, v5GetDepsData(testV5UIN, "secret")),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().ValidateCredentials(mock.Anything, testV5UIN, "secret").
+					e.Service.EXPECT().ValidateCredentials(mock.Anything, mock.Anything, testV5UIN, "secret").
 						Return(false, errors.New("db down")).Once()
 					e.Sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).
 						Run(func(_ *net.UDPAddr, p []byte) {
@@ -590,7 +590,7 @@ func TestV5Handler_HandleLogin(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdLogin, v5LoginData("secret", true)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
+					e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
 						return req.UIN == testV5UIN && req.Password == "secret"
 					})).Return(&AuthResult{Success: true, oscarSession: testAuthSuccessInstance()}, nil).Once()
 					e.Service.EXPECT().NotifyUserOnline(mock.Anything, testV5UIN, mock.Anything).Return(nil).Once()
@@ -610,7 +610,7 @@ func TestV5Handler_HandleLogin(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdLogin, v5LoginData("wrong", true)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything).
+					e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.Anything).
 						Return(&AuthResult{Success: false, ErrorCode: 0x0001}, nil).Once()
 					e.Sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 					e.Sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).
@@ -627,7 +627,7 @@ func TestV5Handler_HandleLogin(t *testing.T) {
 			pkt:     defaultV5Pkt(ICQLegacyCmdLogin, v5LoginData("secret", true)),
 			setup: v5CaseSetup(
 				func(e v5HandleEnv) {
-					e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything).
+					e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.Anything).
 						Return(nil, errors.New("auth failed")).Once()
 					e.Sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 					e.Sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).
@@ -2630,7 +2630,7 @@ func TestV5Handler_HandleLogin_DisplacesOtherUIN(t *testing.T) {
 		notified = append(notified, s.UIN)
 	})
 
-	svc.EXPECT().AuthenticateUser(mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
+	svc.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
 		return req.UIN == testV5UIN && req.Password == "secret"
 	})).Return(&AuthResult{Success: true, oscarSession: testAuthSuccessInstance()}, nil).Once()
 	svc.EXPECT().NotifyUserOnline(mock.Anything, testV5UIN, mock.Anything).Return(nil).Once()

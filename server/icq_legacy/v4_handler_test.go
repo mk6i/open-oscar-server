@@ -407,7 +407,7 @@ func TestV4Handler_HandleGetDeps(t *testing.T) {
 			session: nil,
 			wire:    defaultV4Pkt(ICQLegacyCmdGetDeps, v4GetDepsPayload(testV4UIN, "secret")),
 			setup: v4CaseSetup(func(e v4HandleEnv) {
-				e.Service.EXPECT().ValidateCredentials(mock.Anything, testV4UIN, "secret").Return(true, nil).Once()
+				e.Service.EXPECT().ValidateCredentials(mock.Anything, mock.Anything, testV4UIN, "secret").Return(true, nil).Once()
 				e.Sender.EXPECT().SendPacket(testV4Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 				e.Sender.EXPECT().SendToSession(mock.AnythingOfType("*icq_legacy.LegacySession"), mock.AnythingOfType("[]uint8")).
 					Run(func(_ *LegacySession, p []byte) {
@@ -423,7 +423,7 @@ func TestV4Handler_HandleGetDeps(t *testing.T) {
 			session: nil,
 			wire:    defaultV4Pkt(ICQLegacyCmdGetDeps, v4GetDepsPayload(testV4UIN, "wrong")),
 			setup: v4CaseSetup(func(e v4HandleEnv) {
-				e.Service.EXPECT().ValidateCredentials(mock.Anything, testV4UIN, "wrong").Return(false, nil).Once()
+				e.Service.EXPECT().ValidateCredentials(mock.Anything, mock.Anything, testV4UIN, "wrong").Return(false, nil).Once()
 				e.Sender.EXPECT().SendPacket(testV4Addr, mock.AnythingOfType("[]uint8")).
 					Run(func(_ *net.UDPAddr, p []byte) {
 						assert.Equal(e.T, ICQLegacySrvWrongPasswd, v4SrvCommand(p))
@@ -435,7 +435,7 @@ func TestV4Handler_HandleGetDeps(t *testing.T) {
 			session: nil,
 			wire:    defaultV4Pkt(ICQLegacyCmdGetDeps, v4GetDepsPayload(testV4UIN, "secret")),
 			setup: v4CaseSetup(func(e v4HandleEnv) {
-				e.Service.EXPECT().ValidateCredentials(mock.Anything, testV4UIN, "secret").
+				e.Service.EXPECT().ValidateCredentials(mock.Anything, mock.Anything, testV4UIN, "secret").
 					Return(false, errors.New("db down")).Once()
 				e.Sender.EXPECT().SendPacket(testV4Addr, mock.AnythingOfType("[]uint8")).
 					Run(func(_ *net.UDPAddr, p []byte) {
@@ -461,7 +461,7 @@ func TestV4Handler_HandleLogin(t *testing.T) {
 			session: nil,
 			wire:    defaultV4Pkt(ICQLegacyCmdLogin, v4LoginData("secret")),
 			setup: v4CaseSetup(func(e v4HandleEnv) {
-				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
+				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
 					return req.UIN == testV4UIN && req.Password == "secret" && req.Version == ICQLegacyVersionV4
 				})).Return(&AuthResult{Success: true, oscarSession: testAuthSuccessInstance()}, nil).Once()
 				e.Service.EXPECT().NotifyUserOnline(mock.Anything, testV4UIN, mock.Anything).Return(nil).Once()
@@ -477,7 +477,7 @@ func TestV4Handler_HandleLogin(t *testing.T) {
 			session: nil,
 			wire:    defaultV4Pkt(ICQLegacyCmdLogin, v4LoginData("wrong")),
 			setup: v4CaseSetup(func(e v4HandleEnv) {
-				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything).
+				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.Anything).
 					Return(&AuthResult{Success: false, ErrorCode: 0x0001}, nil).Once()
 				e.Sender.EXPECT().SendPacket(testV4Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 				e.Sender.EXPECT().SendPacket(testV4Addr, mock.AnythingOfType("[]uint8")).

@@ -104,7 +104,7 @@ func TestV1Handler_Handle_V1Login(t *testing.T) {
 			name: "auth success",
 			pkt:  buildV1LoginPacket(testV1UIN, testV1Seq, "secret", 0),
 			setup: v1CaseSetup(func(e v1HandleEnv) {
-				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
+				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
 					return req.UIN == testV1UIN && req.Password == "secret" && req.Version == ICQLegacyVersionV1
 				})).Return(&AuthResult{Success: true, oscarSession: testAuthSuccessInstance()}, nil).Once()
 				e.Service.EXPECT().NotifyStatusChange(mock.Anything, testV1UIN, uint32(0)).Return(nil).Once()
@@ -118,7 +118,7 @@ func TestV1Handler_Handle_V1Login(t *testing.T) {
 			name: "bad password",
 			pkt:  buildV1LoginPacket(testV1UIN, testV1Seq, "wrong", 0),
 			setup: v1CaseSetup(func(e v1HandleEnv) {
-				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything).
+				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.Anything).
 					Return(&AuthResult{Success: false}, nil).Once()
 				e.Sender.EXPECT().SendPacket(testV1Addr, mock.AnythingOfType("[]uint8")).
 					Run(func(_ *net.UDPAddr, p []byte) {
@@ -137,7 +137,7 @@ func TestV1Handler_Handle_V1Login(t *testing.T) {
 			name: "auth service error",
 			pkt:  buildV1LoginPacket(testV1UIN, testV1Seq, "secret", 0),
 			setup: v1CaseSetup(func(e v1HandleEnv) {
-				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything).
+				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.Anything).
 					Return(nil, errors.New("auth failed")).Once()
 				e.Sender.EXPECT().SendPacket(testV1Addr, mock.AnythingOfType("[]uint8")).
 					Run(func(_ *net.UDPAddr, p []byte) {
@@ -189,7 +189,7 @@ func TestV1Handler_Handle_GetDeps_notIntercepted(t *testing.T) {
 			name: "0x03F2 on V1 uses login not V2 getdeps",
 			pkt:  pkt,
 			setup: v1CaseSetup(func(e v1HandleEnv) {
-				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
+				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
 					return req.UIN == testV1UIN && req.Password == "secret"
 				})).Return(&AuthResult{Success: false}, nil).Once()
 				e.Sender.EXPECT().SendPacket(testV1Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
@@ -202,7 +202,7 @@ func TestV1Handler_Handle_sessionCreateFailure(t *testing.T) {
 	sender := newMockPacketSender(t)
 	svc := newMockLegacyService(t)
 	sessions := newTestLegacySessionManager()
-	svc.EXPECT().AuthenticateUser(mock.Anything, mock.Anything).
+	svc.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.Anything).
 		Return(&AuthResult{Success: true, oscarSession: nil}, nil).Once()
 	sender.EXPECT().SendPacket(testV1Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
 	h := newTestV1Handler(t, sender, svc, sessions)

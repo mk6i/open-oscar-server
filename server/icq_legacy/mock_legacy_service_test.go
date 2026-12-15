@@ -6,6 +6,7 @@ package icq_legacy
 
 import (
 	"context"
+	"net"
 
 	"github.com/mk6i/open-oscar-server/state"
 	mock "github.com/stretchr/testify/mock"
@@ -105,8 +106,8 @@ func (_c *mockLegacyService_AckOfflineMessages_Call) RunAndReturn(run func(ctx c
 }
 
 // AuthenticateUser provides a mock function for the type mockLegacyService
-func (_mock *mockLegacyService) AuthenticateUser(ctx context.Context, req AuthRequest) (*AuthResult, error) {
-	ret := _mock.Called(ctx, req)
+func (_mock *mockLegacyService) AuthenticateUser(ctx context.Context, addr *net.UDPAddr, req AuthRequest) (*AuthResult, error) {
+	ret := _mock.Called(ctx, addr, req)
 
 	if len(ret) == 0 {
 		panic("no return value specified for AuthenticateUser")
@@ -114,18 +115,18 @@ func (_mock *mockLegacyService) AuthenticateUser(ctx context.Context, req AuthRe
 
 	var r0 *AuthResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, AuthRequest) (*AuthResult, error)); ok {
-		return returnFunc(ctx, req)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *net.UDPAddr, AuthRequest) (*AuthResult, error)); ok {
+		return returnFunc(ctx, addr, req)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, AuthRequest) *AuthResult); ok {
-		r0 = returnFunc(ctx, req)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *net.UDPAddr, AuthRequest) *AuthResult); ok {
+		r0 = returnFunc(ctx, addr, req)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*AuthResult)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, AuthRequest) error); ok {
-		r1 = returnFunc(ctx, req)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *net.UDPAddr, AuthRequest) error); ok {
+		r1 = returnFunc(ctx, addr, req)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -139,24 +140,30 @@ type mockLegacyService_AuthenticateUser_Call struct {
 
 // AuthenticateUser is a helper method to define mock.On call
 //   - ctx context.Context
+//   - addr *net.UDPAddr
 //   - req AuthRequest
-func (_e *mockLegacyService_Expecter) AuthenticateUser(ctx any, req any) *mockLegacyService_AuthenticateUser_Call {
-	return &mockLegacyService_AuthenticateUser_Call{Call: _e.mock.On("AuthenticateUser", ctx, req)}
+func (_e *mockLegacyService_Expecter) AuthenticateUser(ctx any, addr any, req any) *mockLegacyService_AuthenticateUser_Call {
+	return &mockLegacyService_AuthenticateUser_Call{Call: _e.mock.On("AuthenticateUser", ctx, addr, req)}
 }
 
-func (_c *mockLegacyService_AuthenticateUser_Call) Run(run func(ctx context.Context, req AuthRequest)) *mockLegacyService_AuthenticateUser_Call {
+func (_c *mockLegacyService_AuthenticateUser_Call) Run(run func(ctx context.Context, addr *net.UDPAddr, req AuthRequest)) *mockLegacyService_AuthenticateUser_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 AuthRequest
+		var arg1 *net.UDPAddr
 		if args[1] != nil {
-			arg1 = args[1].(AuthRequest)
+			arg1 = args[1].(*net.UDPAddr)
+		}
+		var arg2 AuthRequest
+		if args[2] != nil {
+			arg2 = args[2].(AuthRequest)
 		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -167,7 +174,7 @@ func (_c *mockLegacyService_AuthenticateUser_Call) Return(authResult *AuthResult
 	return _c
 }
 
-func (_c *mockLegacyService_AuthenticateUser_Call) RunAndReturn(run func(ctx context.Context, req AuthRequest) (*AuthResult, error)) *mockLegacyService_AuthenticateUser_Call {
+func (_c *mockLegacyService_AuthenticateUser_Call) RunAndReturn(run func(ctx context.Context, addr *net.UDPAddr, req AuthRequest) (*AuthResult, error)) *mockLegacyService_AuthenticateUser_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -2224,8 +2231,8 @@ func (_c *mockLegacyService_UpdateWorkInfo_Call) RunAndReturn(run func(ctx conte
 }
 
 // ValidateCredentials provides a mock function for the type mockLegacyService
-func (_mock *mockLegacyService) ValidateCredentials(ctx context.Context, uin uint32, password string) (bool, error) {
-	ret := _mock.Called(ctx, uin, password)
+func (_mock *mockLegacyService) ValidateCredentials(ctx context.Context, addr *net.UDPAddr, uin uint32, password string) (bool, error) {
+	ret := _mock.Called(ctx, addr, uin, password)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ValidateCredentials")
@@ -2233,16 +2240,16 @@ func (_mock *mockLegacyService) ValidateCredentials(ctx context.Context, uin uin
 
 	var r0 bool
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, string) (bool, error)); ok {
-		return returnFunc(ctx, uin, password)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *net.UDPAddr, uint32, string) (bool, error)); ok {
+		return returnFunc(ctx, addr, uin, password)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, string) bool); ok {
-		r0 = returnFunc(ctx, uin, password)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *net.UDPAddr, uint32, string) bool); ok {
+		r0 = returnFunc(ctx, addr, uin, password)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32, string) error); ok {
-		r1 = returnFunc(ctx, uin, password)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *net.UDPAddr, uint32, string) error); ok {
+		r1 = returnFunc(ctx, addr, uin, password)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -2256,30 +2263,36 @@ type mockLegacyService_ValidateCredentials_Call struct {
 
 // ValidateCredentials is a helper method to define mock.On call
 //   - ctx context.Context
+//   - addr *net.UDPAddr
 //   - uin uint32
 //   - password string
-func (_e *mockLegacyService_Expecter) ValidateCredentials(ctx any, uin any, password any) *mockLegacyService_ValidateCredentials_Call {
-	return &mockLegacyService_ValidateCredentials_Call{Call: _e.mock.On("ValidateCredentials", ctx, uin, password)}
+func (_e *mockLegacyService_Expecter) ValidateCredentials(ctx any, addr any, uin any, password any) *mockLegacyService_ValidateCredentials_Call {
+	return &mockLegacyService_ValidateCredentials_Call{Call: _e.mock.On("ValidateCredentials", ctx, addr, uin, password)}
 }
 
-func (_c *mockLegacyService_ValidateCredentials_Call) Run(run func(ctx context.Context, uin uint32, password string)) *mockLegacyService_ValidateCredentials_Call {
+func (_c *mockLegacyService_ValidateCredentials_Call) Run(run func(ctx context.Context, addr *net.UDPAddr, uin uint32, password string)) *mockLegacyService_ValidateCredentials_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 uint32
+		var arg1 *net.UDPAddr
 		if args[1] != nil {
-			arg1 = args[1].(uint32)
+			arg1 = args[1].(*net.UDPAddr)
 		}
-		var arg2 string
+		var arg2 uint32
 		if args[2] != nil {
-			arg2 = args[2].(string)
+			arg2 = args[2].(uint32)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -2290,7 +2303,7 @@ func (_c *mockLegacyService_ValidateCredentials_Call) Return(b bool, err error) 
 	return _c
 }
 
-func (_c *mockLegacyService_ValidateCredentials_Call) RunAndReturn(run func(ctx context.Context, uin uint32, password string) (bool, error)) *mockLegacyService_ValidateCredentials_Call {
+func (_c *mockLegacyService_ValidateCredentials_Call) RunAndReturn(run func(ctx context.Context, addr *net.UDPAddr, uin uint32, password string) (bool, error)) *mockLegacyService_ValidateCredentials_Call {
 	_c.Call.Return(run)
 	return _c
 }

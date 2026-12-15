@@ -11,7 +11,16 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"golang.org/x/time/rate"
 )
+
+// testClientAddr is the address of the client in service tests.
+var testClientAddr = &net.UDPAddr{IP: net.ParseIP("203.0.113.7"), Port: 4000}
+
+// newUnlimitedLoginLimiter returns a login limiter that never refuses.
+func newUnlimitedLoginLimiter() *IPRateLimiter {
+	return NewIPRateLimiter(rate.Inf, 1)
+}
 
 // mockParams is a helper struct that centralizes mock function call parameters
 // in one place for a table test

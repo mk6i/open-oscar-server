@@ -307,6 +307,10 @@ func (s *Server) handleConnection(ctx context.Context, conn net.Conn, endpointCf
 // proxy sends as soon as it connects.
 var proxyHeaderTimeout = 10 * time.Second
 
+// signonFrameTimeout bounds the wait for the client's signon frame, so a
+// connection that never signs on doesn't hold a goroutine or a proxy slot.
+var signonFrameTimeout = 30 * time.Second
+
 // readProxyHeader reads the PROXY protocol (v1 or v2) header the proxy
 // prepends to conn, and returns the client address the header carries. A
 // LOCAL header, or one without a TCP source address, gives the proxy's address.
@@ -357,6 +361,10 @@ func (s oscarServer) routeConnection(ctx context.Context, conn net.Conn, endpoin
 	br := conn.(bufferedConn).br
 	flapc := wire.NewFlapClient(100, br, conn)
 
+	if err := conn.SetDeadline(time.Now().Add(signonFrameTimeout)); err != nil {
+		return fmt.Errorf("failed to set deadline: %w", err)
+	}
+
 	// send flap signon with server capabilities
 	if err := flapc.SendSignonFrame(nil); err != nil {
 		return err
@@ -380,6 +388,10 @@ func (s oscarServer) routeConnection(ctx context.Context, conn net.Conn, endpoin
 	}
 
 	if flap.HasTag(wire.OServiceTLVTagsLoginCookie) {
+		// a service session lasts until the client disconnects
+		if err := conn.SetDeadline(time.Time{}); err != nil {
+			return fmt.Errorf("failed to clear deadline: %w", err)
+		}
 		return s.connectToOSCARService(ctx, flap, flapc, conn, endpointCfg)
 	}
 
@@ -858,12 +870,14 @@ func (s oscarServer) dispatchIncomingMessages(
 // It caches individual rate limiters by IP address and supports tagging requests
 // as originating from the BUCP or FLAP auth.
 //
-// The limiter uses an in-memory cache with TTL expiration, so rate limits reset
-// after the TTL if no activity is observed for a given IP.
+// An IP's limiter is dropped once its bucket would be full again, counted from
+// the IP's last request, so dropping it never resets a limit early.
 type IPRateLimiter struct {
+	mu    sync.Mutex
 	cache *cache.Cache // In-memory cache mapping IPs to rate limiters with optional BUCP tag
 	rate  rate.Limit   // Requests allowed per second
 	burst int          // Maximum burst size allowed
+	ttl   time.Duration
 }
 
 type rateLimitEntry struct {
@@ -871,41 +885,44 @@ type rateLimitEntry struct {
 	limiter *rate.Limiter
 }
 
-// NewIPRateLimiter initializes a new IPRateLimiter with the specified rate,
-// burst size, and TTL for each IP's limiter. Entries expire after 2×TTL.
-func NewIPRateLimiter(rate rate.Limit, burst int, ttl time.Duration) *IPRateLimiter {
+// NewIPRateLimiter initializes a new IPRateLimiter that allows each IP burst
+// requests, refilled at rate r.
+func NewIPRateLimiter(r rate.Limit, burst int) *IPRateLimiter {
+	// an IP's bucket is full again after ttl, so forgetting it loses nothing
+	ttl := time.Duration(float64(burst) / float64(r) * float64(time.Second))
 	return &IPRateLimiter{
-		cache: cache.New(ttl, 2*ttl),
-		rate:  rate,
+		cache: cache.New(ttl, ttl),
+		rate:  r,
 		burst: burst,
+		ttl:   ttl,
 	}
+}
+
+// entry returns ip's entry, creating it if needed, and keeps it for another
+// ttl. The caller holds l.mu.
+func (l *IPRateLimiter) entry(ip string) *rateLimitEntry {
+	e, found := l.cache.Get(ip)
+	if !found {
+		e = &rateLimitEntry{limiter: rate.NewLimiter(l.rate, l.burst)}
+	}
+	l.cache.Set(ip, e, l.ttl)
+	return e.(*rateLimitEntry)
 }
 
 // SetBUCP marks the rate limiter for the given IP as originating from BUCP auth
 // (default FLAP auth).
 func (l *IPRateLimiter) SetBUCP(ip string) {
-	limiter, found := l.cache.Get(ip)
-	if !found {
-		limiter = &rateLimitEntry{
-			isBUCP:  true,
-			limiter: rate.NewLimiter(l.rate, l.burst),
-		}
-		l.cache.Set(ip, limiter, cache.DefaultExpiration)
-	}
-	limiter.(*rateLimitEntry).isBUCP = true
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entry(ip).isBUCP = true
 }
 
 // Allow checks if a request from the given IP is allowed under its rate limit.
 // It returns whether the request is allowed and whether the connection uses
 // BUCP auth.
 func (l *IPRateLimiter) Allow(ip string) (allowed bool, isBUCP bool) {
-	limiter, found := l.cache.Get(ip)
-	if !found {
-		limiter = &rateLimitEntry{
-			limiter: rate.NewLimiter(l.rate, l.burst),
-		}
-		l.cache.Set(ip, limiter, cache.DefaultExpiration)
-	}
-	entry := limiter.(*rateLimitEntry)
-	return entry.limiter.Allow(), entry.isBUCP
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.entry(ip)
+	return e.limiter.Allow(), e.isBUCP
 }

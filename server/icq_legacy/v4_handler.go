@@ -471,7 +471,7 @@ func (h *V4Handler) handleGetDeps(addr *net.UDPAddr, seq1, seq2 uint16, uin uint
 		Version:  ICQLegacyVersionV4,
 	}
 
-	loginOK, err := h.service.ValidateCredentials(ctx, authReq.UIN, authReq.Password)
+	loginOK, err := h.service.ValidateCredentials(ctx, addr, authReq.UIN, authReq.Password)
 	if err != nil {
 		h.logger.Error("V4 getdeps authentication error", "err", err, "uin", dataUIN)
 		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))
@@ -596,7 +596,7 @@ func (h *V4Handler) handleLogin(session *LegacySession, addr *net.UDPAddr, seq1,
 		Version:  ICQLegacyVersionV4,
 	}
 
-	authResult, err := h.service.AuthenticateUser(ctx, authReq)
+	authResult, err := h.service.AuthenticateUser(ctx, addr, authReq)
 	if err != nil {
 		h.logger.Error("V4 login authentication error", "err", err, "uin", uin)
 		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))

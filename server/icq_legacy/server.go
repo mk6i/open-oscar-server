@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/mk6i/open-oscar-server/config"
+	"github.com/patrickmn/go-cache"
+	"golang.org/x/time/rate"
 )
 
 const (
@@ -315,4 +317,38 @@ func (s *LegacyServer) ListenAndServe() error {
 // This method matches the interface used by other servers in the project.
 func (s *LegacyServer) Shutdown(ctx context.Context) error {
 	return s.Stop()
+}
+
+// IPRateLimiter limits events per IP address with a token bucket per IP.
+type IPRateLimiter struct {
+	mu    sync.Mutex
+	cache *cache.Cache
+	rate  rate.Limit
+	burst int
+	ttl   time.Duration
+}
+
+// NewIPRateLimiter returns an IPRateLimiter that allows each IP burst events,
+// refilled at rate r.
+func NewIPRateLimiter(r rate.Limit, burst int) *IPRateLimiter {
+	// an IP's bucket is full again after ttl, so forgetting it loses nothing
+	ttl := time.Duration(float64(burst) / float64(r) * float64(time.Second))
+	return &IPRateLimiter{
+		cache: cache.New(ttl, ttl),
+		rate:  r,
+		burst: burst,
+		ttl:   ttl,
+	}
+}
+
+// Allow reports whether ip may have another event now, and uses it up if so.
+func (l *IPRateLimiter) Allow(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	limiter, found := l.cache.Get(ip)
+	if !found {
+		limiter = rate.NewLimiter(l.rate, l.burst)
+	}
+	l.cache.Set(ip, limiter, l.ttl)
+	return limiter.(*rate.Limiter).Allow()
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/mk6i/open-oscar-server/config"
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
+	"github.com/patrickmn/go-cache"
 )
 
 // ICQLegacyService provides the service layer for legacy ICQ protocols (v2-v5).
@@ -45,8 +47,14 @@ type ICQLegacyService struct {
 	// legacySessionManager tracks legacy ICQ UDP sessions for presence, messaging,
 	// and contact notifications (shared with protocol handlers).
 	legacySessionManager *LegacySessionManager
-	logger               *slog.Logger
-	timeNow              func() time.Time
+	// loginLimiter limits password checks per client IP
+	loginLimiter *IPRateLimiter
+	// passedChecks holds the client addresses and UINs that just passed a
+	// password check, so the login that follows doesn't count as another
+	// attempt.
+	passedChecks *cache.Cache
+	logger       *slog.Logger
+	timeNow      func() time.Time
 }
 
 // NewICQLegacyService creates a new ICQLegacyService with the given dependencies.
@@ -66,6 +74,7 @@ func NewICQLegacyService(
 	buddyService BuddyService,
 	icbmSvc ICBMService,
 	legacySessionManager *LegacySessionManager,
+	loginLimiter *IPRateLimiter,
 	logger *slog.Logger,
 ) *ICQLegacyService {
 	return &ICQLegacyService{
@@ -84,15 +93,58 @@ func NewICQLegacyService(
 		buddyService:          buddyService,
 		icbmService:           icbmSvc,
 		legacySessionManager:  legacySessionManager,
+		loginLimiter:          loginLimiter,
+		passedChecks:          cache.New(time.Minute, time.Minute),
 		logger:                logger,
 		timeNow:               time.Now,
 	}
 }
 
-// ValidateCredentials checks if the given UIN and password are valid.
-// Returns true if credentials are valid, false otherwise.
+// ValidateCredentials checks if the given UIN and password are valid, for a
+// client at addr. Returns true if credentials are valid, false otherwise, and
+// false once addr has used up its login attempts. When the password is valid,
+// the next AuthenticateUser for the same addr and UIN within a minute doesn't
+// count as another attempt.
 // The password is validated by AuthService without registering a BOS session.
-func (s *ICQLegacyService) ValidateCredentials(ctx context.Context, uin uint32, password string) (bool, error) {
+func (s *ICQLegacyService) ValidateCredentials(ctx context.Context, addr *net.UDPAddr, uin uint32, password string) (bool, error) {
+	if !s.allowLogin(ctx, addr, uin) {
+		return false, nil
+	}
+	ok, err := s.checkPassword(ctx, uin, password)
+	if ok {
+		s.passedChecks.SetDefault(passedCheckKey(addr, uin), struct{}{})
+	}
+	return ok, err
+}
+
+// takePassedCheck reports whether the client at addr just passed a password
+// check for uin, and forgets it.
+func (s *ICQLegacyService) takePassedCheck(addr *net.UDPAddr, uin uint32) bool {
+	key := passedCheckKey(addr, uin)
+	if _, found := s.passedChecks.Get(key); !found {
+		return false
+	}
+	s.passedChecks.Delete(key)
+	return true
+}
+
+func passedCheckKey(addr *net.UDPAddr, uin uint32) string {
+	return addr.String() + "/" + strconv.FormatUint(uint64(uin), 10)
+}
+
+// allowLogin reports whether the client at addr may make another login
+// attempt.
+func (s *ICQLegacyService) allowLogin(ctx context.Context, addr *net.UDPAddr, uin uint32) bool {
+	if s.loginLimiter.Allow(addr.IP.String()) {
+		return true
+	}
+	s.logger.InfoContext(ctx, "legacy ICQ login rate limited", "uin", uin, "addr", addr.String())
+	return false
+}
+
+// checkPassword checks a password without a login limit, for a signed-on
+// user's own account.
+func (s *ICQLegacyService) checkPassword(ctx context.Context, uin uint32, password string) (bool, error) {
 	if uin == 0 {
 		return false, nil
 	}
@@ -120,11 +172,17 @@ func (s *ICQLegacyService) ValidateCredentials(ctx context.Context, uin uint32, 
 //
 // The method does NOT contain any protocol-specific packet building logic.
 // Handlers are responsible for building protocol-specific responses based on
-// the returned AuthResult.
-func (s *ICQLegacyService) AuthenticateUser(ctx context.Context, req AuthRequest) (*AuthResult, error) {
+// the returned AuthResult. A client at addr that has used up its login
+// attempts gets a failed result, unless ValidateCredentials just passed for
+// the same addr and UIN.
+func (s *ICQLegacyService) AuthenticateUser(ctx context.Context, addr *net.UDPAddr, req AuthRequest) (*AuthResult, error) {
 	result := &AuthResult{
 		Success:   false,
 		ErrorCode: 0x0001, // Default to bad password error
+	}
+
+	if !s.takePassedCheck(addr, req.UIN) && !s.allowLogin(ctx, addr, req.UIN) {
+		return result, nil
 	}
 
 	// Validate that UIN is provided
@@ -1464,7 +1522,7 @@ func (s *ICQLegacyService) DeleteUser(ctx context.Context, uin uint32, password 
 	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
 
 	// First validate the password
-	valid, err := s.ValidateCredentials(ctx, uin, password)
+	valid, err := s.checkPassword(ctx, uin, password)
 	if err != nil {
 		return fmt.Errorf("validating credentials: %w", err)
 	}
@@ -1565,7 +1623,7 @@ func (s *ICQLegacyService) SetPassword(ctx context.Context, uin uint32, oldPassw
 
 	// If old password is provided, validate it first
 	if oldPassword != "" {
-		valid, err := s.ValidateCredentials(ctx, uin, oldPassword)
+		valid, err := s.checkPassword(ctx, uin, oldPassword)
 		if err != nil {
 			s.logger.Error("SetPassword: failed to validate old password",
 				"uin", uin,

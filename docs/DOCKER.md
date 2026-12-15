@@ -73,6 +73,13 @@ By default, you can enter *any* screen name and password at the AIM sign-in scre
 should set `DISABLE_AUTH=false` in `config/ssl/settings.env` to enforce account authentication. User accounts can be
 created via the [Management API](../README.md#-management-api).
 
+> nginx limits login attempts, requests and connections per client IP, so it needs to see each client's real address.
+Docker Desktop (macOS and Windows) replaces it with an internal Docker address, so every client shares one set of limits
+and a few busy clients can lock everyone else out. That's fine for trying the server out; for production, run Docker
+Engine on a Linux host, where published ports keep the client's address. To check, sign on (or open
+`http://<OSCAR_HOST>/certs/nss/`) from another machine and run `docker compose logs nginx`: the log lines should start
+with that machine's IP, not a Docker address such as `172.18.0.1`.
+
 ### 6. Client Configuration
 
 #### Certificate Database

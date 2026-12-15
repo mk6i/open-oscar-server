@@ -3,6 +3,7 @@ package icq_legacy
 import (
 	"context"
 	"log/slog"
+	"net"
 	"strconv"
 	"testing"
 	"time"
@@ -12,7 +13,134 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"golang.org/x/time/rate"
 )
+
+// Once a client address has used up its login attempts, logins from it fail
+// without a password check, whichever login path they take. A login right
+// after a passed ValidateCredentials for the same address and UIN doesn't
+// count as another attempt.
+func TestICQLegacyService_loginRateLimit(t *testing.T) {
+	otherAddr := &net.UDPAddr{IP: net.ParseIP("203.0.113.8"), Port: 4000}
+	sameIPOtherPort := &net.UDPAddr{IP: testClientAddr.IP, Port: testClientAddr.Port + 1}
+	type attempt struct {
+		authenticate bool // AuthenticateUser instead of ValidateCredentials
+		addr         *net.UDPAddr
+		uin          uint32 // 12345 if zero
+		passwordOK   bool
+		wantChecked  bool
+	}
+	tests := []struct {
+		name     string
+		attempts []attempt
+	}{
+		{
+			name: "AuthenticateUser",
+			attempts: []attempt{
+				{authenticate: true, addr: testClientAddr, wantChecked: true},
+				{authenticate: true, addr: testClientAddr, wantChecked: false},
+			},
+		},
+		{
+			name: "ValidateCredentials",
+			attempts: []attempt{
+				{addr: testClientAddr, wantChecked: true},
+				{addr: testClientAddr, wantChecked: false},
+			},
+		},
+		{
+			name: "both paths share an address's attempts",
+			attempts: []attempt{
+				{addr: testClientAddr, wantChecked: true},
+				{authenticate: true, addr: testClientAddr, wantChecked: false},
+			},
+		},
+		{
+			name: "another address still gets its attempts",
+			attempts: []attempt{
+				{addr: testClientAddr, wantChecked: true},
+				{addr: testClientAddr, wantChecked: false},
+				{authenticate: true, addr: otherAddr, wantChecked: true},
+			},
+		},
+		{
+			name: "a login after a passed check is not another attempt",
+			attempts: []attempt{
+				{addr: testClientAddr, passwordOK: true, wantChecked: true},
+				{authenticate: true, addr: testClientAddr, wantChecked: true},
+				{authenticate: true, addr: testClientAddr, wantChecked: false},
+			},
+		},
+		{
+			name: "a passed check doesn't cover another UIN",
+			attempts: []attempt{
+				{addr: testClientAddr, passwordOK: true, wantChecked: true},
+				{authenticate: true, addr: testClientAddr, uin: 54321, wantChecked: false},
+			},
+		},
+		{
+			name: "a passed check doesn't cover another port on the same IP",
+			attempts: []attempt{
+				{addr: testClientAddr, passwordOK: true, wantChecked: true},
+				{authenticate: true, addr: sameIPOtherPort, wantChecked: false},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			authSvc := newMockAuthService(t)
+			svc := NewICQLegacyService(
+				authSvc,
+				newMockUserManager(t),
+				newMockAccountManager(t),
+				newMockSessionRetriever(t),
+				newMockMessageRelayer(t),
+				newMockBuddyBroadcaster(t),
+				newMockOfflineMessageManager(t),
+				newMockICQUserFinder(t),
+				newMockICQUserUpdater(t),
+				newMockFeedbagManager(t),
+				newMockRelationshipFetcher(t),
+				newMockBuddyListRegistry(t),
+				newMockBuddyService(t),
+				newMockICBMService(t),
+				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+				NewIPRateLimiter(rate.Every(time.Hour), 1),
+				slog.Default(),
+			)
+
+			for i, a := range tt.attempts {
+				uin := a.uin
+				if uin == 0 {
+					uin = 12345
+				}
+				if a.wantChecked {
+					block := wire.TLVRestBlock{
+						TLVList: []wire.TLV{
+							wire.NewTLVBE(wire.LoginTLVTagsErrorSubcode, wire.LoginErrInvalidPassword),
+						},
+					}
+					if a.passwordOK {
+						block = wire.TLVRestBlock{}
+					}
+					authSvc.EXPECT().FLAPLogin(mock.Anything, mock.Anything, config.Endpoint{}).
+						Return(block, nil).Once()
+				}
+				if a.authenticate {
+					got, err := svc.AuthenticateUser(context.Background(), a.addr, AuthRequest{UIN: uin, Password: "guess"})
+					assert.NoError(t, err)
+					assert.False(t, got.Success, "attempt %d", i)
+					assert.Equal(t, uint16(0x0001), got.ErrorCode, "attempt %d", i)
+				} else {
+					ok, err := svc.ValidateCredentials(context.Background(), a.addr, uin, "guess")
+					assert.NoError(t, err)
+					assert.Equal(t, a.passwordOK, ok, "attempt %d", i)
+				}
+			}
+		})
+	}
+}
 
 func TestICQLegacyService_AuthenticateUser(t *testing.T) {
 	password := "secret123"
@@ -149,10 +277,11 @@ func TestICQLegacyService_AuthenticateUser(t *testing.T) {
 				newMockBuddyService(t),
 				newMockICBMService(t),
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+				newUnlimitedLoginLimiter(),
 				slog.Default(),
 			)
 
-			got, err := svc.AuthenticateUser(context.Background(), tc.req)
+			got, err := svc.AuthenticateUser(context.Background(), testClientAddr, tc.req)
 
 			if tc.wantErr != nil {
 				assert.ErrorIs(t, err, tc.wantErr)
@@ -354,6 +483,7 @@ func TestICQLegacyService_ProcessMessage(t *testing.T) {
 				newMockBuddyService(t),
 				icbmSvc,
 				tc.legacyMgr,
+				newUnlimitedLoginLimiter(),
 				slog.Default(),
 			)
 
@@ -460,6 +590,7 @@ func TestICQLegacyService_ProcessContactList(t *testing.T) {
 				buddySvc,
 				newMockICBMService(t),
 				tc.legacyMgr,
+				newUnlimitedLoginLimiter(),
 				slog.Default(),
 			)
 
@@ -536,6 +667,7 @@ func TestICQLegacyService_ProcessStatusChange(t *testing.T) {
 				newMockBuddyService(t),
 				newMockICBMService(t),
 				tc.legacyMgr,
+				newUnlimitedLoginLimiter(),
 				slog.Default(),
 			)
 
@@ -680,6 +812,7 @@ func TestICQLegacyService_SearchByUIN(t *testing.T) {
 				newMockBuddyService(t),
 				newMockICBMService(t),
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+				newUnlimitedLoginLimiter(),
 				slog.Default(),
 			)
 
@@ -767,6 +900,7 @@ func TestICQLegacyService_GetFullUserInfo(t *testing.T) {
 				newMockBuddyService(t),
 				newMockICBMService(t),
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+				newUnlimitedLoginLimiter(),
 				slog.Default(),
 			)
 
@@ -844,6 +978,7 @@ func TestICQLegacyService_GetUserInfoForProtocol(t *testing.T) {
 				newMockBuddyService(t),
 				newMockICBMService(t),
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+				newUnlimitedLoginLimiter(),
 				slog.Default(),
 			)
 
@@ -971,6 +1106,7 @@ func TestICQLegacyService_SearchByName(t *testing.T) {
 				newMockBuddyService(t),
 				newMockICBMService(t),
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+				newUnlimitedLoginLimiter(),
 				slog.Default(),
 			)
 
@@ -1065,6 +1201,7 @@ func TestICQLegacyService_GetOfflineMessages(t *testing.T) {
 				newMockBuddyService(t),
 				newMockICBMService(t),
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+				newUnlimitedLoginLimiter(),
 				slog.Default(),
 			)
 
@@ -1119,6 +1256,7 @@ func TestICQLegacyService_RegisterNewUser(t *testing.T) {
 				newMockBuddyService(t),
 				newMockICBMService(t),
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+				newUnlimitedLoginLimiter(),
 				slog.Default(),
 			)
 
@@ -1228,6 +1366,7 @@ func TestICQLegacyService_DeleteUser(t *testing.T) {
 				newMockBuddyService(t),
 				newMockICBMService(t),
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
+				newUnlimitedLoginLimiter(),
 				slog.Default(),
 			)
 

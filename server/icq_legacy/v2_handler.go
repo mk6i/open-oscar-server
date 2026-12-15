@@ -206,7 +206,7 @@ func (h *V2Handler) handleLogin(session *LegacySession, addr *net.UDPAddr, pkt *
 		Version:  pkt.Version,
 	}
 
-	authResult, err := h.service.AuthenticateUser(ctx, authReq)
+	authResult, err := h.service.AuthenticateUser(ctx, addr, authReq)
 	if err != nil {
 		h.logger.Error("authentication error", "err", err, "uin", pkt.UIN)
 		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(pkt.SeqNum, pkt.Version))
@@ -1033,7 +1033,7 @@ func (h *V2Handler) handleGetDeps(addr *net.UDPAddr, packet []byte) error {
 		Version:  ICQLegacyVersionV2,
 	}
 
-	loginOK, err := h.service.ValidateCredentials(ctx, authReq.UIN, authReq.Password)
+	loginOK, err := h.service.ValidateCredentials(ctx, addr, authReq.UIN, authReq.Password)
 	if err != nil || !loginOK {
 		h.logger.Info("getdeps failed - invalid credentials", "uin", uin)
 		return h.sendBadPassword(addr, seq1, 2)

@@ -340,7 +340,7 @@ func TestV2Handler_HandleGetDeps(t *testing.T) {
 			name: "valid credentials",
 			pkt:  buildV2GetDepsWire(testV2UIN, "secret"),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().ValidateCredentials(mock.Anything, testV2UIN, "secret").Return(true, nil).Once()
+				e.Service.EXPECT().ValidateCredentials(mock.Anything, mock.Anything, testV2UIN, "secret").Return(true, nil).Once()
 				e.Sender.EXPECT().SendPacket(testV2Addr, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
 			}, nil),
 		},
@@ -348,7 +348,7 @@ func TestV2Handler_HandleGetDeps(t *testing.T) {
 			name: "invalid credentials",
 			pkt:  buildV2GetDepsWire(testV2UIN, "wrong"),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().ValidateCredentials(mock.Anything, testV2UIN, "wrong").Return(false, nil).Once()
+				e.Service.EXPECT().ValidateCredentials(mock.Anything, mock.Anything, testV2UIN, "wrong").Return(false, nil).Once()
 				e.Sender.EXPECT().SendPacket(testV2Addr, mock.AnythingOfType("[]uint8")).
 					Run(func(_ *net.UDPAddr, p []byte) {
 						assert.Equal(e.T, ICQLegacySrvWrongPasswd, v2ServerCommand(p))
@@ -359,7 +359,7 @@ func TestV2Handler_HandleGetDeps(t *testing.T) {
 			name: "service error",
 			pkt:  buildV2GetDepsWire(testV2UIN, "secret"),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().ValidateCredentials(mock.Anything, testV2UIN, "secret").
+				e.Service.EXPECT().ValidateCredentials(mock.Anything, mock.Anything, testV2UIN, "secret").
 					Return(false, errors.New("db down")).Once()
 				e.Sender.EXPECT().SendPacket(testV2Addr, mock.AnythingOfType("[]uint8")).
 					Run(func(_ *net.UDPAddr, p []byte) {
@@ -377,7 +377,7 @@ func TestV2Handler_HandleLogin(t *testing.T) {
 			session: nil,
 			pkt:     buildV2ClientPacket(defaultV2Pkt(ICQLegacyCmdLogin, v2LoginData("secret"))),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
+				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.MatchedBy(func(req AuthRequest) bool {
 					return req.UIN == testV2UIN && req.Password == "secret"
 				})).Return(&AuthResult{Success: true, oscarSession: testAuthSuccessInstance()}, nil).Once()
 				e.Service.EXPECT().NotifyUserOnline(mock.Anything, testV2UIN, mock.Anything).Return(nil).Once()
@@ -392,7 +392,7 @@ func TestV2Handler_HandleLogin(t *testing.T) {
 			session: nil,
 			pkt:     buildV2ClientPacket(defaultV2Pkt(ICQLegacyCmdLogin, v2LoginData("wrong"))),
 			setup: v2CaseSetup(func(e v2HandleEnv) {
-				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything).
+				e.Service.EXPECT().AuthenticateUser(mock.Anything, mock.Anything, mock.Anything).
 					Return(&AuthResult{Success: false, ErrorCode: 0x0001}, nil).Once()
 				e.Sender.EXPECT().SendPacket(testV2Addr, mock.AnythingOfType("[]uint8")).
 					Run(func(_ *net.UDPAddr, p []byte) {

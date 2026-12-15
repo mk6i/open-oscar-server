@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -396,6 +397,57 @@ func TestServer_handleConnection_silentProxyProtocolClient(t *testing.T) {
 	assert.Contains(t, logs.String(), "remove ?client_addr=proxy_protocol from its OSCAR_LISTENERS_SSL entry")
 }
 
+func TestOscarServer_RouteConnection_SignonFrameTimeout(t *testing.T) {
+	defer func(timeout time.Duration) { signonFrameTimeout = timeout }(signonFrameTimeout)
+	signonFrameTimeout = 50 * time.Millisecond
+
+	tests := []struct {
+		name   string
+		client func(t *testing.T, conn net.Conn)
+	}{
+		{
+			name:   "client never reads the server's hello",
+			client: func(t *testing.T, conn net.Conn) {},
+		},
+		{
+			name: "client reads the hello and sends nothing",
+			client: func(t *testing.T, conn net.Conn) {
+				assert.NoError(t, wire.UnmarshalBE(&wire.FLAPFrame{}, conn))
+			},
+		},
+		{
+			name: "client sends part of a signon frame",
+			client: func(t *testing.T, conn net.Conn) {
+				assert.NoError(t, wire.UnmarshalBE(&wire.FLAPFrame{}, conn))
+				_, err := conn.Write([]byte{0x2a, 0x01, 0x00})
+				assert.NoError(t, err)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clientConn, serverConn := net.Pipe()
+			defer func() { _ = clientConn.Close() }()
+			go tt.client(t, clientConn)
+
+			rt := oscarServer{logger: slog.Default()}
+			conn := fakeConn{Conn: serverConn, remote: &net.TCPAddr{IP: net.ParseIP("203.0.113.7"), Port: 1234}}
+
+			done := make(chan error, 1)
+			go func() {
+				done <- rt.routeConnection(context.Background(), newBufferedConn(conn), config.Endpoint{})
+			}()
+			select {
+			case err := <-done:
+				assert.ErrorIs(t, err, os.ErrDeadlineExceeded)
+			case <-time.After(time.Second):
+				t.Fatal("routeConnection kept waiting for a signon frame")
+			}
+		})
+	}
+}
+
 type fakeConn struct {
 	net.Conn // embed the real connection
 	local    net.Addr
@@ -538,7 +590,7 @@ func TestOscarServer_RouteConnection_Auth_BUCP(t *testing.T) {
 				rateLimitUpdater: noopRateLimitUpdater{},
 				authService:      authService,
 				logger:           slog.Default(),
-				ipRateLimiter:    NewIPRateLimiter(rate.Every(1*time.Minute), 10, 1*time.Minute),
+				ipRateLimiter:    NewIPRateLimiter(rate.Every(1*time.Minute), 10),
 			}
 			assert.NoError(t, rt.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "localhost:5190"}}))
 
@@ -617,7 +669,7 @@ func TestOscarServer_RouteConnection_Auth_FLAP(t *testing.T) {
 		rateLimitUpdater: noopRateLimitUpdater{},
 		authService:      authService,
 		logger:           slog.Default(),
-		ipRateLimiter:    NewIPRateLimiter(rate.Every(1*time.Minute), 10, 1*time.Minute),
+		ipRateLimiter:    NewIPRateLimiter(rate.Every(1*time.Minute), 10),
 	}
 	assert.NoError(t, rt.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "localhost:5190"}}))
 
@@ -625,6 +677,10 @@ func TestOscarServer_RouteConnection_Auth_FLAP(t *testing.T) {
 }
 
 func TestOscarServer_RouteConnection_BOS(t *testing.T) {
+	defer func(timeout time.Duration) { signonFrameTimeout = timeout }(signonFrameTimeout)
+	signonFrameTimeout = 50 * time.Millisecond
+
+	// the session must outlive the signon deadline
 	t.Run("frames sent separately", func(t *testing.T) {
 		testRouteConnectionBOS(t, false)
 	})
@@ -688,6 +744,7 @@ func testRouteConnectionBOS(t *testing.T, oneWrite bool) {
 		assert.NoError(t, flapc.ReceiveSNAC(&frame, &body))
 
 		if !oneWrite {
+			time.Sleep(2 * signonFrameTimeout)
 			assert.NoError(t, flapc.SendSNAC(clientOnline, struct{}{}))
 		}
 	}()
@@ -767,7 +824,16 @@ func testRouteConnectionBOS(t *testing.T, oneWrite bool) {
 	}
 	assert.NoError(t, rt.routeConnection(context.Background(), newBufferedConn(clientFake), config.Endpoint{}))
 
-	wg.Wait()
+	handled := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(handled)
+	}()
+	select {
+	case <-handled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the session ended before handling the client's request")
+	}
 }
 
 // A BOS connection on the SSL listener gets the client address from the PROXY
@@ -1994,3 +2060,79 @@ func TestOscarServer_RouteConnection_UnexpectedProxyHeader(t *testing.T) {
 
 // The relay reuses the buffer of a connection routed to it through this method.
 var _ interface{ BufferedReader() *bufio.Reader } = bufferedConn{}
+
+func TestIPRateLimiter_Allow(t *testing.T) {
+	tests := []struct {
+		name       string
+		bucp       string // IP marked as BUCP before the calls
+		calls      []string
+		wantAllow  []bool
+		wantIsBUCP []bool
+	}{
+		{
+			name:       "an IP gets its burst, then is refused",
+			calls:      []string{"203.0.113.7", "203.0.113.7", "203.0.113.7"},
+			wantAllow:  []bool{true, true, false},
+			wantIsBUCP: []bool{false, false, false},
+		},
+		{
+			name:       "each IP has its own bucket",
+			calls:      []string{"203.0.113.7", "203.0.113.7", "203.0.113.8", "203.0.113.7"},
+			wantAllow:  []bool{true, true, true, false},
+			wantIsBUCP: []bool{false, false, false, false},
+		},
+		{
+			name:       "an IP marked as BUCP is reported as BUCP",
+			bucp:       "203.0.113.7",
+			calls:      []string{"203.0.113.7", "203.0.113.8"},
+			wantAllow:  []bool{true, true},
+			wantIsBUCP: []bool{true, false},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := NewIPRateLimiter(rate.Every(time.Hour), 2)
+			if tt.bucp != "" {
+				l.SetBUCP(tt.bucp)
+			}
+			for i, ip := range tt.calls {
+				allowed, isBUCP := l.Allow(ip)
+				assert.Equal(t, tt.wantAllow[i], allowed, "call %d from %s", i, ip)
+				assert.Equal(t, tt.wantIsBUCP[i], isBUCP, "call %d from %s", i, ip)
+			}
+		})
+	}
+}
+
+// An IP's bucket is kept until it would be full again, counted from the IP's
+// last request, so waiting out the entry never refills the bucket early.
+func TestIPRateLimiter_entryLifetime(t *testing.T) {
+	l := NewIPRateLimiter(rate.Every(time.Hour), 2)
+	assert.Equal(t, 2*time.Hour, l.ttl)
+
+	l.Allow("203.0.113.7")
+	first := l.cache.Items()["203.0.113.7"].Expiration
+	time.Sleep(5 * time.Millisecond)
+	l.Allow("203.0.113.7")
+	second := l.cache.Items()["203.0.113.7"].Expiration
+	assert.Greater(t, second, first)
+}
+
+// Logins from one IP run on separate connections, so the limiter is used
+// concurrently.
+func TestIPRateLimiter_concurrentUse(t *testing.T) {
+	l := NewIPRateLimiter(rate.Every(time.Hour), 2)
+	wg := sync.WaitGroup{}
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				l.Allow("203.0.113.7")
+				l.SetBUCP("203.0.113.7")
+			}
+		}()
+	}
+	wg.Wait()
+}
