@@ -89,10 +89,10 @@ func (s *InMemorySessionManager) unlockUser(sn IdentScreenName) {
 
 // RelayToAll relays a message to all sessions in the session pool.
 func (s *InMemorySessionManager) RelayToAll(ctx context.Context, msg wire.SNACMessage) {
-	s.mapMutex.RLock()
-	defer s.mapMutex.RUnlock()
-	for _, rec := range s.store {
-		s.maybeRelayMessage(ctx, msg, rec.session)
+	// relay without holding mapMutex: a recipient with a full queue is closed,
+	// and its close callback removes it from the pool
+	for _, sess := range s.AllSessions() {
+		s.maybeRelayMessage(ctx, msg, sess)
 	}
 }
 
@@ -469,10 +469,7 @@ func (s *InMemoryChatSessionManager) AllSessions(cookie string) []*Session {
 // the participant with a particular screen name. Returns ErrChatRoomNotFound
 // if the room does not exist for cookie.
 func (s *InMemoryChatSessionManager) RelayToAllExcept(ctx context.Context, cookie string, except IdentScreenName, msg wire.SNACMessage) {
-	s.mapMutex.RLock()
-	defer s.mapMutex.RUnlock()
-
-	sessionManager, ok := s.store[cookie]
+	sessionManager, ok := s.room(cookie)
 	if !ok {
 		s.logger.Error("trying to relay message to all for non-existent room", "cookie", cookie)
 		return
@@ -489,13 +486,20 @@ func (s *InMemoryChatSessionManager) RelayToAllExcept(ctx context.Context, cooki
 // RelayToScreenName sends a message to a chat room user. Returns
 // ErrChatRoomNotFound if the room does not exist for cookie.
 func (s *InMemoryChatSessionManager) RelayToScreenName(ctx context.Context, cookie string, recipient IdentScreenName, msg wire.SNACMessage) {
-	s.mapMutex.RLock()
-	defer s.mapMutex.RUnlock()
-
-	sessionManager, ok := s.store[cookie]
+	sessionManager, ok := s.room(cookie)
 	if !ok {
 		s.logger.Error("trying to relay message to screen name for non-existent room", "cookie", cookie)
 		return
 	}
 	sessionManager.RelayToScreenName(ctx, recipient, msg)
+}
+
+// room returns the session manager for a chat room. Callers relay to it
+// without holding mapMutex: a recipient with a full queue is closed, and its
+// close callback calls RemoveSession.
+func (s *InMemoryChatSessionManager) room(cookie string) (*InMemorySessionManager, bool) {
+	s.mapMutex.RLock()
+	defer s.mapMutex.RUnlock()
+	sessionManager, ok := s.store[cookie]
+	return sessionManager, ok
 }

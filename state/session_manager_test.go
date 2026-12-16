@@ -953,6 +953,115 @@ func TestInMemoryChatSessionManager_NoDeadlockOnCloseHookReentry(t *testing.T) {
 	}
 }
 
+// A chat participant whose queue is full is closed by the relay that finds it
+// full. Its close callback removes it from the room, as the server's chat
+// sign-off does, which must not deadlock with the relay.
+func TestInMemoryChatSessionManager_Relay_ClosesFullSession(t *testing.T) {
+	tests := []struct {
+		name  string
+		relay func(sm *InMemoryChatSessionManager, cookie string, sender, recip IdentScreenName, msg wire.SNACMessage)
+	}{
+		{
+			name: "RelayToScreenName",
+			relay: func(sm *InMemoryChatSessionManager, cookie string, sender, recip IdentScreenName, msg wire.SNACMessage) {
+				sm.RelayToScreenName(context.Background(), cookie, recip, msg)
+			},
+		},
+		{
+			name: "RelayToAllExcept",
+			relay: func(sm *InMemoryChatSessionManager, cookie string, sender, recip IdentScreenName, msg wire.SNACMessage) {
+				sm.RelayToAllExcept(context.Background(), cookie, sender, msg)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sm := NewInMemoryChatSessionManager(slog.Default())
+			cookie := "the-cookie"
+			removeOnClose := func(sess *Session) {
+				sess.OnSessionClose(func() {
+					sm.RemoveSession(sess)
+				})
+			}
+
+			sender, err := sm.AddSession(context.Background(), cookie, "sender", removeOnClose)
+			require.NoError(t, err)
+			sender.SetSignonComplete()
+			recip, err := sm.AddSession(context.Background(), cookie, "recipient", removeOnClose)
+			require.NoError(t, err)
+			recip.SetSignonComplete()
+
+			msg := wire.SNACMessage{Frame: wire.SNACFrame{FoodGroup: wire.Chat}}
+			for recip.RelayMessageToInstance(msg) != SessQueueFull {
+			}
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				tt.relay(sm, cookie, sender.IdentScreenName(), recip.IdentScreenName(), msg)
+			}()
+
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out relaying to a full session — probable deadlock in close hook chain")
+			}
+
+			assert.True(t, recip.IsClosed())
+			sessions := sm.AllSessions(cookie)
+			require.Len(t, sessions, 1)
+			assert.Equal(t, sender.IdentScreenName(), sessions[0].IdentScreenName())
+
+			// the room is still usable
+			rejoined, err := sm.AddSession(context.Background(), cookie, "recipient", removeOnClose)
+			require.NoError(t, err)
+			rejoined.SetSignonComplete()
+			assert.Len(t, sm.AllSessions(cookie), 2)
+		})
+	}
+}
+
+// A session whose queue is full is closed by RelayToAll. Its close callback
+// removes it from the pool, as the server's sign-off does, which must not
+// deadlock with the relay.
+func TestInMemorySessionManager_RelayToAll_ClosesFullSession(t *testing.T) {
+	sm := NewInMemorySessionManager(slog.Default())
+	removeOnClose := func(sess *Session) {
+		sess.OnSessionClose(func() {
+			sm.RemoveSession(sess)
+		})
+	}
+
+	full, err := sm.AddSession(context.Background(), "user-screen-name-1", false, removeOnClose)
+	require.NoError(t, err)
+	full.SetSignonComplete()
+	other, err := sm.AddSession(context.Background(), "user-screen-name-2", false, removeOnClose)
+	require.NoError(t, err)
+	other.SetSignonComplete()
+
+	msg := wire.SNACMessage{Frame: wire.SNACFrame{FoodGroup: wire.ICBM}}
+	for full.RelayMessageToInstance(msg) != SessQueueFull {
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sm.RelayToAll(context.Background(), msg)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out relaying to a full session — probable deadlock in close hook chain")
+	}
+
+	assert.True(t, full.IsClosed())
+	assert.Equal(t, msg, <-other.ReceiveMessage())
+	sessions := sm.AllSessions()
+	require.Len(t, sessions, 1)
+	assert.Equal(t, other.IdentScreenName(), sessions[0].IdentScreenName())
+}
+
 func TestInMemorySessionManager_RelayToAll_SkipIncompleteSignon(t *testing.T) {
 	sm := NewInMemorySessionManager(slog.Default())
 
