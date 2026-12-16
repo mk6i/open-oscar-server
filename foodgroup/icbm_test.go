@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mk6i/open-oscar-server/state"
@@ -4258,11 +4259,9 @@ func TestConvoTracker(t *testing.T) {
 }
 
 func TestICBMService_UpdateWarnLevel(t *testing.T) {
-
-	t.Run("happy path", func(t *testing.T) {
-		now := time.Now()
-
-		instance := newTestInstance("screen-name")
+	// newService returns a service that reports each broadcast warning level
+	// on the returned channel.
+	newService := func(t *testing.T, instance *state.SessionInstance, now time.Time, levels ...uint16) (ICBMService, chan uint16) {
 		warnCh := make(chan uint16)
 
 		mockBuddyBroadcaster := newMockbuddyBroadcaster(t)
@@ -4274,61 +4273,114 @@ func TestICBMService_UpdateWarnLevel(t *testing.T) {
 				warnCh <- userInfo.WarningLevel
 			}).Return(nil)
 
-		u := &state.User{}
 		userManager := newMockUserManager(t)
-		userManager.EXPECT().
-			User(matchContext(), instance.IdentScreenName()).
-			Return(u, nil)
-		userManager.EXPECT().
-			SetWarnLevel(matchContext(), instance.IdentScreenName(), now, uint16(100)).
-			Return(nil)
-		userManager.EXPECT().
-			SetWarnLevel(matchContext(), instance.IdentScreenName(), now, uint16(50)).
-			Return(nil)
-		userManager.EXPECT().
-			SetWarnLevel(matchContext(), instance.IdentScreenName(), now, uint16(30)).
-			Return(nil)
-		userManager.EXPECT().
-			SetWarnLevel(matchContext(), instance.IdentScreenName(), now, uint16(0)).
-			Return(nil)
+		for _, level := range levels {
+			userManager.EXPECT().
+				SetWarnLevel(matchContext(), instance.IdentScreenName(), now, level).
+				Return(nil)
+		}
 
-		svc := ICBMService{
+		return ICBMService{
 			buddyBroadcaster: mockBuddyBroadcaster,
 			interval:         1 * time.Millisecond,
 			logger:           slog.Default(),
 			snacRateLimits:   wire.DefaultSNACRateLimits(),
 			timeNow:          func() time.Time { return now },
 			userManager:      userManager,
-		}
+		}, warnCh
+	}
 
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+	t.Run("happy path", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			now := time.Now()
+			instance := newTestInstance("screen-name")
+			svc, warnCh := newService(t, instance, now, 100, 50, 30, 0)
 
-		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			svc.UpdateWarnLevel(ctx, instance) // do a sync test here?
-		}()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 
-		ok, _ := instance.Session().ScaleWarningAndRateLimit(100, 3)
-		assert.True(t, ok)
-		assert.Equal(t, uint16(100), <-warnCh)
-		assert.Equal(t, uint16(50), <-warnCh)
-		assert.Equal(t, uint16(0), <-warnCh)
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				svc.UpdateWarnLevel(ctx, instance)
+			})
+			synctest.Wait()
 
-		ok, _ = instance.Session().ScaleWarningAndRateLimit(100, 3)
-		assert.True(t, ok)
-		assert.Equal(t, uint16(100), <-warnCh)
-		assert.Equal(t, uint16(50), <-warnCh)
-		assert.Equal(t, uint16(0), <-warnCh)
+			ok, _ := instance.Session().ScaleWarningAndRateLimit(100, 3)
+			assert.True(t, ok)
+			assert.Equal(t, uint16(100), <-warnCh)
+			assert.Equal(t, uint16(50), <-warnCh)
+			assert.Equal(t, uint16(0), <-warnCh)
 
-		instance.Session().ScaleWarningAndRateLimit(30, 3)
-		assert.Equal(t, uint16(30), <-warnCh)
-		assert.Equal(t, uint16(0), <-warnCh)
+			ok, _ = instance.Session().ScaleWarningAndRateLimit(100, 3)
+			assert.True(t, ok)
+			assert.Equal(t, uint16(100), <-warnCh)
+			assert.Equal(t, uint16(50), <-warnCh)
+			assert.Equal(t, uint16(0), <-warnCh)
 
-		cancel()
-		wg.Wait()
+			instance.Session().ScaleWarningAndRateLimit(30, 3)
+			assert.Equal(t, uint16(30), <-warnCh)
+			assert.Equal(t, uint16(0), <-warnCh)
+
+			cancel()
+			wg.Wait()
+		})
+	})
+
+	t.Run("resume decay of a warning level restored at sign-on", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			now := time.Now()
+			instance := newTestInstance("screen-name")
+			svc, warnCh := newService(t, instance, now, 100, 50, 0)
+			svc.userManager.(*mockUserManager).EXPECT().
+				User(matchContext(), instance.IdentScreenName()).
+				Return(&state.User{LastWarnUpdate: now}, nil)
+
+			// the level is set before anything reads the warning channel
+			ok, _ := instance.Session().ScaleWarningAndRateLimit(100, 3)
+			assert.True(t, ok)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				svc.UpdateWarnLevel(ctx, instance)
+			})
+
+			assert.Equal(t, uint16(100), <-warnCh)
+			assert.Equal(t, uint16(50), <-warnCh)
+			assert.Equal(t, uint16(0), <-warnCh)
+
+			cancel()
+			wg.Wait()
+		})
+	})
+
+	t.Run("keep running until the account's last instance closes", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			now := time.Now()
+			first := newTestInstance("screen-name")
+			second := first.Session().AddInstance()
+			svc, warnCh := newService(t, first, now, 100, 50, 0)
+
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				svc.UpdateWarnLevel(context.Background(), first)
+			})
+			synctest.Wait()
+
+			first.CloseInstance()
+			synctest.Wait()
+
+			ok, _ := first.Session().ScaleWarningAndRateLimit(100, 3)
+			assert.True(t, ok)
+			assert.Equal(t, uint16(100), <-warnCh)
+			assert.Equal(t, uint16(50), <-warnCh)
+			assert.Equal(t, uint16(0), <-warnCh)
+
+			second.CloseInstance()
+			wg.Wait()
+		})
 	})
 }
 

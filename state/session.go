@@ -646,6 +646,12 @@ func (s *Session) ScaleWarningAndRateLimit(incr int16, classID wire.RateLimitCla
 	newLimitLevel = rateClass.AlertLevel + int32(float32(maxLevel-originalRateClass.AlertLevel)*pct)
 	rateClass.AlertLevel = clamp(newLimitLevel, originalRateClass.AlertLevel, originalRateClass.MaxLevel)
 
+	// warningCh holds only the latest level: a level that hasn't been read yet
+	// is replaced. The send can't block because s.mutex serializes senders.
+	select {
+	case <-s.warningCh:
+	default:
+	}
 	s.warningCh <- s.warning
 
 	return true, s.warning
@@ -668,7 +674,9 @@ func (s *Session) Warning() uint16 {
 	return s.warning
 }
 
-// WarningCh returns the warning notification channel.
+// WarningCh returns the channel that carries the user's latest warning level
+// each time it changes. A level that isn't read before the next change is
+// replaced.
 func (s *Session) WarningCh() chan uint16 {
 	return s.warningCh
 }

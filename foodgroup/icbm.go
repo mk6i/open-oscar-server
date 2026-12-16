@@ -819,7 +819,9 @@ func (s *ICBMService) RestoreWarningLevel(ctx context.Context, instance *state.S
 }
 
 // UpdateWarnLevel periodically updates the warning level relative to time
-// elapsed between warnings.
+// elapsed between warnings. It is the only reader of the session's warning
+// channel, so start it once per account from a Session.RunOnce block. It runs
+// until the session closes or ctx is cancelled.
 func (s *ICBMService) UpdateWarnLevel(ctx context.Context, instance *state.SessionInstance) {
 	var inProgress bool
 	var ticker *time.Ticker
@@ -879,7 +881,7 @@ func (s *ICBMService) UpdateWarnLevel(ctx context.Context, instance *state.Sessi
 		defer close(warnCh)
 		for {
 			select {
-			case <-instance.Closed():
+			case <-instance.Session().Closed():
 				return
 			case <-ctx.Done():
 				return
@@ -909,7 +911,7 @@ func (s *ICBMService) UpdateWarnLevel(ctx context.Context, instance *state.Sessi
 
 	for {
 		select {
-		case <-instance.Closed():
+		case <-instance.Session().Closed():
 			stopTicker()
 			return
 		case <-ctx.Done():

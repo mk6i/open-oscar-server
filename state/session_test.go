@@ -122,20 +122,15 @@ func TestSessionInstance_NotifyTxn(t *testing.T) {
 func TestSession_IncrementAndGetWarning(t *testing.T) {
 	s := NewSession().AddInstance()
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		s.Session().ScaleWarningAndRateLimit(1, 1)
-		s.Session().ScaleWarningAndRateLimit(2, 1)
-		s.Session().ScaleWarningAndRateLimit(3, 1)
-	}()
+	// nothing reads the warning channel between calls
+	s.Session().ScaleWarningAndRateLimit(1, 1)
+	s.Session().ScaleWarningAndRateLimit(2, 1)
+	s.Session().ScaleWarningAndRateLimit(3, 1)
 
-	assert.Equal(t, uint16(1), <-s.WarningCh())
-	assert.Equal(t, uint16(3), <-s.WarningCh())
+	assert.Equal(t, uint16(6), s.Warning())
+	// only the latest level is kept
 	assert.Equal(t, uint16(6), <-s.WarningCh())
-
-	wg.Wait()
+	assert.Empty(t, s.WarningCh())
 }
 
 func TestSession_SetAndGetInvisible(t *testing.T) {
