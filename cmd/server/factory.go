@@ -618,8 +618,9 @@ func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
 	// Create the ICQ legacy service
 	icqLegacyService := icq_legacy.NewICQLegacyService(
 		authService,
-		deps.sqLiteUserStore,        // userManager
-		deps.sqLiteUserStore,        // accountManager
+		deps.sqLiteUserStore, // userManager
+		deps.sqLiteUserStore, // accountManager
+		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
 		deps.inMemorySessionManager, // sessionRetriever
 		deps.inMemorySessionManager, // messageRelayer
 		buddyService,                // buddyBroadcaster

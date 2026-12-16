@@ -104,63 +104,6 @@ func (_c *mockUserManager_DeleteUser_Call) RunAndReturn(run func(ctx context.Con
 	return _c
 }
 
-// InsertUser provides a mock function for the type mockUserManager
-func (_mock *mockUserManager) InsertUser(ctx context.Context, u state.User) error {
-	ret := _mock.Called(ctx, u)
-
-	if len(ret) == 0 {
-		panic("no return value specified for InsertUser")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, state.User) error); ok {
-		r0 = returnFunc(ctx, u)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// mockUserManager_InsertUser_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'InsertUser'
-type mockUserManager_InsertUser_Call struct {
-	*mock.Call
-}
-
-// InsertUser is a helper method to define mock.On call
-//   - ctx context.Context
-//   - u state.User
-func (_e *mockUserManager_Expecter) InsertUser(ctx any, u any) *mockUserManager_InsertUser_Call {
-	return &mockUserManager_InsertUser_Call{Call: _e.mock.On("InsertUser", ctx, u)}
-}
-
-func (_c *mockUserManager_InsertUser_Call) Run(run func(ctx context.Context, u state.User)) *mockUserManager_InsertUser_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 state.User
-		if args[1] != nil {
-			arg1 = args[1].(state.User)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *mockUserManager_InsertUser_Call) Return(err error) *mockUserManager_InsertUser_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *mockUserManager_InsertUser_Call) RunAndReturn(run func(ctx context.Context, u state.User) error) *mockUserManager_InsertUser_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // User provides a mock function for the type mockUserManager
 func (_mock *mockUserManager) User(ctx context.Context, screenName state.IdentScreenName) (*state.User, error) {
 	ret := _mock.Called(ctx, screenName)

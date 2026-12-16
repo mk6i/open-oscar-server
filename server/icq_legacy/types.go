@@ -276,7 +276,6 @@ func (s *LegacySession) SetDirectConnectionInfo(tcpPort, internalIP uint32, dcVe
 // UserManager provides user lookup and management for legacy ICQ operations.
 type UserManager interface {
 	User(ctx context.Context, screenName state.IdentScreenName) (*state.User, error)
-	InsertUser(ctx context.Context, u state.User) error
 	DeleteUser(ctx context.Context, screenName state.IdentScreenName) error
 }
 

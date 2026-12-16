@@ -67,6 +67,7 @@ func TestProperty_ServiceBehavioralEquivalence(t *testing.T) {
 			authSvc,
 			newMockUserManager(t),
 			newMockAccountManager(t),
+			nil, // createAccount
 			newMockSessionRetriever(t),
 			newMockMessageRelayer(t),
 			newMockBuddyBroadcaster(t),

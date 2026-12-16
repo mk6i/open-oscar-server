@@ -33,6 +33,7 @@ type ICQLegacyService struct {
 	authService           AuthService
 	userManager           UserManager
 	accountManager        AccountManager
+	createAccount         state.CreateAccountFunc
 	sessionRetriever      SessionRetriever
 	messageRelayer        MessageRelayer
 	buddyBroadcaster      BuddyBroadcaster
@@ -62,6 +63,7 @@ func NewICQLegacyService(
 	authService AuthService,
 	userManager UserManager,
 	accountManager AccountManager,
+	createAccount state.CreateAccountFunc,
 	sessionRetriever SessionRetriever,
 	messageRelayer MessageRelayer,
 	buddyBroadcaster BuddyBroadcaster,
@@ -81,6 +83,7 @@ func NewICQLegacyService(
 		authService:           authService,
 		userManager:           userManager,
 		accountManager:        accountManager,
+		createAccount:         createAccount,
 		sessionRetriever:      sessionRetriever,
 		messageRelayer:        messageRelayer,
 		buddyBroadcaster:      buddyBroadcaster,
@@ -607,8 +610,8 @@ func (s *ICQLegacyService) ProcessMessage(ctx context.Context, session *LegacySe
 }
 
 // RegisterNewUser creates a new user account for legacy ICQ registration.
-// It generates a new unique UIN, creates the user record with the provided
-// profile information, and stores the password hash.
+// It generates a new unique UIN and creates the account with the password.
+// The profile fields are not stored.
 // Returns the newly assigned UIN on success.
 func (s *ICQLegacyService) RegisterNewUser(ctx context.Context, nickname, firstName, lastName, email, password string) (uint32, error) {
 	// Generate a new UIN
@@ -619,30 +622,9 @@ func (s *ICQLegacyService) RegisterNewUser(ctx context.Context, nickname, firstN
 		return 0, fmt.Errorf("generating new UIN: %w", err)
 	}
 
-	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(newUIN), 10))
-
-	// Create the user with the generated password
-	newUser := state.User{
-		IdentScreenName:   screenName,
-		DisplayScreenName: state.DisplayScreenName(strconv.FormatUint(uint64(newUIN), 10)),
-		IsICQ:             true,
-		ICQInfo: state.ICQInfo{
-			Basic: state.ICQBasicInfo{
-				Nickname:     nickname,
-				FirstName:    firstName,
-				LastName:     lastName,
-				EmailAddress: email,
-			},
-		},
-	}
-
-	// Generate auth key and password hash
-	newUser.AuthKey = uuid.New().String()
-	newUser.StrongMD5Pass = wire.StrongMD5PasswordHash(password, newUser.AuthKey)
-
-	// Insert the user
-	if err := s.userManager.InsertUser(ctx, newUser); err != nil {
-		return 0, fmt.Errorf("inserting new user: %w", err)
+	screenName := state.DisplayScreenName(strconv.FormatUint(uint64(newUIN), 10))
+	if err := s.createAccount(ctx, screenName, password); err != nil {
+		return 0, fmt.Errorf("creating account: %w", err)
 	}
 
 	s.logger.Info("registered new legacy ICQ user",

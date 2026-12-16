@@ -94,6 +94,7 @@ func TestICQLegacyService_loginRateLimit(t *testing.T) {
 				authSvc,
 				newMockUserManager(t),
 				newMockAccountManager(t),
+				nil, // createAccount
 				newMockSessionRetriever(t),
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
@@ -265,6 +266,7 @@ func TestICQLegacyService_AuthenticateUser(t *testing.T) {
 				authSvc,
 				newMockUserManager(t),
 				newMockAccountManager(t),
+				nil, // createAccount
 				newMockSessionRetriever(t),
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
@@ -471,6 +473,7 @@ func TestICQLegacyService_ProcessMessage(t *testing.T) {
 				newMockAuthService(t),
 				newMockUserManager(t),
 				newMockAccountManager(t),
+				nil, // createAccount
 				newMockSessionRetriever(t),
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
@@ -578,6 +581,7 @@ func TestICQLegacyService_ProcessContactList(t *testing.T) {
 				newMockAuthService(t),
 				newMockUserManager(t),
 				newMockAccountManager(t),
+				nil, // createAccount
 				sessionRetriever,
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
@@ -655,6 +659,7 @@ func TestICQLegacyService_ProcessStatusChange(t *testing.T) {
 				newMockAuthService(t),
 				newMockUserManager(t),
 				newMockAccountManager(t),
+				nil, // createAccount
 				newMockSessionRetriever(t),
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
@@ -800,6 +805,7 @@ func TestICQLegacyService_SearchByUIN(t *testing.T) {
 				newMockAuthService(t),
 				newMockUserManager(t),
 				newMockAccountManager(t),
+				nil, // createAccount
 				sessionRetriever,
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
@@ -888,6 +894,7 @@ func TestICQLegacyService_GetFullUserInfo(t *testing.T) {
 				newMockAuthService(t),
 				userManager,
 				newMockAccountManager(t),
+				nil, // createAccount
 				newMockSessionRetriever(t),
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
@@ -966,6 +973,7 @@ func TestICQLegacyService_GetUserInfoForProtocol(t *testing.T) {
 				newMockAuthService(t),
 				userManager,
 				newMockAccountManager(t),
+				nil, // createAccount
 				sessionRetriever,
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
@@ -1094,6 +1102,7 @@ func TestICQLegacyService_SearchByName(t *testing.T) {
 				newMockAuthService(t),
 				newMockUserManager(t),
 				newMockAccountManager(t),
+				nil, // createAccount
 				sessionRetriever,
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
@@ -1189,6 +1198,7 @@ func TestICQLegacyService_GetOfflineMessages(t *testing.T) {
 				newMockAuthService(t),
 				newMockUserManager(t),
 				newMockAccountManager(t),
+				nil, // createAccount
 				newMockSessionRetriever(t),
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
@@ -1219,11 +1229,20 @@ func TestICQLegacyService_GetOfflineMessages(t *testing.T) {
 
 func TestICQLegacyService_RegisterNewUser(t *testing.T) {
 	tests := []struct {
-		name    string
-		wantErr bool
+		name string
+		// createAccountErr is the error returned by account creation
+		createAccountErr error
+		wantUIN          uint32
+		wantErr          error
 	}{
 		{
-			name: "success",
+			name:    "success",
+			wantUIN: 100000,
+		},
+		{
+			name:             "account creation fails",
+			createAccountErr: state.ErrPasswordInvalid,
+			wantErr:          state.ErrPasswordInvalid,
 		},
 	}
 
@@ -1235,15 +1254,18 @@ func TestICQLegacyService_RegisterNewUser(t *testing.T) {
 			userManager.EXPECT().
 				User(matchContext(), state.NewIdentScreenName(strconv.FormatUint(100000, 10))).
 				Return(nil, nil)
-			// InsertUser is called with the new user
-			userManager.EXPECT().
-				InsertUser(matchContext(), mock.Anything).
-				Return(nil)
+
+			createAccount := func(ctx context.Context, screenName state.DisplayScreenName, password string) error {
+				assert.Equal(t, state.DisplayScreenName("100000"), screenName)
+				assert.Equal(t, "secret12", password)
+				return tc.createAccountErr
+			}
 
 			svc := NewICQLegacyService(
 				newMockAuthService(t),
 				userManager,
 				newMockAccountManager(t),
+				createAccount,
 				newMockSessionRetriever(t),
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
@@ -1260,14 +1282,10 @@ func TestICQLegacyService_RegisterNewUser(t *testing.T) {
 				slog.Default(),
 			)
 
-			uin, err := svc.RegisterNewUser(context.Background(), "Nick", "First", "Last", "test@example.com", "password123")
+			uin, err := svc.RegisterNewUser(context.Background(), "Nick", "First", "Last", "test@example.com", "secret12")
 
-			if tc.wantErr {
-				assert.Error(t, err)
-				return
-			}
-			assert.NoError(t, err)
-			assert.Equal(t, uint32(100000), uin)
+			assert.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.wantUIN, uin)
 		})
 	}
 }
@@ -1354,6 +1372,7 @@ func TestICQLegacyService_DeleteUser(t *testing.T) {
 				authSvc,
 				userManager,
 				newMockAccountManager(t),
+				nil, // createAccount
 				newMockSessionRetriever(t),
 				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
