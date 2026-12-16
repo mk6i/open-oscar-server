@@ -6,12 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"strings"
 )
 
 var (
-	ErrMarshalFailure        = errors.New("failed to marshal")
+	ErrMarshalFailure = errors.New("failed to marshal")
+	// ErrPrefixOverflow indicates that a length or count is too large for its
+	// len_prefix or count_prefix type.
+	ErrPrefixOverflow        = errors.New("value overflows its length prefix")
 	errMarshalFailureNilSNAC = errors.New("attempting to marshal a nil SNAC")
 	errNonOptionalPointer    = errors.New("pointer fields must reference structs and have an `optional` struct tag")
 	errOptionalNonPointer    = errors.New("optional fields must be pointers")
@@ -218,10 +222,16 @@ func marshalStruct(t reflect.Type, v reflect.Value, oscTag oscarTag, w io.Writer
 func marshalUnsignedInt(intType reflect.Kind, intVal int, w io.Writer, order binary.ByteOrder) error {
 	switch intType {
 	case reflect.Uint8:
+		if intVal > math.MaxUint8 {
+			return fmt.Errorf("%w: %d exceeds uint8", ErrPrefixOverflow, intVal)
+		}
 		if err := binary.Write(w, order, uint8(intVal)); err != nil {
 			return err
 		}
 	case reflect.Uint16:
+		if intVal > math.MaxUint16 {
+			return fmt.Errorf("%w: %d exceeds uint16", ErrPrefixOverflow, intVal)
+		}
 		if err := binary.Write(w, order, uint16(intVal)); err != nil {
 			return err
 		}

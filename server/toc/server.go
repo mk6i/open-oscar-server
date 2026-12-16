@@ -484,6 +484,10 @@ func (s *Server) sendToClient(ctx context.Context, toClient <-chan []string, cli
 		case msgs := <-toClient:
 			for _, m := range msgs {
 				if err := clientFlap.SendDataFrame([]byte(m)); err != nil {
+					if errors.Is(err, wire.ErrFLAPPayloadTooBig) {
+						s.logger.WarnContext(ctx, "dropping server response", "err", err)
+						continue
+					}
 					return fmt.Errorf("clientFlap.SendDataFrame: %w", err)
 				}
 				if s.logger.Enabled(ctx, slog.LevelDebug) {

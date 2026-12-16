@@ -726,13 +726,18 @@ func (s oscarServer) processBUCPAuth(ctx context.Context, flapc *wire.FlapClient
 }
 
 func sendInvalidSNACErr(frameIn wire.SNACFrame, rw ResponseWriter) error {
+	return sendSNACErr(frameIn, wire.ErrorCodeInvalidSnac, rw)
+}
+
+// sendSNACErr replies to frameIn with a SNAC error.
+func sendSNACErr(frameIn wire.SNACFrame, code uint16, rw ResponseWriter) error {
 	frameOut := wire.SNACFrame{
 		FoodGroup: frameIn.FoodGroup,
 		SubGroup:  0x01, // error subgroup for all SNACs
 		RequestID: frameIn.RequestID,
 	}
 	bodyOut := wire.SNACError{
-		Code: wire.ErrorCodeInvalidSnac,
+		Code: code,
 	}
 	return rw.SendSNAC(frameOut, bodyOut)
 }
@@ -811,6 +816,13 @@ func (s oscarServer) dispatchIncomingMessages(
 					middleware.LogRequestError(ctx, s.logger, inFrame, err)
 					if errors.Is(err, ErrRouteNotFound) {
 						if err1 := sendInvalidSNACErr(inFrame, flapc); err1 != nil {
+							return errors.Join(err1, err)
+						}
+						break
+					}
+					if errors.Is(err, wire.ErrFLAPPayloadTooBig) || errors.Is(err, wire.ErrPrefixOverflow) {
+						// the reply doesn't fit in a FLAP frame
+						if err1 := sendSNACErr(inFrame, wire.ErrorCodeReplyTooBig, flapc); err1 != nil {
 							return errors.Join(err1, err)
 						}
 						break

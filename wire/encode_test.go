@@ -3,6 +3,7 @@ package wire
 import (
 	"bytes"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -232,6 +233,52 @@ func TestMarshal(t *testing.T) {
 				Val: []byte(`hello`),
 			},
 			wantErr: io.EOF,
+		},
+		{
+			name: "string longer than its uint8 len_prefix",
+			w:    &bytes.Buffer{},
+			given: struct {
+				Val string `oscar:"len_prefix=uint8"`
+			}{
+				Val: strings.Repeat("a", 256),
+			},
+			wantErr: ErrPrefixOverflow,
+		},
+		{
+			name: "byte slice longer than its uint16 len_prefix",
+			w:    &bytes.Buffer{},
+			given: struct {
+				Val []byte `oscar:"len_prefix=uint16"`
+			}{
+				Val: make([]byte, 65536),
+			},
+			wantErr: ErrPrefixOverflow,
+		},
+		{
+			name: "slice with more elements than its uint8 count_prefix",
+			w:    &bytes.Buffer{},
+			given: struct {
+				Val []uint8 `oscar:"count_prefix=uint8"`
+			}{
+				Val: make([]uint8, 256),
+			},
+			wantErr: ErrPrefixOverflow,
+		},
+		{
+			name: "struct longer than its uint16 len_prefix",
+			w:    &bytes.Buffer{},
+			given: struct {
+				Val struct {
+					Val []byte
+				} `oscar:"len_prefix=uint16"`
+			}{
+				Val: struct {
+					Val []byte
+				}{
+					Val: make([]byte, 65536),
+				},
+			},
+			wantErr: ErrPrefixOverflow,
 		},
 		{
 			name: "empty struct slice",

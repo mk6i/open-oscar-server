@@ -2,6 +2,7 @@ package wire
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -24,6 +25,10 @@ const (
 	// FLAPMaxDataSize is the maximum size of a FLAP packet's data (excluding header).
 	FLAPMaxDataSize uint32 = 0xFFF9
 )
+
+// ErrFLAPPayloadTooBig indicates that a payload exceeds FLAPMaxDataSize and
+// can't be sent in a FLAP frame.
+var ErrFLAPPayloadTooBig = errors.New("FLAP payload too big")
 
 type FLAPFrame struct {
 	StartMarker uint8
@@ -105,6 +110,32 @@ func (f *FlapClient) String() string {
 	return ""
 }
 
+// writeFrame sends a FLAP frame in a single write and advances the sequence
+// number. Nothing is written if payload exceeds FLAPMaxDataSize. The caller
+// holds f.mutex.
+func (f *FlapClient) writeFrame(frameType uint8, payload []byte) error {
+	if len(payload) > int(FLAPMaxDataSize) {
+		return fmt.Errorf("%w: %d bytes", ErrFLAPPayloadTooBig, len(payload))
+	}
+
+	flap := FLAPFrame{
+		StartMarker: 42,
+		FrameType:   frameType,
+		Sequence:    uint16(f.sequence),
+		Payload:     payload,
+	}
+	buf := &bytes.Buffer{}
+	if err := MarshalBE(flap, buf); err != nil {
+		return err
+	}
+	if _, err := f.w.Write(buf.Bytes()); err != nil {
+		return err
+	}
+
+	f.sequence++
+	return nil
+}
+
 // SendSignonFrame sends a signon FLAP frame containing a list of TLVs to
 // authenticate or initiate a session.
 func (f *FlapClient) SendSignonFrame(tlvs []TLV) error {
@@ -122,19 +153,7 @@ func (f *FlapClient) SendSignonFrame(tlvs []TLV) error {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	flap := FLAPFrame{
-		StartMarker: 42,
-		FrameType:   FLAPFrameSignon,
-		Sequence:    uint16(f.sequence),
-		Payload:     buf.Bytes(),
-	}
-	if err := MarshalBE(flap, f.w); err != nil {
-		return err
-	}
-
-	f.sequence++
-
-	return nil
+	return f.writeFrame(FLAPFrameSignon, buf.Bytes())
 }
 
 // ReceiveSignonFrame receives a signon FLAP response message.
@@ -197,19 +216,7 @@ func (f *FlapClient) NewSignoff(tlvs TLVRestBlock) error {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	flap := FLAPFrame{
-		StartMarker: 42,
-		FrameType:   FLAPFrameSignoff,
-		Sequence:    uint16(f.sequence),
-		Payload:     tlvBuf.Bytes(),
-	}
-
-	if err := MarshalBE(flap, f.w); err != nil {
-		return err
-	}
-
-	f.sequence++
-	return nil
+	return f.writeFrame(FLAPFrameSignoff, tlvBuf.Bytes())
 }
 
 // SendSNAC sends a SNAC message wrapped in a FLAP frame.
@@ -225,53 +232,21 @@ func (f *FlapClient) SendSNAC(frame SNACFrame, body any) error {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	flap := FLAPFrame{
-		StartMarker: 42,
-		FrameType:   FLAPFrameData,
-		Sequence:    uint16(f.sequence),
-		Payload:     snacBuf.Bytes(),
-	}
-	if err := MarshalBE(flap, f.w); err != nil {
-		return err
-	}
-
-	f.sequence++
-	return nil
+	return f.writeFrame(FLAPFrameData, snacBuf.Bytes())
 }
 
 func (f *FlapClient) SendDataFrame(payload []byte) error {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	flap := FLAPFrame{
-		StartMarker: 42,
-		FrameType:   FLAPFrameData,
-		Sequence:    uint16(f.sequence),
-		Payload:     payload,
-	}
-	if err := MarshalBE(flap, f.w); err != nil {
-		return err
-	}
-
-	f.sequence++
-	return nil
+	return f.writeFrame(FLAPFrameData, payload)
 }
 
 func (f *FlapClient) SendKeepAliveFrame() error {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	flap := FLAPFrame{
-		StartMarker: 42,
-		FrameType:   FLAPFrameKeepAlive,
-		Sequence:    uint16(f.sequence),
-	}
-	if err := MarshalBE(flap, f.w); err != nil {
-		return err
-	}
-
-	f.sequence++
-	return nil
+	return f.writeFrame(FLAPFrameKeepAlive, nil)
 }
 
 // ReceiveSNAC receives a SNAC message wrapped in a FLAP frame.
