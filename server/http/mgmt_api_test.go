@@ -5037,6 +5037,73 @@ func TestFeedbagBuddyHandler_PUT(t *testing.T) {
 	}
 }
 
+func TestFeedbagBuddyHandler_PUT_OptionalBody(t *testing.T) {
+	me := state.NewIdentScreenName("userA")
+	group := wire.FeedbagItem{ClassID: wire.FeedbagClassIdGroup, Name: "Friends", GroupID: 1}
+	buddy := wire.FeedbagItem{ClassID: wire.FeedbagClassIdBuddy, Name: "newbuddy", GroupID: 1, ItemID: 1000}
+	groupWithBuddy := group
+	groupWithBuddy.AppendOrderMembers(buddy.ItemID)
+
+	tt := []struct {
+		name           string
+		body           string
+		wantStatusCode int
+		wantResponse   string
+	}{
+		{
+			name:           "no body adds the buddy without an alias",
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"name":"newbuddy","group_id":1,"item_id":1000}`,
+		},
+		{
+			name:           "blank alias adds the buddy without an alias",
+			body:           `{"alias":"  "}`,
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"name":"newbuddy","group_id":1,"item_id":1000}`,
+		},
+		{
+			name:           "truncated JSON",
+			body:           `{"alias":"Bob`,
+			wantStatusCode: http.StatusBadRequest,
+			wantResponse:   `{"message":"malformed input"}`,
+		},
+		{
+			name:           "alias is not a string",
+			body:           `{"alias":5}`,
+			wantStatusCode: http.StatusBadRequest,
+			wantResponse:   `{"message":"malformed input"}`,
+		},
+	}
+
+	for _, tc := range tt {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPut, "/feedbag/userA/group/1/buddy/newbuddy", strings.NewReader(tc.body))
+			request.SetPathValue("screen_name", "userA")
+			request.SetPathValue("group_id", "1")
+			request.SetPathValue("buddy_screen_name", "newbuddy")
+			responseRecorder := httptest.NewRecorder()
+
+			feedbagManager := newMockFeedbagManager(t)
+			sessionRetriever := newMockSessionRetriever(t)
+			if tc.wantStatusCode == http.StatusOK {
+				feedbagManager.EXPECT().
+					Feedbag(matchContext(), me).
+					Return([]wire.FeedbagItem{group}, nil)
+				feedbagManager.EXPECT().
+					FeedbagUpsert(matchContext(), me, []wire.FeedbagItem{buddy, groupWithBuddy}).
+					Return(nil)
+				sessionRetriever.EXPECT().RetrieveSession(me).Return(nil)
+			}
+
+			putFeedbagBuddyHandler(responseRecorder, request, newMockBuddyBroadcaster(t), feedbagManager, sessionRetriever,
+				newMockMessageRelayer(t), slog.Default(), func(int) int { return 1000 })
+
+			assert.Equal(t, tc.wantStatusCode, responseRecorder.Code)
+			assert.JSONEq(t, tc.wantResponse, responseRecorder.Body.String())
+		})
+	}
+}
+
 func TestFeedbagBuddyHandler_DELETE(t *testing.T) {
 	tt := []struct {
 		name           string

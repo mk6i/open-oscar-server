@@ -2052,8 +2052,10 @@ func putFeedbagBuddyHandler(w http.ResponseWriter, r *http.Request, buddyBroadca
 	var body struct {
 		Alias string `json:"alias"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	alias := strings.TrimSpace(body.Alias)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		errorMsg(w, "malformed input", http.StatusBadRequest)
+		return
+	}
 
 	items, err := feedbagManager.Feedbag(r.Context(), me)
 	if err != nil {
@@ -2114,7 +2116,7 @@ func putFeedbagBuddyHandler(w http.ResponseWriter, r *http.Request, buddyBroadca
 
 	// Clients show the alias on the buddy item as the buddy's display name,
 	// and the bare screen name without it.
-	if alias != "" {
+	if alias := strings.TrimSpace(body.Alias); alias != "" {
 		buddyItem.Append(wire.NewTLVBE(wire.FeedbagAttributesAlias, alias))
 	}
 
