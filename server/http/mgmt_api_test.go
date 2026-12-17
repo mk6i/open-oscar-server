@@ -4655,6 +4655,121 @@ func TestFeedbagBuddyHandler_PUT(t *testing.T) {
 			},
 		},
 		{
+			name:           "add a buddy with an alias, surrounding spaces trimmed",
+			screenName:     "userA",
+			groupID:        "1",
+			requestBody:    `{"name":"newbuddy","alias":"  New Buddy  "}`,
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"name":"newbuddy","group_id":1,"item_id":1000}`,
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result: []wire.FeedbagItem{
+								{
+									ClassID: wire.FeedbagClassIdGroup,
+									Name:    "Friends",
+									GroupID: 1,
+								},
+							},
+							err: nil,
+						},
+					},
+					feedbagUpsertParams: feedbagUpsertParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							items: []wire.FeedbagItem{
+								{
+									Name:    "newbuddy",
+									GroupID: 1,
+									ItemID:  1000,
+									ClassID: wire.FeedbagClassIdBuddy,
+									TLVLBlock: wire.TLVLBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.FeedbagAttributesAlias, "New Buddy"),
+										},
+									},
+								},
+								{
+									ClassID: wire.FeedbagClassIdGroup,
+									Name:    "Friends",
+									GroupID: 1,
+									TLVLBlock: wire.TLVLBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.FeedbagAttributesOrder, []uint16{1000}),
+										},
+									},
+								},
+							},
+							err: nil,
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionByNameParams: retrieveSessionByNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							result:     state.NewSession(),
+						},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagInsertItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
+									Items: []wire.FeedbagItem{
+										{
+											Name:    "newbuddy",
+											GroupID: 1,
+											ItemID:  1000,
+											ClassID: wire.FeedbagClassIdBuddy,
+											TLVLBlock: wire.TLVLBlock{
+												TLVList: wire.TLVList{
+													wire.NewTLVBE(wire.FeedbagAttributesAlias, "New Buddy"),
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+						{
+							screenName: state.NewIdentScreenName("userA"),
+							msg: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagUpdateItem,
+									RequestID: wire.ReqIDFromServer,
+								},
+								Body: wire.SNAC_0x13_0x09_FeedbagUpdateItem{
+									Items: []wire.FeedbagItem{
+										{
+											ClassID: wire.FeedbagClassIdGroup,
+											Name:    "Friends",
+											GroupID: 1,
+											TLVLBlock: wire.TLVLBlock{
+												TLVList: wire.TLVList{
+													wire.NewTLVBE(wire.FeedbagAttributesOrder, []uint16{1000}),
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
 			name:           "add a buddy to a non-empty group, user not signed in",
 			screenName:     "userA",
 			groupID:        "1",
@@ -5171,7 +5286,7 @@ func TestFeedbagBuddyHandler_PUT(t *testing.T) {
 					buddyName = input.Name
 				}
 			}
-			request := httptest.NewRequest(http.MethodPut, "/feedbag/"+tc.screenName+"/group/"+tc.groupID+"/buddy/"+buddyName, nil)
+			request := httptest.NewRequest(http.MethodPut, "/feedbag/"+tc.screenName+"/group/"+tc.groupID+"/buddy/"+buddyName, strings.NewReader(tc.requestBody))
 			if tc.screenName != "" {
 				request.SetPathValue("screen_name", tc.screenName)
 			}
@@ -5228,6 +5343,73 @@ func TestFeedbagBuddyHandler_PUT(t *testing.T) {
 			} else {
 				assert.JSONEq(t, tc.wantResponse, responseRecorder.Body.String())
 			}
+		})
+	}
+}
+
+func TestFeedbagBuddyHandler_PUT_OptionalBody(t *testing.T) {
+	me := state.NewIdentScreenName("userA")
+	group := wire.FeedbagItem{ClassID: wire.FeedbagClassIdGroup, Name: "Friends", GroupID: 1}
+	buddy := wire.FeedbagItem{ClassID: wire.FeedbagClassIdBuddy, Name: "newbuddy", GroupID: 1, ItemID: 1000}
+	groupWithBuddy := group
+	groupWithBuddy.AppendOrderMembers(buddy.ItemID)
+
+	tt := []struct {
+		name           string
+		body           string
+		wantStatusCode int
+		wantResponse   string
+	}{
+		{
+			name:           "no body adds the buddy without an alias",
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"name":"newbuddy","group_id":1,"item_id":1000}`,
+		},
+		{
+			name:           "blank alias adds the buddy without an alias",
+			body:           `{"alias":"  "}`,
+			wantStatusCode: http.StatusOK,
+			wantResponse:   `{"name":"newbuddy","group_id":1,"item_id":1000}`,
+		},
+		{
+			name:           "truncated JSON",
+			body:           `{"alias":"Bob`,
+			wantStatusCode: http.StatusBadRequest,
+			wantResponse:   `{"message":"malformed input"}`,
+		},
+		{
+			name:           "alias is not a string",
+			body:           `{"alias":5}`,
+			wantStatusCode: http.StatusBadRequest,
+			wantResponse:   `{"message":"malformed input"}`,
+		},
+	}
+
+	for _, tc := range tt {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPut, "/feedbag/userA/group/1/buddy/newbuddy", strings.NewReader(tc.body))
+			request.SetPathValue("screen_name", "userA")
+			request.SetPathValue("group_id", "1")
+			request.SetPathValue("buddy_screen_name", "newbuddy")
+			responseRecorder := httptest.NewRecorder()
+
+			feedbagManager := newMockFeedbagManager(t)
+			sessionRetriever := newMockSessionRetriever(t)
+			if tc.wantStatusCode == http.StatusOK {
+				feedbagManager.EXPECT().
+					Feedbag(matchContext(), me).
+					Return([]wire.FeedbagItem{group}, nil)
+				feedbagManager.EXPECT().
+					FeedbagUpsert(matchContext(), me, []wire.FeedbagItem{buddy, groupWithBuddy}).
+					Return(nil)
+				sessionRetriever.EXPECT().RetrieveSession(me).Return(nil)
+			}
+
+			putFeedbagBuddyHandler(responseRecorder, request, newMockBuddyBroadcaster(t), feedbagManager, sessionRetriever,
+				newMockMessageRelayer(t), slog.Default(), func(int) int { return 1000 })
+
+			assert.Equal(t, tc.wantStatusCode, responseRecorder.Code)
+			assert.JSONEq(t, tc.wantResponse, responseRecorder.Body.String())
 		})
 	}
 }
