@@ -94,6 +94,7 @@ func (s *ICQService) DirectoryQuery(ctx context.Context, instance *state.Session
 }
 
 func (s *ICQService) FindByICQName(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.ICQ_0x07D0_0x0515_DBQueryMetaReqSearchByDetails, seq uint16) error {
+	inBody.ToUTF8(s.legacyCharset)
 	res, err := s.userFinder.FindByICQName(ctx, inBody.FirstName, inBody.LastName, inBody.NickName)
 
 	if err != nil {
@@ -153,6 +154,7 @@ func (s *ICQService) FindByEmail3(ctx context.Context, instance *state.SessionIn
 
 func (s *ICQService) FindByICQInterests(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.ICQ_0x07D0_0x0533_DBQueryMetaReqSearchWhitePages, seq uint16) error {
 
+	inBody.ToUTF8(s.legacyCharset)
 	interests := strings.Split(inBody.InterestsKeyword, ",")
 	res, err := s.userFinder.FindByICQInterests(ctx, inBody.InterestsCode, interests)
 
@@ -300,6 +302,7 @@ func (s *ICQService) FindByWhitePages2(ctx context.Context, instance *state.Sess
 		onlineOnly = true
 	}
 
+	criteria.ToUTF8(s.legacyCharset)
 	users, err := s.userFinder.SearchICQUsers(ctx, criteria)
 	if err != nil {
 		if errors.Is(err, state.ErrICQSearchEmptyCriteria) {
@@ -560,6 +563,7 @@ func (s *ICQService) OfflineMsgReq(ctx context.Context, inFrame wire.SNACFrame, 
 }
 
 func (s *ICQService) SetAffiliations(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations, seq uint16) error {
+	inBody.ToUTF8(s.legacyCharset)
 	if len(inBody.PastAffiliations) != 3 || len(inBody.Affiliations) != 3 {
 		return fmt.Errorf("%w: expected 3 past affiliations and 3 affiliations", errICQBadRequest)
 	}
@@ -586,6 +590,7 @@ func (s *ICQService) SetAffiliations(ctx context.Context, instance *state.Sessio
 }
 
 func (s *ICQService) SetBasicInfo(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.ICQ_0x07D0_0x03EA_DBQueryMetaReqSetBasicInfo, seq uint16) error {
+	inBody.ToUTF8(s.legacyCharset)
 	u := state.ICQBasicInfo{
 		CellPhone:    inBody.CellPhone,
 		CountryCode:  inBody.CountryCode,
@@ -863,6 +868,8 @@ func (s *ICQService) SetICQInfo(ctx context.Context, instance *state.SessionInst
 		}
 	}
 
+	user.ICQInfo.ToUTF8(s.legacyCharset)
+
 	name := instance.IdentScreenName()
 	if err := s.userUpdater.SetICQInfo(ctx, name, user.ICQInfo); err != nil {
 		return err
@@ -877,6 +884,7 @@ func (s *ICQService) SetICQPhone(ctx context.Context, instance *state.SessionIns
 }
 
 func (s *ICQService) SetInterests(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.ICQ_0x07D0_0x0410_DBQueryMetaReqSetInterests, seq uint16) error {
+	inBody.ToUTF8(s.legacyCharset)
 	if len(inBody.Interests) != 4 {
 		return fmt.Errorf("%w: expected 4 interests", errICQBadRequest)
 	}
@@ -899,6 +907,7 @@ func (s *ICQService) SetInterests(ctx context.Context, instance *state.SessionIn
 }
 
 func (s *ICQService) SetMoreInfo(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.ICQ_0x07D0_0x03FD_DBQueryMetaReqSetMoreInfo, seq uint16) error {
+	inBody.ToUTF8(s.legacyCharset)
 	u := state.ICQMoreInfo{
 		Gender:       inBody.Gender,
 		HomePageAddr: inBody.HomePageAddr,
@@ -948,6 +957,7 @@ func (s *ICQService) SetPassword(ctx context.Context, instance *state.SessionIns
 }
 
 func (s *ICQService) SetUserNotes(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes, seq uint16) error {
+	inBody.ToUTF8(s.legacyCharset)
 	u := state.ICQUserNotes{
 		Notes: inBody.Notes,
 	}
@@ -960,6 +970,7 @@ func (s *ICQService) SetUserNotes(ctx context.Context, instance *state.SessionIn
 }
 
 func (s *ICQService) SetWorkInfo(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo, seq uint16) error {
+	inBody.ToUTF8(s.legacyCharset)
 	icqWorkInfo := state.ICQWorkInfo{
 		Company:        inBody.Company,
 		Department:     inBody.Department,
@@ -1019,6 +1030,7 @@ func (s *ICQService) ShortUserInfo(ctx context.Context, instance *state.SessionI
 	if !user.ICQInfo.Permissions.AuthRequired {
 		info.Authorization = 1
 	}
+	info.ToLegacy(s.legacyCharset)
 
 	msg := wire.ICQMessageReplyEnvelope{
 		Message: info,
@@ -1084,6 +1096,8 @@ func (s *ICQService) userInfo(ctx context.Context, instance *state.SessionInstan
 		userInfo.PublishEmail = wire.ICQUserFlagPublishEmailNo
 	}
 
+	userInfo.ToLegacy(s.legacyCharset)
+
 	msg := wire.ICQMessageReplyEnvelope{
 		Message: userInfo,
 	}
@@ -1092,31 +1106,33 @@ func (s *ICQService) userInfo(ctx context.Context, instance *state.SessionInstan
 }
 
 func (s *ICQService) moreUserInfo(ctx context.Context, instance *state.SessionInstance, user state.User, requestID uint32, seq uint16, flags uint16) error {
-	msg := wire.ICQMessageReplyEnvelope{
-		Message: wire.ICQ_0x07DA_0x00DC_DBQueryMetaReplyMoreInfo{
-			ICQMetadata: wire.ICQMetadata{
-				UIN:     instance.UIN(),
-				ReqType: wire.ICQDBQueryMetaReply,
-				Seq:     seq,
-			},
-			ReqSubType:   wire.ICQDBQueryMetaReplyMoreInfo,
-			Success:      wire.ICQStatusCodeOK,
-			Age:          uint16(user.Age(s.timeNow)),
-			Gender:       uint8(user.ICQInfo.More.Gender),
-			HomePageAddr: user.ICQInfo.More.HomePageAddr,
-			BirthYear:    user.ICQInfo.More.BirthYear,
-			BirthMonth:   user.ICQInfo.More.BirthMonth,
-			BirthDay:     user.ICQInfo.More.BirthDay,
-			Lang1:        user.ICQInfo.More.Lang1,
-			Lang2:        user.ICQInfo.More.Lang2,
-			Lang3:        user.ICQInfo.More.Lang3,
-			City:         user.ICQInfo.Basic.City,
-			State:        user.ICQInfo.Basic.State,
-			CountryCode:  user.ICQInfo.Basic.CountryCode,
-			TimeZone:     user.ICQInfo.Basic.GMTOffset,
+	info := wire.ICQ_0x07DA_0x00DC_DBQueryMetaReplyMoreInfo{
+		ICQMetadata: wire.ICQMetadata{
+			UIN:     instance.UIN(),
+			ReqType: wire.ICQDBQueryMetaReply,
+			Seq:     seq,
 		},
+		ReqSubType:   wire.ICQDBQueryMetaReplyMoreInfo,
+		Success:      wire.ICQStatusCodeOK,
+		Age:          uint16(user.Age(s.timeNow)),
+		Gender:       uint8(user.ICQInfo.More.Gender),
+		HomePageAddr: user.ICQInfo.More.HomePageAddr,
+		BirthYear:    user.ICQInfo.More.BirthYear,
+		BirthMonth:   user.ICQInfo.More.BirthMonth,
+		BirthDay:     user.ICQInfo.More.BirthDay,
+		Lang1:        user.ICQInfo.More.Lang1,
+		Lang2:        user.ICQInfo.More.Lang2,
+		Lang3:        user.ICQInfo.More.Lang3,
+		City:         user.ICQInfo.Basic.City,
+		State:        user.ICQInfo.Basic.State,
+		CountryCode:  user.ICQInfo.Basic.CountryCode,
+		TimeZone:     user.ICQInfo.Basic.GMTOffset,
 	}
+	info.ToLegacy(s.legacyCharset)
 
+	msg := wire.ICQMessageReplyEnvelope{
+		Message: info,
+	}
 	return s.reply(ctx, instance, msg, requestID, flags)
 }
 
@@ -1153,139 +1169,148 @@ func (s *ICQService) homepageCat(ctx context.Context, instance *state.SessionIns
 }
 
 func (s *ICQService) workInfo(ctx context.Context, instance *state.SessionInstance, user state.User, requestID uint32, seq uint16, flags uint16) error {
-	msg := wire.ICQMessageReplyEnvelope{
-		Message: wire.ICQ_0x07DA_0x00D2_DBQueryMetaReplyWorkInfo{
-			ICQMetadata: wire.ICQMetadata{
-				UIN:     instance.UIN(),
-				ReqType: wire.ICQDBQueryMetaReply,
-				Seq:     seq,
-			},
-			ReqSubType: wire.ICQDBQueryMetaReplyWorkInfo,
-			Success:    wire.ICQStatusCodeOK,
-			ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo: wire.ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo{
-				City:           user.ICQInfo.Work.City,
-				State:          user.ICQInfo.Work.State,
-				Phone:          user.ICQInfo.Work.Phone,
-				Fax:            user.ICQInfo.Work.Fax,
-				Address:        user.ICQInfo.Work.Address,
-				ZIP:            user.ICQInfo.Work.ZIPCode,
-				CountryCode:    user.ICQInfo.Work.CountryCode,
-				Company:        user.ICQInfo.Work.Company,
-				Department:     user.ICQInfo.Work.Department,
-				Position:       user.ICQInfo.Work.Position,
-				OccupationCode: user.ICQInfo.Work.OccupationCode,
-				WebPage:        user.ICQInfo.Work.WebPage,
-			},
+	info := wire.ICQ_0x07DA_0x00D2_DBQueryMetaReplyWorkInfo{
+		ICQMetadata: wire.ICQMetadata{
+			UIN:     instance.UIN(),
+			ReqType: wire.ICQDBQueryMetaReply,
+			Seq:     seq,
 		},
+		ReqSubType: wire.ICQDBQueryMetaReplyWorkInfo,
+		Success:    wire.ICQStatusCodeOK,
+		ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo: wire.ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo{
+			City:           user.ICQInfo.Work.City,
+			State:          user.ICQInfo.Work.State,
+			Phone:          user.ICQInfo.Work.Phone,
+			Fax:            user.ICQInfo.Work.Fax,
+			Address:        user.ICQInfo.Work.Address,
+			ZIP:            user.ICQInfo.Work.ZIPCode,
+			CountryCode:    user.ICQInfo.Work.CountryCode,
+			Company:        user.ICQInfo.Work.Company,
+			Department:     user.ICQInfo.Work.Department,
+			Position:       user.ICQInfo.Work.Position,
+			OccupationCode: user.ICQInfo.Work.OccupationCode,
+			WebPage:        user.ICQInfo.Work.WebPage,
+		},
+	}
+	info.ToLegacy(s.legacyCharset)
+
+	msg := wire.ICQMessageReplyEnvelope{
+		Message: info,
 	}
 	return s.reply(ctx, instance, msg, requestID, flags)
 }
 
 func (s *ICQService) notes(ctx context.Context, instance *state.SessionInstance, user state.User, requestID uint32, seq uint16, flags uint16) error {
-	msg := wire.ICQMessageReplyEnvelope{
-		Message: wire.ICQ_0x07DA_0x00E6_DBQueryMetaReplyNotes{
-			ICQMetadata: wire.ICQMetadata{
-				UIN:     instance.UIN(),
-				ReqType: wire.ICQDBQueryMetaReply,
-				Seq:     seq,
-			},
-			ReqSubType: wire.ICQDBQueryMetaReplyNotes,
-			Success:    wire.ICQStatusCodeOK,
-			ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes: wire.ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes{
-				Notes: user.ICQInfo.Notes.Notes,
-			},
+	info := wire.ICQ_0x07DA_0x00E6_DBQueryMetaReplyNotes{
+		ICQMetadata: wire.ICQMetadata{
+			UIN:     instance.UIN(),
+			ReqType: wire.ICQDBQueryMetaReply,
+			Seq:     seq,
+		},
+		ReqSubType: wire.ICQDBQueryMetaReplyNotes,
+		Success:    wire.ICQStatusCodeOK,
+		ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes: wire.ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes{
+			Notes: user.ICQInfo.Notes.Notes,
 		},
 	}
+	info.ToLegacy(s.legacyCharset)
 
+	msg := wire.ICQMessageReplyEnvelope{
+		Message: info,
+	}
 	return s.reply(ctx, instance, msg, requestID, flags)
 }
 
 func (s *ICQService) interests(ctx context.Context, instance *state.SessionInstance, user state.User, requestID uint32, seq uint16, flags uint16) error {
-	msg := wire.ICQMessageReplyEnvelope{
-		Message: wire.ICQ_0x07DA_0x00F0_DBQueryMetaReplyInterests{
-			ICQMetadata: wire.ICQMetadata{
-				UIN:     instance.UIN(),
-				ReqType: wire.ICQDBQueryMetaReply,
-				Seq:     seq,
+	info := wire.ICQ_0x07DA_0x00F0_DBQueryMetaReplyInterests{
+		ICQMetadata: wire.ICQMetadata{
+			UIN:     instance.UIN(),
+			ReqType: wire.ICQDBQueryMetaReply,
+			Seq:     seq,
+		},
+		ReqSubType: wire.ICQDBQueryMetaReplyInterests,
+		Success:    wire.ICQStatusCodeOK,
+		Interests: []struct {
+			Code    uint16
+			Keyword string `oscar:"len_prefix=uint16,nullterm"`
+		}{
+			{
+				Code:    user.ICQInfo.Interests.Code1,
+				Keyword: user.ICQInfo.Interests.Keyword1,
 			},
-			ReqSubType: wire.ICQDBQueryMetaReplyInterests,
-			Success:    wire.ICQStatusCodeOK,
-			Interests: []struct {
-				Code    uint16
-				Keyword string `oscar:"len_prefix=uint16,nullterm"`
-			}{
-				{
-					Code:    user.ICQInfo.Interests.Code1,
-					Keyword: user.ICQInfo.Interests.Keyword1,
-				},
-				{
-					Code:    user.ICQInfo.Interests.Code2,
-					Keyword: user.ICQInfo.Interests.Keyword2,
-				},
-				{
-					Code:    user.ICQInfo.Interests.Code3,
-					Keyword: user.ICQInfo.Interests.Keyword3,
-				},
-				{
-					Code:    user.ICQInfo.Interests.Code4,
-					Keyword: user.ICQInfo.Interests.Keyword4,
-				},
+			{
+				Code:    user.ICQInfo.Interests.Code2,
+				Keyword: user.ICQInfo.Interests.Keyword2,
+			},
+			{
+				Code:    user.ICQInfo.Interests.Code3,
+				Keyword: user.ICQInfo.Interests.Keyword3,
+			},
+			{
+				Code:    user.ICQInfo.Interests.Code4,
+				Keyword: user.ICQInfo.Interests.Keyword4,
 			},
 		},
 	}
+	info.ToLegacy(s.legacyCharset)
 
+	msg := wire.ICQMessageReplyEnvelope{
+		Message: info,
+	}
 	return s.reply(ctx, instance, msg, requestID, flags)
 }
 
 func (s *ICQService) affiliations(ctx context.Context, instance *state.SessionInstance, user state.User, requestID uint32, seq uint16, flags uint16) error {
-	msg := wire.ICQMessageReplyEnvelope{
-		Message: wire.ICQ_0x07DA_0x00FA_DBQueryMetaReplyAffiliations{
-			ICQMetadata: wire.ICQMetadata{
-				UIN:     instance.UIN(),
-				ReqType: wire.ICQDBQueryMetaReply,
-				Seq:     seq,
-			},
-			ReqSubType: wire.ICQDBQueryMetaReplyAffiliations,
-			Success:    wire.ICQStatusCodeOK,
-			ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations: wire.ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations{
-				PastAffiliations: []struct {
-					Code    uint16
-					Keyword string `oscar:"len_prefix=uint16,nullterm"`
-				}{
-					{
-						Code:    user.ICQInfo.Affiliations.PastCode1,
-						Keyword: user.ICQInfo.Affiliations.PastKeyword1,
-					},
-					{
-						Code:    user.ICQInfo.Affiliations.PastCode2,
-						Keyword: user.ICQInfo.Affiliations.PastKeyword2,
-					},
-					{
-						Code:    user.ICQInfo.Affiliations.PastCode3,
-						Keyword: user.ICQInfo.Affiliations.PastKeyword3,
-					},
+	info := wire.ICQ_0x07DA_0x00FA_DBQueryMetaReplyAffiliations{
+		ICQMetadata: wire.ICQMetadata{
+			UIN:     instance.UIN(),
+			ReqType: wire.ICQDBQueryMetaReply,
+			Seq:     seq,
+		},
+		ReqSubType: wire.ICQDBQueryMetaReplyAffiliations,
+		Success:    wire.ICQStatusCodeOK,
+		ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations: wire.ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations{
+			PastAffiliations: []struct {
+				Code    uint16
+				Keyword string `oscar:"len_prefix=uint16,nullterm"`
+			}{
+				{
+					Code:    user.ICQInfo.Affiliations.PastCode1,
+					Keyword: user.ICQInfo.Affiliations.PastKeyword1,
 				},
-				Affiliations: []struct {
-					Code    uint16
-					Keyword string `oscar:"len_prefix=uint16,nullterm"`
-				}{
-					{
-						Code:    user.ICQInfo.Affiliations.CurrentCode1,
-						Keyword: user.ICQInfo.Affiliations.CurrentKeyword1,
-					},
-					{
-						Code:    user.ICQInfo.Affiliations.CurrentCode2,
-						Keyword: user.ICQInfo.Affiliations.CurrentKeyword2,
-					},
-					{
-						Code:    user.ICQInfo.Affiliations.CurrentCode3,
-						Keyword: user.ICQInfo.Affiliations.CurrentKeyword3,
-					},
+				{
+					Code:    user.ICQInfo.Affiliations.PastCode2,
+					Keyword: user.ICQInfo.Affiliations.PastKeyword2,
+				},
+				{
+					Code:    user.ICQInfo.Affiliations.PastCode3,
+					Keyword: user.ICQInfo.Affiliations.PastKeyword3,
+				},
+			},
+			Affiliations: []struct {
+				Code    uint16
+				Keyword string `oscar:"len_prefix=uint16,nullterm"`
+			}{
+				{
+					Code:    user.ICQInfo.Affiliations.CurrentCode1,
+					Keyword: user.ICQInfo.Affiliations.CurrentKeyword1,
+				},
+				{
+					Code:    user.ICQInfo.Affiliations.CurrentCode2,
+					Keyword: user.ICQInfo.Affiliations.CurrentKeyword2,
+				},
+				{
+					Code:    user.ICQInfo.Affiliations.CurrentCode3,
+					Keyword: user.ICQInfo.Affiliations.CurrentKeyword3,
 				},
 			},
 		},
 	}
+	info.ToLegacy(s.legacyCharset)
 
+	msg := wire.ICQMessageReplyEnvelope{
+		Message: info,
+	}
 	return s.reply(ctx, instance, msg, requestID, flags)
 }
 
@@ -1419,6 +1444,7 @@ func (s *ICQService) createResult(res state.User, viewer state.IdentScreenName) 
 	}
 
 	searchRecord.OnlineStatus = s.searchStatus(res)
+	searchRecord.ToLegacy(s.legacyCharset)
 	return searchRecord
 }
 

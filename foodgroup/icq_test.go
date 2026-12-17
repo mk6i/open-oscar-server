@@ -6719,3 +6719,65 @@ func TestICQService_EmailVisibility(t *testing.T) {
 		}
 	}
 }
+
+// Replies carry profile text in the legacy charset, while the store holds UTF-8.
+func TestICQService_FullUserInfo_LegacyCharset(t *testing.T) {
+	const text, legacy = "Кутаиси", "\xca\xf3\xf2\xe0\xe8\xf1\xe8"
+
+	userFinder := newMockICQUserFinder(t)
+	userFinder.EXPECT().
+		FindByUIN(matchContext(), uint32(123456789)).
+		Return(state.User{
+			IdentScreenName: state.NewIdentScreenName("123456789"),
+			ICQInfo: state.ICQInfo{
+				Basic:        state.ICQBasicInfo{City: text},
+				More:         state.ICQMoreInfo{HomePageAddr: text},
+				Work:         state.ICQWorkInfo{City: text},
+				Notes:        state.ICQUserNotes{Notes: text},
+				Interests:    state.ICQInterests{Keyword1: text},
+				Affiliations: state.ICQAffiliations{PastKeyword1: text, CurrentKeyword1: text},
+			},
+		}, nil)
+
+	sent := &bytes.Buffer{}
+	messageRelayer := newMockMessageRelayer(t)
+	messageRelayer.EXPECT().
+		RelayToScreenName(mock.Anything, mock.Anything, mock.Anything).
+		Run(func(_ context.Context, _ state.IdentScreenName, msg wire.SNACMessage) {
+			assert.NoError(t, wire.MarshalBE(msg.Body, sent))
+		})
+
+	s := NewICQService(messageRelayer, userFinder, nil, slog.Default(), nil, nil, charmap.Windows1251)
+	req := wire.ICQ_0x07D0_0x051F_DBQueryMetaReqSearchByUIN{UIN: 123456789}
+	assert.NoError(t, s.FullUserInfo(context.Background(), newTestInstance("100003", sessOptUIN(100003)), wire.SNACFrame{}, req, 1))
+
+	assert.NotContains(t, sent.String(), text)
+	// the city is part of both the basic and the more info reply
+	assert.Equal(t, 8, bytes.Count(sent.Bytes(), []byte(legacy)))
+}
+
+// Profile text from the TLV-based update is stored as UTF-8.
+func TestICQService_SetICQInfo_LegacyCharset(t *testing.T) {
+	instance := newTestInstance("100003", sessOptUIN(100003))
+
+	userFinder := newMockICQUserFinder(t)
+	userFinder.EXPECT().FindByUIN(matchContext(), uint32(100003)).Return(state.User{}, nil)
+	userUpdater := newMockICQUserUpdater(t)
+	userUpdater.EXPECT().
+		SetICQInfo(matchContext(), instance.IdentScreenName(), state.ICQInfo{Basic: state.ICQBasicInfo{City: "Кутаиси"}}).
+		Return(nil)
+	messageRelayer := newMockMessageRelayer(t)
+	messageRelayer.EXPECT().RelayToScreenName(mock.Anything, mock.Anything, mock.Anything)
+
+	s := NewICQService(messageRelayer, userFinder, userUpdater, slog.Default(), nil, nil, charmap.Windows1251)
+	req := wire.ICQ_0x07D0_0x0C3A_DBQueryMetaReqSetFullInfo{
+		TLVRestBlock: wire.TLVRestBlock{
+			TLVList: wire.TLVList{
+				wire.NewTLVLE(wire.ICQTLVTagsHomeCityName, struct {
+					Text string `oscar:"len_prefix=uint16,nullterm"`
+				}{Text: "\xca\xf3\xf2\xe0\xe8\xf1\xe8"}),
+			},
+		},
+	}
+	assert.NoError(t, s.SetICQInfo(context.Background(), instance, wire.SNACFrame{}, req, 1))
+}

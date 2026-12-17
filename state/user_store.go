@@ -21,6 +21,7 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite"
 	"github.com/golang-migrate/migrate/v4/source/httpfs"
+	"golang.org/x/text/encoding"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 
@@ -495,6 +496,36 @@ type ICQUserSearchCriteria struct {
 	// Whitepages search keywords string (TLV 0x0226). This is modeled as a
 	// global keyword across searchable profile fields.
 	AnyKeyword *string
+}
+
+// ToUTF8 converts search text sent in the legacy charset to UTF-8.
+func (c *ICQUserSearchCriteria) ToUTF8(enc encoding.Encoding) {
+	for _, text := range []*string{
+		c.FirstName,
+		c.LastName,
+		c.NickName,
+		c.Email,
+		c.City,
+		c.State,
+		c.Company,
+		c.Position,
+		c.DepartmentName,
+		c.AnyKeyword,
+	} {
+		if text != nil {
+			*text = wire.LegacyTextToUTF8(enc, *text)
+		}
+	}
+	for _, keywords := range [][]string{
+		c.InterestsKeywords,
+		c.AffiliationsKeywords,
+		c.PastAffiliationsKeywords,
+		c.HomePageKeywords,
+	} {
+		for i := range keywords {
+			keywords[i] = wire.LegacyTextToUTF8(enc, keywords[i])
+		}
+	}
 }
 
 // SearchICQUsers returns ICQ users whose stored profile fields satisfy every

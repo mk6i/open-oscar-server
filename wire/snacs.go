@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"golang.org/x/text/encoding"
 )
 
 //
@@ -2326,6 +2328,38 @@ const (
 	ICQDBQueryMetaReplyXMLData         uint16 = 0x08A2
 )
 
+// ICQ meta-info requests and replies carry no charset marker. Vintage clients
+// write and read them in their ANSI code page, while the user store, the WebAPI
+// and the management API all speak UTF-8. The ToUTF8 and ToLegacy methods below
+// convert at that boundary so the store only ever holds UTF-8.
+
+// LegacyTextToUTF8 decodes s from the legacy charset enc. Text that is already
+// valid UTF-8 is kept, which is what clients that write UTF-8 send.
+func LegacyTextToUTF8(enc encoding.Encoding, s string) string {
+	if enc == nil || utf8.ValidString(s) {
+		return s
+	}
+	decoded, err := enc.NewDecoder().String(s)
+	if err != nil {
+		return s
+	}
+	return decoded
+}
+
+// utf8TextToLegacy encodes s into the legacy charset enc. Text the charset
+// cannot fully represent is returned as is: a vintage client garbles it either
+// way, while a client that also reads UTF-8 still shows it correctly.
+func utf8TextToLegacy(enc encoding.Encoding, s string) string {
+	if enc == nil || AllASCII(s) || !utf8.ValidString(s) {
+		return s
+	}
+	encoded, err := enc.NewEncoder().String(s)
+	if err != nil {
+		return s
+	}
+	return encoded
+}
+
 type SNAC_0x15_0x02_BQuery struct {
 	TLVRestBlock
 }
@@ -2379,6 +2413,13 @@ type ICQ_0x07D0_0x0515_DBQueryMetaReqSearchByDetails struct {
 	NickName  string `oscar:"len_prefix=uint16,nullterm"`
 }
 
+// ToUTF8 converts text sent in the legacy charset to UTF-8.
+func (s *ICQ_0x07D0_0x0515_DBQueryMetaReqSearchByDetails) ToUTF8(enc encoding.Encoding) {
+	s.FirstName = LegacyTextToUTF8(enc, s.FirstName)
+	s.LastName = LegacyTextToUTF8(enc, s.LastName)
+	s.NickName = LegacyTextToUTF8(enc, s.NickName)
+}
+
 type ICQInterests struct {
 	Code    uint16
 	Keyword string `oscar:"len_prefix=uint16,nullterm"`
@@ -2415,6 +2456,23 @@ type ICQ_0x07D0_0x0533_DBQueryMetaReqSearchWhitePages struct {
 	SearchScope         uint8
 }
 
+// ToUTF8 converts text sent in the legacy charset to UTF-8.
+func (s *ICQ_0x07D0_0x0533_DBQueryMetaReqSearchWhitePages) ToUTF8(enc encoding.Encoding) {
+	s.FirstName = LegacyTextToUTF8(enc, s.FirstName)
+	s.LastName = LegacyTextToUTF8(enc, s.LastName)
+	s.Nickname = LegacyTextToUTF8(enc, s.Nickname)
+	s.Email = LegacyTextToUTF8(enc, s.Email)
+	s.City = LegacyTextToUTF8(enc, s.City)
+	s.State = LegacyTextToUTF8(enc, s.State)
+	s.Company = LegacyTextToUTF8(enc, s.Company)
+	s.Department = LegacyTextToUTF8(enc, s.Department)
+	s.Position = LegacyTextToUTF8(enc, s.Position)
+	s.PastKeywords = LegacyTextToUTF8(enc, s.PastKeywords)
+	s.InterestsKeyword = LegacyTextToUTF8(enc, s.InterestsKeyword)
+	s.AffiliationsKeyword = LegacyTextToUTF8(enc, s.AffiliationsKeyword)
+	s.HomePageKeywords = LegacyTextToUTF8(enc, s.HomePageKeywords)
+}
+
 type ICQ_0x07D0_0x055F_DBQueryMetaReqSearchWhitePages2 struct {
 	TLVRestBlock
 }
@@ -2442,6 +2500,11 @@ type ICQ_0x07D0_0x03FD_DBQueryMetaReqSetMoreInfo struct {
 	Lang3        uint8
 }
 
+// ToUTF8 converts text sent in the legacy charset to UTF-8.
+func (s *ICQ_0x07D0_0x03FD_DBQueryMetaReqSetMoreInfo) ToUTF8(enc encoding.Encoding) {
+	s.HomePageAddr = LegacyTextToUTF8(enc, s.HomePageAddr)
+}
+
 type ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo struct {
 	City           string `oscar:"len_prefix=uint16,nullterm"`
 	State          string `oscar:"len_prefix=uint16,nullterm"`
@@ -2457,6 +2520,34 @@ type ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo struct {
 	WebPage        string `oscar:"len_prefix=uint16,nullterm"`
 }
 
+// ToUTF8 converts text sent in the legacy charset to UTF-8.
+func (s *ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo) ToUTF8(enc encoding.Encoding) {
+	s.City = LegacyTextToUTF8(enc, s.City)
+	s.State = LegacyTextToUTF8(enc, s.State)
+	s.Phone = LegacyTextToUTF8(enc, s.Phone)
+	s.Fax = LegacyTextToUTF8(enc, s.Fax)
+	s.Address = LegacyTextToUTF8(enc, s.Address)
+	s.ZIP = LegacyTextToUTF8(enc, s.ZIP)
+	s.Company = LegacyTextToUTF8(enc, s.Company)
+	s.Department = LegacyTextToUTF8(enc, s.Department)
+	s.Position = LegacyTextToUTF8(enc, s.Position)
+	s.WebPage = LegacyTextToUTF8(enc, s.WebPage)
+}
+
+// ToLegacy converts UTF-8 text to the legacy charset.
+func (s *ICQ_0x07D0_0x03F3_DBQueryMetaReqSetWorkInfo) ToLegacy(enc encoding.Encoding) {
+	s.City = utf8TextToLegacy(enc, s.City)
+	s.State = utf8TextToLegacy(enc, s.State)
+	s.Phone = utf8TextToLegacy(enc, s.Phone)
+	s.Fax = utf8TextToLegacy(enc, s.Fax)
+	s.Address = utf8TextToLegacy(enc, s.Address)
+	s.ZIP = utf8TextToLegacy(enc, s.ZIP)
+	s.Company = utf8TextToLegacy(enc, s.Company)
+	s.Department = utf8TextToLegacy(enc, s.Department)
+	s.Position = utf8TextToLegacy(enc, s.Position)
+	s.WebPage = utf8TextToLegacy(enc, s.WebPage)
+}
+
 type ICQ_0x07D0_0x040B_DBQueryMetaReqSetEmails struct {
 	Emails []struct {
 		Publish uint8
@@ -2468,11 +2559,28 @@ type ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes struct {
 	Notes string `oscar:"len_prefix=uint16,nullterm"`
 }
 
+// ToUTF8 converts text sent in the legacy charset to UTF-8.
+func (s *ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes) ToUTF8(enc encoding.Encoding) {
+	s.Notes = LegacyTextToUTF8(enc, s.Notes)
+}
+
+// ToLegacy converts UTF-8 text to the legacy charset.
+func (s *ICQ_0x07D0_0x0406_DBQueryMetaReqSetNotes) ToLegacy(enc encoding.Encoding) {
+	s.Notes = utf8TextToLegacy(enc, s.Notes)
+}
+
 type ICQ_0x07D0_0x0410_DBQueryMetaReqSetInterests struct {
 	Interests []struct {
 		Code    uint16
 		Keyword string `oscar:"len_prefix=uint16,nullterm"`
 	} `oscar:"count_prefix=uint8"`
+}
+
+// ToUTF8 converts text sent in the legacy charset to UTF-8.
+func (s *ICQ_0x07D0_0x0410_DBQueryMetaReqSetInterests) ToUTF8(enc encoding.Encoding) {
+	for i := range s.Interests {
+		s.Interests[i].Keyword = LegacyTextToUTF8(enc, s.Interests[i].Keyword)
+	}
 }
 
 type ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations struct {
@@ -2484,6 +2592,26 @@ type ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations struct {
 		Code    uint16
 		Keyword string `oscar:"len_prefix=uint16,nullterm"`
 	} `oscar:"count_prefix=uint8"`
+}
+
+// ToUTF8 converts text sent in the legacy charset to UTF-8.
+func (s *ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations) ToUTF8(enc encoding.Encoding) {
+	for i := range s.PastAffiliations {
+		s.PastAffiliations[i].Keyword = LegacyTextToUTF8(enc, s.PastAffiliations[i].Keyword)
+	}
+	for i := range s.Affiliations {
+		s.Affiliations[i].Keyword = LegacyTextToUTF8(enc, s.Affiliations[i].Keyword)
+	}
+}
+
+// ToLegacy converts UTF-8 text to the legacy charset.
+func (s *ICQ_0x07D0_0x041A_DBQueryMetaReqSetAffiliations) ToLegacy(enc encoding.Encoding) {
+	for i := range s.PastAffiliations {
+		s.PastAffiliations[i].Keyword = utf8TextToLegacy(enc, s.PastAffiliations[i].Keyword)
+	}
+	for i := range s.Affiliations {
+		s.Affiliations[i].Keyword = utf8TextToLegacy(enc, s.Affiliations[i].Keyword)
+	}
 }
 
 type ICQ_0x07D0_0x03EA_DBQueryMetaReqSetBasicInfo struct {
@@ -2501,6 +2629,21 @@ type ICQ_0x07D0_0x03EA_DBQueryMetaReqSetBasicInfo struct {
 	CountryCode  uint16
 	GMTOffset    uint8
 	PublishEmail uint8
+}
+
+// ToUTF8 converts text sent in the legacy charset to UTF-8.
+func (s *ICQ_0x07D0_0x03EA_DBQueryMetaReqSetBasicInfo) ToUTF8(enc encoding.Encoding) {
+	s.Nickname = LegacyTextToUTF8(enc, s.Nickname)
+	s.FirstName = LegacyTextToUTF8(enc, s.FirstName)
+	s.LastName = LegacyTextToUTF8(enc, s.LastName)
+	s.EmailAddress = LegacyTextToUTF8(enc, s.EmailAddress)
+	s.City = LegacyTextToUTF8(enc, s.City)
+	s.State = LegacyTextToUTF8(enc, s.State)
+	s.Phone = LegacyTextToUTF8(enc, s.Phone)
+	s.Fax = LegacyTextToUTF8(enc, s.Fax)
+	s.HomeAddress = LegacyTextToUTF8(enc, s.HomeAddress)
+	s.CellPhone = LegacyTextToUTF8(enc, s.CellPhone)
+	s.ZIP = LegacyTextToUTF8(enc, s.ZIP)
 }
 
 type SNAC_0x15_0x02_DBReply struct {
@@ -2691,6 +2834,13 @@ type ICQ_0x07DA_0x00DC_DBQueryMetaReplyMoreInfo struct {
 	Buffer [4]byte
 }
 
+// ToLegacy converts UTF-8 text to the legacy charset.
+func (s *ICQ_0x07DA_0x00DC_DBQueryMetaReplyMoreInfo) ToLegacy(enc encoding.Encoding) {
+	s.HomePageAddr = utf8TextToLegacy(enc, s.HomePageAddr)
+	s.City = utf8TextToLegacy(enc, s.City)
+	s.State = utf8TextToLegacy(enc, s.State)
+}
+
 type ICQ_0x07DA_0x00EB_DBQueryMetaReplyExtEmailInfo struct {
 	ICQMetadata
 	ReqSubType uint16
@@ -2716,6 +2866,13 @@ type ICQ_0x07DA_0x00F0_DBQueryMetaReplyInterests struct {
 		Code    uint16
 		Keyword string `oscar:"len_prefix=uint16,nullterm"`
 	} `oscar:"count_prefix=uint8"`
+}
+
+// ToLegacy converts UTF-8 text to the legacy charset.
+func (s *ICQ_0x07DA_0x00F0_DBQueryMetaReplyInterests) ToLegacy(enc encoding.Encoding) {
+	for i := range s.Interests {
+		s.Interests[i].Keyword = utf8TextToLegacy(enc, s.Interests[i].Keyword)
+	}
 }
 
 type ICQ_0x07DA_0x00E6_DBQueryMetaReplyNotes struct {
@@ -2755,6 +2912,21 @@ type ICQ_0x07DA_0x00C8_DBQueryMetaReplyBasicInfo struct {
 	PublishEmail uint8
 }
 
+// ToLegacy converts UTF-8 text to the legacy charset.
+func (s *ICQ_0x07DA_0x00C8_DBQueryMetaReplyBasicInfo) ToLegacy(enc encoding.Encoding) {
+	s.Nickname = utf8TextToLegacy(enc, s.Nickname)
+	s.FirstName = utf8TextToLegacy(enc, s.FirstName)
+	s.LastName = utf8TextToLegacy(enc, s.LastName)
+	s.Email = utf8TextToLegacy(enc, s.Email)
+	s.City = utf8TextToLegacy(enc, s.City)
+	s.State = utf8TextToLegacy(enc, s.State)
+	s.Phone = utf8TextToLegacy(enc, s.Phone)
+	s.Fax = utf8TextToLegacy(enc, s.Fax)
+	s.Address = utf8TextToLegacy(enc, s.Address)
+	s.CellPhone = utf8TextToLegacy(enc, s.CellPhone)
+	s.ZIP = utf8TextToLegacy(enc, s.ZIP)
+}
+
 type ICQ_0x07DA_0x01A4_DBQueryMetaReplyUserFound struct {
 	ICQMetadata
 	ReqSubType uint16
@@ -2785,6 +2957,14 @@ type ICQ_0x07DA_0x0104_DBQueryMetaReplyShortInfo struct {
 	Authorization uint8
 	Unknown       uint8
 	Gender        uint8
+}
+
+// ToLegacy converts UTF-8 text to the legacy charset.
+func (s *ICQ_0x07DA_0x0104_DBQueryMetaReplyShortInfo) ToLegacy(enc encoding.Encoding) {
+	s.Nickname = utf8TextToLegacy(enc, s.Nickname)
+	s.FirstName = utf8TextToLegacy(enc, s.FirstName)
+	s.LastName = utf8TextToLegacy(enc, s.LastName)
+	s.Email = utf8TextToLegacy(enc, s.Email)
 }
 
 type ICQ_0x0041_DBQueryOfflineMsgReply struct {
@@ -2840,6 +3020,14 @@ type ICQUserSearchRecord struct {
 	OnlineStatus  uint16
 	Gender        uint8
 	Age           uint16
+}
+
+// ToLegacy converts UTF-8 text to the legacy charset.
+func (s *ICQUserSearchRecord) ToLegacy(enc encoding.Encoding) {
+	s.Nickname = utf8TextToLegacy(enc, s.Nickname)
+	s.FirstName = utf8TextToLegacy(enc, s.FirstName)
+	s.LastName = utf8TextToLegacy(enc, s.LastName)
+	s.Email = utf8TextToLegacy(enc, s.Email)
 }
 
 //
