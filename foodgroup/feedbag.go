@@ -14,6 +14,10 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
+// maxAuthReasonLen is the longest authorization request or response reason,
+// in bytes, that is relayed.
+const maxAuthReasonLen = 254
+
 // NewFeedbagService creates a new instance of FeedbagService.
 func NewFeedbagService(
 	logger *slog.Logger,
@@ -671,9 +675,25 @@ func (s *FeedbagService) Use(ctx context.Context, instance *state.SessionInstanc
 // wants to add a contact to the contact being added. If the recipient session
 // uses feedbag this sign-on, they receive SNAC(0x13,0x19); otherwise a
 // synthetic SNAC(0x04,0x06) ICBM channel message to host (ICQ ch4 auth req)
-// is relayed to the recipient via messageRelayer.
+// is relayed to the recipient via messageRelayer. The request is dropped if
+// either user blocks the other or if the reason is longer than
+// maxAuthReasonLen.
 func (s *FeedbagService) RequestAuthorizeToHost(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.SNAC_0x13_0x18_FeedbagRequestAuthorizationToHost) error {
+	if len(inBody.Reason) > maxAuthReasonLen {
+		s.logger.DebugContext(ctx, "dropping authorization request: reason too long", "len", len(inBody.Reason))
+		return nil
+	}
+
 	recipient := state.NewIdentScreenName(inBody.ScreenName)
+
+	rel, err := s.relationshipFetcher.Relationship(ctx, instance.IdentScreenName(), recipient)
+	if err != nil {
+		return fmt.Errorf("relationshipFetcher.Relationship: %w", err)
+	}
+	if rel.BlocksYou || rel.YouBlock {
+		return nil
+	}
+
 	recipSess := s.sessionRetriever.RetrieveSession(recipient)
 	useFeedbag := recipSess != nil && recipSess.UsesFeedbag()
 
@@ -1100,8 +1120,14 @@ func (s *FeedbagService) clearPendingAuth(ctx context.Context, granter state.Ide
 
 // RespondAuthorizeToHost forwards an authorization response from the user
 // whose authorization was requested (granter) to the user who made the
-// authorization request (requester).
+// authorization request (requester). The response is dropped if the reason is
+// longer than maxAuthReasonLen.
 func (s *FeedbagService) RespondAuthorizeToHost(ctx context.Context, instance state.IdentScreenName, inFrame wire.SNACFrame, inBody wire.SNAC_0x13_0x1A_FeedbagRespondAuthorizeToHost) error {
+	if len(inBody.Reason) > maxAuthReasonLen {
+		s.logger.DebugContext(ctx, "dropping authorization response: reason too long", "len", len(inBody.Reason))
+		return nil
+	}
+
 	switch inBody.Accepted {
 	case 0:
 		err := s.rejectContact(ctx, instance, state.NewIdentScreenName(inBody.ScreenName), inBody.Reason)
@@ -1119,7 +1145,17 @@ func (s *FeedbagService) RespondAuthorizeToHost(ctx context.Context, instance st
 	return nil
 }
 
+// rejectContact tells requester that rejecter declined their authorization
+// request. Nothing is sent if either user blocks the other.
 func (s *FeedbagService) rejectContact(ctx context.Context, rejecter state.IdentScreenName, requester state.IdentScreenName, reason string) error {
+	rel, err := s.relationshipFetcher.Relationship(ctx, rejecter, requester)
+	if err != nil {
+		return fmt.Errorf("relationshipFetcher.Relationship: %w", err)
+	}
+	if rel.BlocksYou || rel.YouBlock {
+		return nil
+	}
+
 	if toSess := s.sessionRetriever.RetrieveSession(requester); toSess != nil && toSess.UsesFeedbag() {
 		s.messageRelayer.RelayToScreenName(ctx, requester, wire.SNACMessage{
 			Frame: wire.SNACFrame{

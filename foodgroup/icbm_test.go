@@ -3550,59 +3550,173 @@ func TestICBMService_ParameterQuery(t *testing.T) {
 }
 
 func TestICBMService_ClientErr(t *testing.T) {
-	instance := newTestInstance("theScreenName")
+	sender := newTestInstance("theScreenName")
+	recipient := state.NewIdentScreenName("recipientScreenName")
 
-	inBody := wire.SNAC_0x04_0x0B_ICBMClientErr{
-		Cookie:     1234,
-		ChannelID:  wire.ICBMChannelMIME,
-		ScreenName: "recipientScreenName",
-		Code:       10,
-		ErrInfo:    []byte{1, 2, 3, 4},
+	// clientErr builds the SNAC sent by the client.
+	clientErr := func(errInfo []byte) wire.SNAC_0x04_0x0B_ICBMClientErr {
+		return wire.SNAC_0x04_0x0B_ICBMClientErr{
+			Cookie:     1234,
+			ChannelID:  wire.ICBMChannelMIME,
+			ScreenName: "recipientScreenName",
+			Code:       10,
+			ErrInfo:    errInfo,
+		}
+	}
+	// relayed builds the SNAC relayed to the recipient.
+	relayed := func(errInfo []byte) relayToScreenNameParams {
+		return relayToScreenNameParams{
+			{
+				screenName: recipient,
+				message: wire.SNACMessage{
+					Frame: wire.SNACFrame{
+						FoodGroup: wire.ICBM,
+						SubGroup:  wire.ICBMClientErr,
+						RequestID: wire.ReqIDFromServer,
+					},
+					Body: wire.SNAC_0x04_0x0B_ICBMClientErr{
+						Cookie:     1234,
+						ChannelID:  wire.ICBMChannelMIME,
+						ScreenName: sender.DisplayScreenName().String(),
+						Code:       10,
+						ErrInfo:    errInfo,
+					},
+				},
+			},
+		}
 	}
 
-	expect := wire.SNACMessage{
-		Frame: wire.SNACFrame{
-			FoodGroup: wire.ICBM,
-			SubGroup:  wire.ICBMClientErr,
-			RequestID: wire.ReqIDFromServer,
+	tests := []struct {
+		// name is the unit test name
+		name string
+		// inBody is the SNAC body sent by the client
+		inBody wire.SNAC_0x04_0x0B_ICBMClientErr
+		// mockParams is the list of params sent to mocks that satisfy this
+		// method's dependencies
+		mockParams mockParams
+		// wantErr is the expected error
+		wantErr error
+	}{
+		{
+			name:   "relay client error to recipient",
+			inBody: clientErr([]byte{1, 2, 3, 4}),
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: sender.IdentScreenName(), them: recipient},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayed([]byte{1, 2, 3, 4}),
+				},
+			},
 		},
-		Body: wire.SNAC_0x04_0x0B_ICBMClientErr{
-			Cookie:     inBody.Cookie,
-			ChannelID:  inBody.ChannelID,
-			ScreenName: instance.DisplayScreenName().String(),
-			Code:       inBody.Code,
-			ErrInfo:    inBody.ErrInfo,
+		{
+			name:   "ErrInfo at the length limit is relayed",
+			inBody: clientErr(make([]byte, maxClientErrInfoLen)),
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: sender.IdentScreenName(), them: recipient},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayed(make([]byte, maxClientErrInfoLen)),
+				},
+			},
+		},
+		{
+			name:   "ErrInfo over the length limit is dropped",
+			inBody: clientErr(make([]byte, maxClientErrInfoLen+1)),
+		},
+		{
+			name:   "recipient blocks sender, client error is dropped",
+			inBody: clientErr([]byte{1, 2, 3, 4}),
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: sender.IdentScreenName(), them: recipient, result: state.Relationship{BlocksYou: true}},
+					},
+				},
+			},
+		},
+		{
+			name:   "sender blocks recipient, client error is dropped",
+			inBody: clientErr([]byte{1, 2, 3, 4}),
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: sender.IdentScreenName(), them: recipient, result: state.Relationship{YouBlock: true}},
+					},
+				},
+			},
+		},
+		{
+			name:   "relationship lookup fails",
+			inBody: clientErr([]byte{1, 2, 3, 4}),
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: sender.IdentScreenName(), them: recipient, err: assert.AnError},
+					},
+				},
+			},
+			wantErr: assert.AnError,
 		},
 	}
 
-	messageRelayer := newMockMessageRelayer(t)
-	messageRelayer.EXPECT().
-		RelayToScreenName(mock.Anything, state.NewIdentScreenName("recipientScreenName"), expect)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			relationshipFetcher := newMockRelationshipFetcher(t)
+			for _, params := range tt.mockParams.relationshipParams {
+				relationshipFetcher.EXPECT().
+					Relationship(matchContext(), params.me, params.them).
+					Return(params.result, params.err)
+			}
+			messageRelayer := newMockMessageRelayer(t)
+			for _, params := range tt.mockParams.relayToScreenNameParams {
+				messageRelayer.EXPECT().RelayToScreenName(matchContext(), params.screenName, params.message)
+			}
 
-	svc := NewICBMService(nil, messageRelayer, nil, nil, nil, nil, nil, nil, wire.DefaultSNACRateLimits(), charmap.Windows1251, slog.Default())
+			svc := NewICBMService(nil, messageRelayer, nil, relationshipFetcher, nil, nil, nil, nil, wire.DefaultSNACRateLimits(), charmap.Windows1251, slog.Default())
 
-	err := svc.ClientErr(context.Background(), instance, wire.SNACFrame{RequestID: 1234}, inBody)
-	assert.NoError(t, err)
+			err := svc.ClientErr(context.Background(), sender, wire.SNACFrame{RequestID: 1234}, tt.inBody)
+			assert.ErrorIs(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestICBMService_ClientErr_rendezvousBroker(t *testing.T) {
 	tests := []struct {
-		name        string
-		channel     uint16
+		name string
+		// channel is the ICBM channel of the client error
+		channel uint16
+		// relationship is the relationship between the two users
+		relationship state.Relationship
+		// wantRefusal is true when the rendezvous broker is told of the refusal
 		wantRefusal bool
+		// wantRelay is true when the client error is relayed
+		wantRelay bool
 	}{
-		{name: "rendezvous", channel: wire.ICBMChannelRendezvous, wantRefusal: true},
-		{name: "other channel", channel: wire.ICBMChannelMIME},
+		{name: "rendezvous", channel: wire.ICBMChannelRendezvous, wantRefusal: true, wantRelay: true},
+		{name: "other channel", channel: wire.ICBMChannelMIME, wantRelay: true},
+		{name: "rendezvous, offerer blocks recipient", channel: wire.ICBMChannelRendezvous, relationship: state.Relationship{BlocksYou: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			relationshipFetcher := newMockRelationshipFetcher(t)
+			relationshipFetcher.EXPECT().
+				Relationship(matchContext(), state.NewIdentScreenName("recipient"), state.NewIdentScreenName("offerer")).
+				Return(tt.relationship, nil)
 			messageRelayer := newMockMessageRelayer(t)
-			messageRelayer.EXPECT().RelayToScreenName(mock.Anything, mock.Anything, mock.Anything)
+			if tt.wantRelay {
+				messageRelayer.EXPECT().RelayToScreenName(mock.Anything, mock.Anything, mock.Anything)
+			}
 			rendezvousBroker := newMockRendezvousBroker(t)
 			if tt.wantRefusal {
 				rendezvousBroker.EXPECT().RefuseRendezvous(uint64(1234))
 			}
-			svc := NewICBMService(nil, messageRelayer, nil, nil, nil, nil, nil, nil, wire.DefaultSNACRateLimits(), charmap.Windows1251, slog.Default())
+			svc := NewICBMService(nil, messageRelayer, nil, relationshipFetcher, nil, nil, nil, nil, wire.DefaultSNACRateLimits(), charmap.Windows1251, slog.Default())
 			svc.SetRendezvousBroker(rendezvousBroker)
 
 			err := svc.ClientErr(context.Background(), newTestInstance("recipient"), wire.SNACFrame{}, wire.SNAC_0x04_0x0B_ICBMClientErr{

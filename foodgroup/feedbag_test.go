@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -3921,6 +3922,14 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 				return s
 			}(),
 			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{
+							me:   state.NewIdentScreenName("100001"),
+							them: state.NewIdentScreenName("100002"),
+						},
+					},
+				},
 				sessionRetrieverParams: sessionRetrieverParams{
 					retrieveSessionParams: retrieveSessionParams{
 						{screenName: state.NewIdentScreenName("100002")},
@@ -3973,6 +3982,14 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 				return s
 			}(),
 			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{
+							me:   state.NewIdentScreenName("100001"),
+							them: state.NewIdentScreenName("100002"),
+						},
+					},
+				},
 				sessionRetrieverParams: sessionRetrieverParams{
 					retrieveSessionParams: retrieveSessionParams{
 						{screenName: state.NewIdentScreenName("100002")},
@@ -4020,6 +4037,14 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 			},
 			buddySess: nil,
 			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{
+							me:   state.NewIdentScreenName("100001"),
+							them: state.NewIdentScreenName("100002"),
+						},
+					},
+				},
 				sessionRetrieverParams: sessionRetrieverParams{
 					retrieveSessionParams: retrieveSessionParams{
 						{screenName: state.NewIdentScreenName("100002")},
@@ -4081,6 +4106,14 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 			},
 			buddySess: nil,
 			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{
+							me:   state.NewIdentScreenName("100001"),
+							them: state.NewIdentScreenName("100002"),
+						},
+					},
+				},
 				sessionRetrieverParams: sessionRetrieverParams{
 					retrieveSessionParams: retrieveSessionParams{
 						{screenName: state.NewIdentScreenName("100002")},
@@ -4146,6 +4179,14 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 				return s
 			}(),
 			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{
+							me:   state.NewIdentScreenName("100001"),
+							them: state.NewIdentScreenName("100002"),
+						},
+					},
+				},
 				sessionRetrieverParams: sessionRetrieverParams{
 					retrieveSessionParams: retrieveSessionParams{
 						{screenName: state.NewIdentScreenName("100002")},
@@ -4207,6 +4248,14 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 			},
 			buddySess: nil,
 			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{
+							me:   state.NewIdentScreenName("100001"),
+							them: state.NewIdentScreenName("100002"),
+						},
+					},
+				},
 				sessionRetrieverParams: sessionRetrieverParams{
 					retrieveSessionParams: retrieveSessionParams{
 						{screenName: state.NewIdentScreenName("100002")},
@@ -4268,6 +4317,14 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 			},
 			buddySess: nil,
 			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{
+							me:   state.NewIdentScreenName("100001"),
+							them: state.NewIdentScreenName("100002"),
+						},
+					},
+				},
 				sessionRetrieverParams: sessionRetrieverParams{
 					retrieveSessionParams: retrieveSessionParams{
 						{screenName: state.NewIdentScreenName("100002")},
@@ -4314,12 +4371,169 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 			wantErr:    assert.AnError,
 			expectICBM: true,
 		},
+		{
+			name:     "recipient blocks sender, request is dropped",
+			instance: newTestInstance("100001", sessOptUIN(100001)),
+			inSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagRequestAuthorizeToHost,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x18_FeedbagRequestAuthorizationToHost{
+					ScreenName: "100002",
+					Reason:     "please add me",
+				},
+			},
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{
+							me:     state.NewIdentScreenName("100001"),
+							them:   state.NewIdentScreenName("100002"),
+							result: state.Relationship{BlocksYou: true},
+						},
+					},
+				},
+			},
+		},
+		{
+			name:     "sender blocks recipient, request is dropped",
+			instance: newTestInstance("100001", sessOptUIN(100001)),
+			inSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagRequestAuthorizeToHost,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x18_FeedbagRequestAuthorizationToHost{
+					ScreenName: "100002",
+					Reason:     "please add me",
+				},
+			},
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{
+							me:     state.NewIdentScreenName("100001"),
+							them:   state.NewIdentScreenName("100002"),
+							result: state.Relationship{YouBlock: true},
+						},
+					},
+				},
+			},
+		},
+		{
+			name:     "relationship lookup fails",
+			instance: newTestInstance("100001", sessOptUIN(100001)),
+			inSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagRequestAuthorizeToHost,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x18_FeedbagRequestAuthorizationToHost{
+					ScreenName: "100002",
+					Reason:     "please add me",
+				},
+			},
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{
+							me:   state.NewIdentScreenName("100001"),
+							them: state.NewIdentScreenName("100002"),
+							err:  assert.AnError,
+						},
+					},
+				},
+			},
+			wantErr: assert.AnError,
+		},
+		{
+			name:     "reason over the length limit, request is dropped",
+			instance: newTestInstance("100001", sessOptUIN(100001)),
+			inSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagRequestAuthorizeToHost,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x18_FeedbagRequestAuthorizationToHost{
+					ScreenName: "100002",
+					Reason:     strings.Repeat("a", maxAuthReasonLen+1),
+				},
+			},
+		},
+		{
+			name:     "reason at the length limit, relay authorization request",
+			instance: newTestInstance("100001", sessOptUIN(100001)),
+			inSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagRequestAuthorizeToHost,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x18_FeedbagRequestAuthorizationToHost{
+					ScreenName: "100002",
+					Reason:     strings.Repeat("a", maxAuthReasonLen),
+				},
+			},
+			buddySess: func() *state.Session {
+				s := state.NewSession()
+				s.SetIdentScreenName(state.NewIdentScreenName("100002"))
+				s.SetUsesFeedbag()
+				return s
+			}(),
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{
+							me:   state.NewIdentScreenName("100001"),
+							them: state.NewIdentScreenName("100002"),
+						},
+					},
+				},
+				sessionRetrieverParams: sessionRetrieverParams{
+					retrieveSessionParams: retrieveSessionParams{
+						{screenName: state.NewIdentScreenName("100002")},
+					},
+				},
+				messageRelayerParams: messageRelayerParams{
+					relayToScreenNameParams: relayToScreenNameParams{
+						{
+							screenName: state.NewIdentScreenName("100002"),
+							message: wire.SNACMessage{
+								Frame: wire.SNACFrame{
+									FoodGroup: wire.Feedbag,
+									SubGroup:  wire.FeedbagRequestAuthorizeToClient,
+									Flags:     wire.SNACFlagsExtendedInfo,
+								},
+								Body: wire.SNAC_0x13_0x19_FeedbagRequestAuthorizeToClient{
+									TLVLBlock: wire.TLVLBlock{
+										TLVList: wire.TLVList{
+											wire.NewTLVBE(wire.FeedbagTLVVersion, uint16(2)),
+										},
+									},
+									ScreenName: "100001",
+									Reason:     strings.Repeat("a", maxAuthReasonLen),
+								},
+							},
+						},
+					},
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sessionRetriever := newMockSessionRetriever(t)
 			for _, params := range tt.mockParams.retrieveSessionParams {
 				sessionRetriever.EXPECT().RetrieveSession(params.screenName).Return(tt.buddySess)
+			}
+			relationshipFetcher := newMockRelationshipFetcher(t)
+			for _, params := range tt.mockParams.relationshipParams {
+				relationshipFetcher.EXPECT().Relationship(matchContext(), params.me, params.them).Return(params.result, params.err)
 			}
 			messageRelayer := newMockMessageRelayer(t)
 			for _, params := range tt.mockParams.relayToScreenNameParams {
@@ -4351,7 +4565,7 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 					Return(params.result, params.err)
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, nil, sessionRetriever, contactPreAuth, userManager, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, relationshipFetcher, sessionRetriever, contactPreAuth, userManager, newMockBuddyAddedNotifierDeduper(t))
 			svc.icbmSender = icbmSender
 
 			haveErr := svc.RequestAuthorizeToHost(
@@ -4388,6 +4602,9 @@ func TestFeedbagService_RespondAuthorizeToHost(t *testing.T) {
 		expectICBM bool
 		// wantHostSNAC is the expected ICBM body when expectICBM is true
 		wantHostSNAC wire.SNAC_0x04_0x06_ICBMChannelMsgToHost
+		// dropped is true when the response is discarded before the
+		// requester's session is looked up
+		dropped bool
 		// wantErr is the expected error
 		wantErr error
 	}{
@@ -4429,6 +4646,13 @@ func TestFeedbagService_RespondAuthorizeToHost(t *testing.T) {
 				ScreenName: requester.String(),
 				Accepted:   0,
 				Reason:     "I don't know you!",
+			},
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: granter, them: requester},
+					},
+				},
 			},
 			expectICBM: true,
 			wantHostSNAC: wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{
@@ -4740,6 +4964,11 @@ func TestFeedbagService_RespondAuthorizeToHost(t *testing.T) {
 				return s
 			}(),
 			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: granter, them: requester},
+					},
+				},
 				messageRelayerParams: messageRelayerParams{
 					relayToScreenNameParams: relayToScreenNameParams{
 						{
@@ -4766,13 +4995,87 @@ func TestFeedbagService_RespondAuthorizeToHost(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:        "requester blocks granter: deny is dropped",
+			granterSess: newTestInstance(state.DisplayScreenName(granter.String()), sessOptUIN(granter.UIN())),
+			bodyIn: wire.SNAC_0x13_0x1A_FeedbagRespondAuthorizeToHost{
+				ScreenName: requester.String(),
+				Accepted:   0,
+				Reason:     "I don't know you!",
+			},
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: granter, them: requester, result: state.Relationship{BlocksYou: true}},
+					},
+				},
+			},
+			dropped: true,
+		},
+		{
+			name:        "granter blocks requester: deny is dropped",
+			granterSess: newTestInstance(state.DisplayScreenName(granter.String()), sessOptUIN(granter.UIN())),
+			bodyIn: wire.SNAC_0x13_0x1A_FeedbagRespondAuthorizeToHost{
+				ScreenName: requester.String(),
+				Accepted:   0,
+				Reason:     "I don't know you!",
+			},
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: granter, them: requester, result: state.Relationship{YouBlock: true}},
+					},
+				},
+			},
+			dropped: true,
+		},
+		{
+			name:        "deny: relationship lookup fails",
+			granterSess: newTestInstance(state.DisplayScreenName(granter.String()), sessOptUIN(granter.UIN())),
+			bodyIn: wire.SNAC_0x13_0x1A_FeedbagRespondAuthorizeToHost{
+				ScreenName: requester.String(),
+				Accepted:   0,
+				Reason:     "I don't know you!",
+			},
+			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: granter, them: requester, err: assert.AnError},
+					},
+				},
+			},
+			dropped: true,
+			wantErr: assert.AnError,
+		},
+		{
+			name:        "deny: reason over the length limit is dropped",
+			granterSess: newTestInstance(state.DisplayScreenName(granter.String()), sessOptUIN(granter.UIN())),
+			bodyIn: wire.SNAC_0x13_0x1A_FeedbagRespondAuthorizeToHost{
+				ScreenName: requester.String(),
+				Accepted:   0,
+				Reason:     strings.Repeat("a", maxAuthReasonLen+1),
+			},
+			dropped: true,
+		},
+		{
+			name:        "accept: reason over the length limit is dropped",
+			granterSess: newTestInstance(state.DisplayScreenName(granter.String()), sessOptUIN(granter.UIN())),
+			bodyIn: wire.SNAC_0x13_0x1A_FeedbagRespondAuthorizeToHost{
+				ScreenName: requester.String(),
+				Accepted:   1,
+				Reason:     strings.Repeat("a", maxAuthReasonLen+1),
+			},
+			dropped: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sessionRetriever := newMockSessionRetriever(t)
-			sessionRetriever.EXPECT().
-				RetrieveSession(state.NewIdentScreenName(tt.bodyIn.ScreenName)).
-				Return(tt.requesterSess)
+			if !tt.dropped {
+				sessionRetriever.EXPECT().
+					RetrieveSession(state.NewIdentScreenName(tt.bodyIn.ScreenName)).
+					Return(tt.requesterSess)
+			}
 			for _, params := range tt.mockParams.retrieveSessionParams {
 				sessionRetriever.EXPECT().RetrieveSession(params.screenName).Return(params.result)
 			}
@@ -4827,7 +5130,7 @@ func TestFeedbagService_RespondAuthorizeToHost(t *testing.T) {
 			svc.icbmSender = icbmSender
 
 			haveErr := svc.RespondAuthorizeToHost(context.Background(), tt.granterSess.IdentScreenName(), wire.SNACFrame{}, tt.bodyIn)
-			assert.ErrorIs(t, tt.wantErr, haveErr)
+			assert.ErrorIs(t, haveErr, tt.wantErr)
 			if tt.expectICBM {
 				assert.Equal(t, 1, icbmCallCount, "expected icbmSender to be called exactly once")
 			} else {
@@ -6091,6 +6394,11 @@ func TestFeedbagService_ForwardICQAuthEvents(t *testing.T) {
 				return s
 			}(),
 			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: sender.IdentScreenName(), them: recipient},
+					},
+				},
 				sessionRetrieverParams: sessionRetrieverParams{
 					retrieveSessionParams: retrieveSessionParams{
 						{screenName: recipient},
@@ -6129,6 +6437,11 @@ func TestFeedbagService_ForwardICQAuthEvents(t *testing.T) {
 				Message:     "no thanks",
 			},
 			mockParams: mockParams{
+				relationshipFetcherParams: relationshipFetcherParams{
+					relationshipParams: relationshipParams{
+						{me: sender.IdentScreenName(), them: recipient},
+					},
+				},
 				sessionRetrieverParams: sessionRetrieverParams{
 					retrieveSessionParams: retrieveSessionParams{
 						{screenName: recipient},

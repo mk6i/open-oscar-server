@@ -26,6 +26,9 @@ const (
 	evilDeltaAnon     = uint16(30)
 	warningDecayPct   = -50
 	rateDecayInterval = 5 * time.Minute
+	// maxClientErrInfoLen is the longest ErrInfo, in bytes, that ClientErr
+	// relays
+	maxClientErrInfoLen = 8192
 )
 
 // NewICBMService returns a new instance of ICBMService.
@@ -584,11 +587,29 @@ func (s *ICBMService) ClientEvent(ctx context.Context, instance *state.SessionIn
 	}
 }
 
+// ClientErr relays SNAC wire.ICBMClientErr from the sender to the recipient.
+// Clients use it to decline a rendezvous and to send ICQ auto-responses. The
+// message is dropped if either user blocks the other or if ErrInfo is longer
+// than maxClientErrInfoLen.
 func (s *ICBMService) ClientErr(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.SNAC_0x04_0x0B_ICBMClientErr) error {
+	if len(inBody.ErrInfo) > maxClientErrInfoLen {
+		s.logger.DebugContext(ctx, "dropping client error: ErrInfo too long", "len", len(inBody.ErrInfo))
+		return nil
+	}
+
+	recip := state.NewIdentScreenName(inBody.ScreenName)
+	rel, err := s.relationshipFetcher.Relationship(ctx, instance.IdentScreenName(), recip)
+	if err != nil {
+		return err
+	}
+	if rel.BlocksYou || rel.YouBlock {
+		return nil
+	}
+
 	if s.rendezvousBroker != nil && inBody.ChannelID == wire.ICBMChannelRendezvous {
 		s.rendezvousBroker.RefuseRendezvous(inBody.Cookie)
 	}
-	s.messageRelayer.RelayToScreenName(ctx, state.NewIdentScreenName(inBody.ScreenName), wire.SNACMessage{
+	s.messageRelayer.RelayToScreenName(ctx, recip, wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.ICBM,
 			SubGroup:  wire.ICBMClientErr,
