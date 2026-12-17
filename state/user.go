@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/text/encoding"
+
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
@@ -158,6 +160,46 @@ type ICQInfo struct {
 	// HomepageCategory contains homepage category information for the user.
 	// Used by V5 META_SET_HPCAT (0x0442) command.
 	HomepageCategory ICQHomepageCategory
+}
+
+// ToUTF8 converts profile text sent in the legacy charset to UTF-8.
+func (i *ICQInfo) ToUTF8(enc encoding.Encoding) {
+	i.Affiliations.PastKeyword1 = wire.LegacyTextToUTF8(enc, i.Affiliations.PastKeyword1)
+	i.Affiliations.PastKeyword2 = wire.LegacyTextToUTF8(enc, i.Affiliations.PastKeyword2)
+	i.Affiliations.PastKeyword3 = wire.LegacyTextToUTF8(enc, i.Affiliations.PastKeyword3)
+	i.Affiliations.CurrentKeyword1 = wire.LegacyTextToUTF8(enc, i.Affiliations.CurrentKeyword1)
+	i.Affiliations.CurrentKeyword2 = wire.LegacyTextToUTF8(enc, i.Affiliations.CurrentKeyword2)
+	i.Affiliations.CurrentKeyword3 = wire.LegacyTextToUTF8(enc, i.Affiliations.CurrentKeyword3)
+	i.Interests.Keyword1 = wire.LegacyTextToUTF8(enc, i.Interests.Keyword1)
+	i.Interests.Keyword2 = wire.LegacyTextToUTF8(enc, i.Interests.Keyword2)
+	i.Interests.Keyword3 = wire.LegacyTextToUTF8(enc, i.Interests.Keyword3)
+	i.Interests.Keyword4 = wire.LegacyTextToUTF8(enc, i.Interests.Keyword4)
+	i.More.HomePageAddr = wire.LegacyTextToUTF8(enc, i.More.HomePageAddr)
+	i.Work.Address = wire.LegacyTextToUTF8(enc, i.Work.Address)
+	i.Work.City = wire.LegacyTextToUTF8(enc, i.Work.City)
+	i.Work.Company = wire.LegacyTextToUTF8(enc, i.Work.Company)
+	i.Work.Department = wire.LegacyTextToUTF8(enc, i.Work.Department)
+	i.Work.Fax = wire.LegacyTextToUTF8(enc, i.Work.Fax)
+	i.Work.Phone = wire.LegacyTextToUTF8(enc, i.Work.Phone)
+	i.Work.Position = wire.LegacyTextToUTF8(enc, i.Work.Position)
+	i.Work.State = wire.LegacyTextToUTF8(enc, i.Work.State)
+	i.Work.WebPage = wire.LegacyTextToUTF8(enc, i.Work.WebPage)
+	i.Work.ZIPCode = wire.LegacyTextToUTF8(enc, i.Work.ZIPCode)
+	i.Notes.Notes = wire.LegacyTextToUTF8(enc, i.Notes.Notes)
+	i.Basic.Address = wire.LegacyTextToUTF8(enc, i.Basic.Address)
+	i.Basic.CellPhone = wire.LegacyTextToUTF8(enc, i.Basic.CellPhone)
+	i.Basic.City = wire.LegacyTextToUTF8(enc, i.Basic.City)
+	i.Basic.EmailAddress = wire.LegacyTextToUTF8(enc, i.Basic.EmailAddress)
+	i.Basic.Fax = wire.LegacyTextToUTF8(enc, i.Basic.Fax)
+	i.Basic.FirstName = wire.LegacyTextToUTF8(enc, i.Basic.FirstName)
+	i.Basic.LastName = wire.LegacyTextToUTF8(enc, i.Basic.LastName)
+	i.Basic.Nickname = wire.LegacyTextToUTF8(enc, i.Basic.Nickname)
+	i.Basic.Phone = wire.LegacyTextToUTF8(enc, i.Basic.Phone)
+	i.Basic.State = wire.LegacyTextToUTF8(enc, i.Basic.State)
+	i.Basic.ZIPCode = wire.LegacyTextToUTF8(enc, i.Basic.ZIPCode)
+	i.Basic.OriginallyFromCity = wire.LegacyTextToUTF8(enc, i.Basic.OriginallyFromCity)
+	i.Basic.OriginallyFromState = wire.LegacyTextToUTF8(enc, i.Basic.OriginallyFromState)
+	i.HomepageCategory.Description = wire.LegacyTextToUTF8(enc, i.HomepageCategory.Description)
 }
 
 // User represents a user account.
