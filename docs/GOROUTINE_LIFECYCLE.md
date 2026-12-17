@@ -103,20 +103,20 @@ Fixed in `c957abc` (branch `webapi-oscar-client`); the regression test is
 - **Fix:** set a deadline from accept until auth, and/or close everything in
   `s.conns` after cancelling, as `http.Server.Close` does.
 
-### 3. TOC accept loop: `Add` after `Wait`, and the same idle and shutdown gaps
+### 3. TOC accept loop: `Add` after `Wait`, and the same shutdown gap
 
-`server/toc/server.go`, the accept loop (~line 266) and `handleConnection`
-(~line 303).
+`server/toc/server.go`, the accept loop (~line 335) and `handleConnection`
+(~line 378).
 
 - **What:** `connWg.Add(1)` runs inside the per-connection goroutine, after
   `Peek`. That can race with `Shutdown`'s `connWg.Wait()`. This is the race
   fixed in the OSCAR server by `trackConn`, which takes `connMu` and checks
   `shutdownCtx` under the same lock that `Shutdown` cancels under. The `Peek`
-  has no deadline and runs before the goroutine is tracked. TOC's `Shutdown`
-  also never closes tracked connections.
+  runs before the goroutine is tracked, bounded by `clientSignonTimeout`
+  (30s), which also covers the FLAP handshake and the signon command. TOC's
+  `Shutdown` also never closes tracked connections.
 - **Fix:** register the connection before starting the goroutine, using the
-  `trackConn` pattern; add a deadline on the initial `Peek`; close tracked
-  connections on shutdown.
+  `trackConn` pattern; close tracked connections on shutdown.
 
 ## Not a problem
 

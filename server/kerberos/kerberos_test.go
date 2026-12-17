@@ -22,9 +22,11 @@ import (
 
 func TestKerberosLoginHandler(t *testing.T) {
 	tests := []struct {
-		name               string
-		listeners          []config.ListenerGroup
-		request            wire.SNACMessage
+		name      string
+		listeners []config.ListenerGroup
+		request   wire.SNACMessage
+		// rawBody, if set, is sent instead of request
+		rawBody            []byte
 		response           wire.SNACMessage
 		responseErr        error
 		expectLogin        bool
@@ -169,6 +171,32 @@ func TestKerberosLoginHandler(t *testing.T) {
 			wantStatus:         http.StatusBadRequest,
 		},
 		{
+			name: "body at the size limit is read",
+			listeners: []config.ListenerGroup{
+				{
+					KerberosListenAddress: ":1088",
+					BOSAdvertisedHostSSL:  "localhost:5190",
+				},
+			},
+			rawBody:            make([]byte, maxLoginBodyLen),
+			expectLogin:        false,
+			expectSNACResponse: false,
+			wantStatus:         http.StatusBadRequest,
+		},
+		{
+			name: "body over the size limit is rejected",
+			listeners: []config.ListenerGroup{
+				{
+					KerberosListenAddress: ":1088",
+					BOSAdvertisedHostSSL:  "localhost:5190",
+				},
+			},
+			rawBody:            make([]byte, maxLoginBodyLen+1),
+			expectLogin:        false,
+			expectSNACResponse: false,
+			wantStatus:         http.StatusRequestEntityTooLarge,
+		},
+		{
 			name: "login runtime error",
 			listeners: []config.ListenerGroup{
 				{
@@ -247,7 +275,11 @@ func TestKerberosLoginHandler(t *testing.T) {
 				}
 
 				b := &bytes.Buffer{}
-				assert.NoError(t, wire.MarshalBE(tt.request, b))
+				if tt.rawBody != nil {
+					b.Write(tt.rawBody)
+				} else {
+					assert.NoError(t, wire.MarshalBE(tt.request, b))
+				}
 
 				resp, err := http.Post(fmt.Sprintf("http://localhost:%s", listener.KerberosListenAddress[1:]), "application/x-snac", b)
 				assert.NoError(t, err)

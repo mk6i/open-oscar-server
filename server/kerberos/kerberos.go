@@ -131,10 +131,19 @@ func lastForwardedFor(h http.Header) (netip.Addr, error) {
 	return addr.Unmap(), nil
 }
 
+// maxLoginBodyLen caps the size of a login request body. Real requests are a
+// few hundred bytes.
+const maxLoginBodyLen = 64 << 10
+
 // postHandler handles AIM-style Kerberos authentication for AIM 6.0+.
 func postHandler(w http.ResponseWriter, r *http.Request, authService AuthService, logger *slog.Logger, endpointCfg config.Endpoint) {
-	b, err := io.ReadAll(r.Body)
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxLoginBodyLen))
 	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "HTTP body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "unable to read HTTP body", http.StatusBadRequest)
 		return
 	}

@@ -37,6 +37,15 @@ var (
 	errPanic = errors.New("recovered from panic")
 )
 
+// clientSignonTimeout bounds the wait for a new connection's first bytes, FLAP
+// handshake and toc_signon command, so a connection that never signs on
+// doesn't hold a goroutine and a file descriptor.
+const clientSignonTimeout = 30 * time.Second
+
+// maxConnsPerIP caps the connections one IP address can have open at once,
+// TOC/FLAP and TOC/HTTP together.
+const maxConnsPerIP = 100
+
 // catchPanic recovers an in-flight panic into *err, joined with any error
 // already there, so a panic while handling untrusted input drops the session
 // rather than the whole process. Defer it directly (defer catchPanic(&err));
@@ -142,6 +151,56 @@ func (l *IPRateLimiter) Allow(ip string) (allowed bool) {
 	return limiter.(*rate.Limiter).Allow()
 }
 
+// connLimiter counts open connections per IP address.
+type connLimiter struct {
+	mu    sync.Mutex
+	conns map[string]int
+	limit int
+}
+
+func newConnLimiter(limit int) *connLimiter {
+	return &connLimiter{
+		conns: make(map[string]int),
+		limit: limit,
+	}
+}
+
+// acquire takes a slot for ip. It returns false if ip already holds every
+// slot it is allowed.
+func (l *connLimiter) acquire(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.conns[ip] >= l.limit {
+		return false
+	}
+	l.conns[ip]++
+	return true
+}
+
+// release gives back a slot taken by acquire.
+func (l *connLimiter) release(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.conns[ip] <= 1 {
+		delete(l.conns, ip)
+		return
+	}
+	l.conns[ip]--
+}
+
+// limitedConn is a connection that holds a connLimiter slot until it is
+// closed.
+type limitedConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *limitedConn) Close() error {
+	c.once.Do(c.release)
+	return c.Conn.Close()
+}
+
 func NewServer(
 	endpointCfg []string,
 	logger *slog.Logger,
@@ -151,18 +210,24 @@ func NewServer(
 	ctx, cancel := context.WithCancel(context.Background())
 
 	s := &Server{
-		bosProxy:       BOSProxy,
-		conns:          make(map[net.Conn]struct{}),
-		endpointCfg:    endpointCfg,
-		logger:         logger,
-		servers:        make([]*http.Server, 0, len(endpointCfg)),
-		shutdownCancel: cancel,
-		shutdownCtx:    ctx,
+		bosProxy:            BOSProxy,
+		clientSignonTimeout: clientSignonTimeout,
+		connLimiter:         newConnLimiter(maxConnsPerIP),
+		conns:               make(map[net.Conn]struct{}),
+		endpointCfg:         endpointCfg,
+		logger:              logger,
+		servers:             make([]*http.Server, 0, len(endpointCfg)),
+		shutdownCancel:      cancel,
+		shutdownCtx:         ctx,
 	}
 
 	for range endpointCfg {
 		s.servers = append(s.servers, &http.Server{
-			Handler: BOSProxy.NewServeMux(),
+			Handler:           BOSProxy.NewServeMux(),
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
 			BaseContext: func(net.Listener) context.Context {
 				return s.shutdownCtx
 			},
@@ -185,6 +250,11 @@ type Server struct {
 
 	connMu sync.Mutex
 	conns  map[net.Conn]struct{}
+
+	connLimiter *connLimiter
+
+	// clientSignonTimeout is how long a new connection has to sign on.
+	clientSignonTimeout time.Duration
 
 	connWg   sync.WaitGroup
 	listenWg sync.WaitGroup
@@ -279,6 +349,20 @@ func (s *Server) acceptLoop(ctx context.Context, ln net.Listener, httpCh chan ne
 			continue
 		}
 
+		ip, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+		if err != nil {
+			ip = conn.RemoteAddr().String()
+		}
+		if !s.connLimiter.acquire(ip) {
+			s.logger.Debug("refused connection, too many open from its address", "ip", ip)
+			_ = conn.Close()
+			continue
+		}
+		conn = &limitedConn{
+			Conn:    conn,
+			release: func() { s.connLimiter.release(ip) },
+		}
+
 		go func() {
 			ctx := middleware.WithIP(ctx, conn.RemoteAddr().String())
 			if err := s.handleConnection(conn, ctx, httpCh); err != nil {
@@ -294,15 +378,18 @@ func (s *Server) acceptLoop(ctx context.Context, ln net.Listener, httpCh chan ne
 
 // handleConnection inspects and routes an incoming connection. If the connection
 // starts with "FLAP", handle as TOC/FLAP; otherwise, dispatch for HTTP
-// processing.
+// processing. It closes the connection unless the HTTP server takes it.
 func (s *Server) handleConnection(conn net.Conn, ctx context.Context, httpCh chan net.Conn) (err error) {
 	defer catchPanic(&err)
+
+	_ = conn.SetReadDeadline(time.Now().Add(s.clientSignonTimeout))
 
 	bufCon := newBufferedConn(conn)
 
 	doFlap := "FLAP"
 	buf, err := bufCon.Peek(len(doFlap))
 	if err != nil {
+		_ = conn.Close()
 		return fmt.Errorf("bufCon.Peek: %w", err)
 	}
 
@@ -338,11 +425,12 @@ func (s *Server) handleConnection(conn net.Conn, ctx context.Context, httpCh cha
 		return nil
 	}
 
-	// handle TOC/HTTP
+	// handle TOC/HTTP; the HTTP server replaces the read deadline with its own
 	select {
 	case httpCh <- bufCon:
 		return nil
 	case <-ctx.Done():
+		_ = conn.Close()
 		return nil
 	}
 }
@@ -383,6 +471,9 @@ func (s *Server) dispatchFLAP(ctx context.Context, conn net.Conn) error {
 		}
 		return nil // signon failed
 	}
+
+	// a signed-on session lasts until the client disconnects
+	_ = conn.SetReadDeadline(time.Time{})
 
 	ctx = middleware.WithScreenName(ctx, me.IdentScreenName())
 
