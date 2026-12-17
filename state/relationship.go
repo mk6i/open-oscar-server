@@ -13,9 +13,10 @@ import (
 // system.
 //
 // This query serves two purposes:
-// 1. Retrieve all relationships for the user.
-// 2. If filtering is enabled (`.DoFilter` is true), retrieve all relationships
-// filtered on a specific list of users.
+// 1. Retrieve all relationships for the user: one row per user who is on the
+// user's lists or has the user on theirs.
+// 2. If filtering is enabled (`.DoFilter` is true), retrieve one row per user
+// in a specific list of users, whether or not either side lists the other.
 //
 // The query creates a unified view of both server-side buddy lists and
 // client-side buddy lists.
@@ -81,7 +82,8 @@ WITH myScreenName AS (SELECT ?),
                                         {{ if .DoFilter }}AND them IN (SELECT * FROM filter){{ end }}) clientSide
                        ON feedbag._screenName = clientSide._screenName),
 
-     -- get privacy prefs of all users who have ~you~ on their buddy list
+     -- get privacy prefs of the filtered users, or without a filter, of all
+     -- users who have ~you~ on their buddy list or who are on ~yours~
      theirPrivacyPrefs AS (SELECT buddyListMode.screenName,
                                   CASE
                                       WHEN buddyListMode.useFeedbag IS TRUE THEN IFNULL(feedbagPrefs.pdMode, 1)
@@ -90,12 +92,13 @@ WITH myScreenName AS (SELECT ?),
                                     LEFT JOIN feedbag feedbagPrefs
                                               ON (feedbagPrefs.screenName == buddyListMode.screenName AND
                                                   feedbagPrefs.classID = 4)
-                           WHERE EXISTS (SELECT 1
+                           {{ if .DoFilter }}WHERE buddyListMode.screenName IN (SELECT * FROM filter)
+                           {{ else }}WHERE EXISTS (SELECT 1
                                          FROM theirBuddyLists
                                          WHERE theirBuddyLists._screenName = buddyListMode.screenName)
                               OR EXISTS (SELECT 1
                                          FROM yourBuddyList
-                                         WHERE yourBuddyList._screenName = buddyListMode.screenName)),
+                                         WHERE yourBuddyList._screenName = buddyListMode.screenName){{ end }}),
 
      -- get privacy prefs of all users on ~your~ buddy list
      yourPrivacyPrefs AS (SELECT buddyListMode.screenName,
@@ -109,7 +112,7 @@ WITH myScreenName AS (SELECT ?),
                           WHERE buddyListMode.screenName = (SELECT * FROM myScreenName))
 
 -- create relationships between you and all combined users
-SELECT COALESCE(yourBuddyList._screenName, theirBuddyLists._screenName) AS screenName,
+SELECT theirPrivacyPrefs.screenName                                   AS screenName,
        CASE
            WHEN IFNULL(yourBuddyList.isIgnore, false) THEN true
            WHEN yourPrivacyPrefs.pdMode = 1 THEN false
@@ -130,12 +133,17 @@ SELECT COALESCE(yourBuddyList._screenName, theirBuddyLists._screenName) AS scree
            END                                                        AS blocksYou,
        IFNULL(theirBuddyLists.isBuddy, false)                         AS onTheirBuddyList,
        IFNULL(yourBuddyList.isBuddy, false)                           AS onYourBuddyList
-FROM theirBuddyLists
+{{ if .DoFilter }}FROM theirPrivacyPrefs
+         LEFT JOIN theirBuddyLists
+              ON (theirBuddyLists._screenName = theirPrivacyPrefs.screenName)
+         LEFT JOIN yourBuddyList
+              ON (yourBuddyList._screenName = theirPrivacyPrefs.screenName)
+{{ else }}FROM theirBuddyLists
          FULL OUTER JOIN yourBuddyList
               ON (yourBuddyList._screenName = theirBuddyLists._screenName)
          JOIN theirPrivacyPrefs
               ON (theirPrivacyPrefs.screenName = COALESCE(theirBuddyLists._screenName, yourBuddyList._screenName))
-         JOIN yourPrivacyPrefs ON (1 = 1)
+{{ end }}         JOIN yourPrivacyPrefs ON (1 = 1)
 `
 
 var (
@@ -174,12 +182,19 @@ type Relationship struct {
 }
 
 // Relationship retrieves the relationship between the specified user (`me`)
-// and another user (`them`).
+// and another user (`them`). Permit/deny modes apply whether or not the users
+// are on each other's lists.
 //
-// This method always returns a usable [Relationship] value. If the user
-// specified by `them` does not exist, the returned [Relationship] will have
-// default boolean values.
+// This method always returns a usable [Relationship] value. The returned
+// [Relationship] has default boolean values if `them` has no active buddy
+// list (see [SQLiteUserStore.RegisterBuddyList]) or is the same user as `me`.
 func (f SQLiteUserStore) Relationship(ctx context.Context, me IdentScreenName, them IdentScreenName) (Relationship, error) {
+	if me == them {
+		return Relationship{
+			User: them,
+		}, nil
+	}
+
 	rels, err := f.AllRelationships(ctx, me, []IdentScreenName{them})
 	if err != nil {
 		return Relationship{}, fmt.Errorf("error getting relationships: %w", err)
@@ -201,9 +216,10 @@ func (f SQLiteUserStore) Relationship(ctx context.Context, me IdentScreenName, t
 // of the connection between users.
 //
 // This function only includes users who have activated their buddy list through
-// a call to [SQLiteUserStore.RegisterBuddyList]. The results can be optionally
-// filtered to include only specific users by providing their identifiers in
-// the `filter` parameter.
+// a call to [SQLiteUserStore.RegisterBuddyList]. Without a filter, it returns
+// the users who are on your lists or have you on theirs. With a filter, it
+// returns each of the users in `filter`, including those who share no list
+// with you.
 func (f SQLiteUserStore) AllRelationships(ctx context.Context, me IdentScreenName, filter []IdentScreenName) ([]Relationship, error) {
 	tpl := queryWithoutFiltering
 	args := make([]any, 1, len(filter)+1)

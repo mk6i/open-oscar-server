@@ -27,6 +27,13 @@ func TestSQLiteUserStore_AllRelationships(t *testing.T) {
 		buddyPendingAuth []IdentScreenName
 		// ignoreList is the list of users on the server-side ignore list. always active.
 		ignoreList []IdentScreenName
+		// noPDInfo leaves the privacy item out of the server-side list.
+		noPDInfo bool
+		// noPDMode writes the server-side privacy item without a privacy mode.
+		noPDMode bool
+		// notInUse stores the server-side list without activating it, as for a
+		// user who is offline or signed on with a client-side list.
+		notInUse bool
 	}
 
 	tests := []struct {
@@ -3268,6 +3275,420 @@ func TestSQLiteUserStore_AllRelationships(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "users who share no list with me are not returned without a filter",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+				NewIdentScreenName("them-1"): {
+					privacyMode: wire.FeedbagPDModeDenyAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them-2"): {
+					privacyMode: wire.FeedbagPDModeDenyAll,
+				},
+			},
+			expect: []Relationship{},
+		},
+		{
+			name: "(filtered) users who share no list with me are returned with their privacy modes applied",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+				NewIdentScreenName("them-1"): {
+					privacyMode: wire.FeedbagPDModeDenyAll,
+				},
+				NewIdentScreenName("them-2"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+				NewIdentScreenName("them-4"): {
+					privacyMode: wire.FeedbagPDModeDenyAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them-3"): {
+					privacyMode: wire.FeedbagPDModePermitOnList,
+				},
+			},
+			filter: []IdentScreenName{
+				NewIdentScreenName("them-1"),
+				NewIdentScreenName("them-2"),
+				NewIdentScreenName("them-3"),
+				NewIdentScreenName("has-no-buddy-list"),
+			},
+			expect: []Relationship{
+				{
+					User:      NewIdentScreenName("them-1"),
+					BlocksYou: true,
+				},
+				{
+					User: NewIdentScreenName("them-2"),
+				},
+				{
+					User:      NewIdentScreenName("them-3"),
+					BlocksYou: true,
+				},
+			},
+		},
+		{
+			name: "[them, server-side]: Allow only users on my Buddy List, they are on my buddy list, I am not on theirs",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+					buddyList:   []IdentScreenName{NewIdentScreenName("them")},
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModePermitOnList,
+				},
+			},
+			expect: []Relationship{
+				{
+					User:         NewIdentScreenName("them"),
+					BlocksYou:    true,
+					IsOnYourList: true,
+				},
+			},
+		},
+		{
+			name: "[them, client-side]: Allow only users on my Buddy List, they are on my buddy list, I am not on theirs",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+					buddyList:   []IdentScreenName{NewIdentScreenName("them")},
+				},
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModePermitOnList,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{},
+			expect: []Relationship{
+				{
+					User:         NewIdentScreenName("them"),
+					BlocksYou:    true,
+					IsOnYourList: true,
+				},
+			},
+		},
+		{
+			name: "[me, server-side]: Allow only users on my Buddy List, I am on their buddy list, they are not on mine",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+					buddyList:   []IdentScreenName{NewIdentScreenName("me")},
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitOnList,
+				},
+			},
+			expect: []Relationship{
+				{
+					User:          NewIdentScreenName("them"),
+					YouBlock:      true,
+					IsOnTheirList: true,
+				},
+			},
+		},
+		{
+			name: "[them, server-side]: Allow only the users below, I am on their buddy list but not their permit list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModePermitSome,
+					buddyList:   []IdentScreenName{NewIdentScreenName("me")},
+					permitList:  []IdentScreenName{NewIdentScreenName("someone-else")},
+				},
+			},
+			expect: []Relationship{
+				{
+					User:          NewIdentScreenName("them"),
+					BlocksYou:     true,
+					IsOnTheirList: true,
+				},
+			},
+		},
+		{
+			name: "[them, server-side]: Block the users Below, I am on their buddy list but not their deny list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModeDenySome,
+					buddyList:   []IdentScreenName{NewIdentScreenName("me")},
+					denyList:    []IdentScreenName{NewIdentScreenName("someone-else")},
+				},
+			},
+			expect: []Relationship{
+				{
+					User:          NewIdentScreenName("them"),
+					IsOnTheirList: true,
+				},
+			},
+		},
+		{
+			name: "[them, server-side]: Allow all users to contact me, I am on their deny list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+					denyList:    []IdentScreenName{NewIdentScreenName("me")},
+				},
+			},
+			expect: []Relationship{
+				{
+					User: NewIdentScreenName("them"),
+				},
+			},
+		},
+		{
+			name: "[them, server-side]: Allow only users on my Buddy List, I am on their buddy list and their deny list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModePermitOnList,
+					buddyList:   []IdentScreenName{NewIdentScreenName("me")},
+					denyList:    []IdentScreenName{NewIdentScreenName("me")},
+				},
+			},
+			expect: []Relationship{
+				{
+					User:          NewIdentScreenName("them"),
+					IsOnTheirList: true,
+				},
+			},
+		},
+		{
+			name: "[them, server-side]: Block all users, I am on their permit list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModeDenyAll,
+					permitList:  []IdentScreenName{NewIdentScreenName("me")},
+				},
+			},
+			expect: []Relationship{
+				{
+					User:      NewIdentScreenName("them"),
+					BlocksYou: true,
+				},
+			},
+		},
+		{
+			name: "[them, server-side]: Allow only users on my Buddy List, I am on their buddy list pending authorization",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode:      wire.FeedbagPDModePermitOnList,
+					buddyList:        []IdentScreenName{NewIdentScreenName("me")},
+					buddyPendingAuth: []IdentScreenName{NewIdentScreenName("me")},
+				},
+			},
+			expect: []Relationship{
+				{
+					User:      NewIdentScreenName("them"),
+					BlocksYou: true,
+				},
+			},
+		},
+		{
+			name: "[them, server-side]: Allow only the users below, I am on their permit list and their ignore list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModePermitSome,
+					permitList:  []IdentScreenName{NewIdentScreenName("me")},
+					ignoreList:  []IdentScreenName{NewIdentScreenName("me")},
+				},
+			},
+			expect: []Relationship{
+				{
+					User:      NewIdentScreenName("them"),
+					BlocksYou: true,
+				},
+			},
+		},
+		{
+			name: "[them, server-side]: Allow only users on my Buddy List, they have me as a temp buddy",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModePermitOnList,
+				},
+			},
+			tempBuddyList: map[IdentScreenName][]IdentScreenName{
+				NewIdentScreenName("them"): {NewIdentScreenName("me")},
+			},
+			expect: []Relationship{
+				{
+					User:          NewIdentScreenName("them"),
+					IsOnTheirList: true,
+				},
+			},
+		},
+		{
+			name: "[them, server-side]: no privacy item, I am on their deny list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					denyList: []IdentScreenName{NewIdentScreenName("me")},
+					noPDInfo: true,
+				},
+			},
+			expect: []Relationship{
+				{
+					User: NewIdentScreenName("them"),
+				},
+			},
+		},
+		{
+			name: "[them, server-side]: privacy item without a mode, I am on their deny list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					denyList: []IdentScreenName{NewIdentScreenName("me")},
+					noPDMode: true,
+				},
+			},
+			expect: []Relationship{
+				{
+					User: NewIdentScreenName("them"),
+				},
+			},
+		},
+		{
+			name: "they are signed on client-side, I am on the deny list of their unused server-side list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModeDenySome,
+					denyList:    []IdentScreenName{NewIdentScreenName("me")},
+					notInUse:    true,
+				},
+			},
+			expect: []Relationship{},
+		},
+		{
+			name: "they denied me client-side and then switched to a server-side list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModeDenySome,
+					denyList:    []IdentScreenName{NewIdentScreenName("me")},
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModeDenySome,
+				},
+			},
+			expect: []Relationship{
+				{
+					User:      NewIdentScreenName("them"),
+					BlocksYou: true,
+				},
+			},
+		},
+		{
+			name: "they are offline, I am on the deny list of their server-side list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("me"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModeDenySome,
+					buddyList:   []IdentScreenName{NewIdentScreenName("me")},
+					denyList:    []IdentScreenName{NewIdentScreenName("me")},
+					notInUse:    true,
+				},
+			},
+			expect: []Relationship{},
+		},
+		{
+			name: "I have no active buddy list, I am on their buddy list",
+			me:   NewIdentScreenName("me"),
+			clientSideLists: map[IdentScreenName]buddyList{
+				NewIdentScreenName("them"): {
+					privacyMode: wire.FeedbagPDModePermitAll,
+					buddyList:   []IdentScreenName{NewIdentScreenName("me")},
+				},
+			},
+			serverSideLists: map[IdentScreenName]buddyList{},
+			expect:          []Relationship{},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -3293,10 +3714,17 @@ func TestSQLiteUserStore_AllRelationships(t *testing.T) {
 
 			for sn, list := range tt.serverSideLists {
 				insertTestUsers(t, feedbagStore, sn)
-				assert.NoError(t, feedbagStore.UseFeedbag(context.Background(), sn))
+				if !list.notInUse {
+					assert.NoError(t, feedbagStore.UseFeedbag(context.Background(), sn))
+				}
 				itemID := uint16(1)
-				items := []wire.FeedbagItem{
-					pdInfoItem(itemID, list.privacyMode),
+				var items []wire.FeedbagItem
+				switch {
+				case list.noPDInfo:
+				case list.noPDMode:
+					items = append(items, wire.FeedbagItem{ClassID: wire.FeedbagClassIdPdinfo, ItemID: itemID})
+				default:
+					items = append(items, pdInfoItem(itemID, list.privacyMode))
 				}
 				itemID++
 				for _, buddy := range list.buddyList {
@@ -3360,4 +3788,334 @@ func TestSQLiteUserStore_AllRelationships_IgnoreListNormalizesScreenName(t *test
 	have, err := store.AllRelationships(context.Background(), me, []IdentScreenName{them})
 	assert.NoError(t, err)
 	assert.Equal(t, []Relationship{{User: them, YouBlock: true}}, have)
+}
+
+func TestSQLiteUserStore_Relationship(t *testing.T) {
+	me := NewIdentScreenName("me")
+	them := NewIdentScreenName("them")
+
+	// user is a signed-on user and their buddy list
+	type user struct {
+		sn IdentScreenName
+		// useFeedbag indicates a server-side buddy list. the buddy list is
+		// client-side otherwise.
+		useFeedbag bool
+		pdMode     wire.FeedbagPDMode
+		buddyList  []IdentScreenName
+		permitList []IdentScreenName
+		denyList   []IdentScreenName
+	}
+
+	tests := []struct {
+		name  string
+		users []user
+		me    IdentScreenName
+		them  IdentScreenName
+		want  Relationship
+	}{
+		{
+			name: "[them, client-side]: Allow all users to contact me, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them},
+		},
+		{
+			name: "[them, client-side]: Allow only users on my Buddy List, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, pdMode: wire.FeedbagPDModePermitOnList},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, BlocksYou: true},
+		},
+		{
+			name: "[them, client-side]: Allow only the users below, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, pdMode: wire.FeedbagPDModePermitSome},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, BlocksYou: true},
+		},
+		{
+			name: "[them, client-side]: Block all users, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, pdMode: wire.FeedbagPDModeDenyAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, BlocksYou: true},
+		},
+		{
+			name: "[them, client-side]: Block the users Below, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, pdMode: wire.FeedbagPDModeDenySome},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them},
+		},
+		{
+			name: "[them, server-side]: Allow all users to contact me, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, useFeedbag: true, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them},
+		},
+		{
+			name: "[them, server-side]: Allow only users on my Buddy List, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, useFeedbag: true, pdMode: wire.FeedbagPDModePermitOnList},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, BlocksYou: true},
+		},
+		{
+			name: "[them, server-side]: Allow only the users below, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, useFeedbag: true, pdMode: wire.FeedbagPDModePermitSome},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, BlocksYou: true},
+		},
+		{
+			name: "[them, server-side]: Block all users, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, useFeedbag: true, pdMode: wire.FeedbagPDModeDenyAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, BlocksYou: true},
+		},
+		{
+			name: "[them, server-side]: Block the users Below, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, useFeedbag: true, pdMode: wire.FeedbagPDModeDenySome},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them},
+		},
+		{
+			name: "[me, client-side]: Allow all users to contact me, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them},
+		},
+		{
+			name: "[me, client-side]: Allow only users on my Buddy List, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitOnList},
+				{sn: them, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, YouBlock: true},
+		},
+		{
+			name: "[me, client-side]: Allow only the users below, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitSome},
+				{sn: them, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, YouBlock: true},
+		},
+		{
+			name: "[me, client-side]: Block all users, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModeDenyAll},
+				{sn: them, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, YouBlock: true},
+		},
+		{
+			name: "[me, client-side]: Block the users Below, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModeDenySome},
+				{sn: them, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them},
+		},
+		{
+			name: "[me, server-side]: Allow all users to contact me, neither user lists the other",
+			users: []user{
+				{sn: me, useFeedbag: true, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them},
+		},
+		{
+			name: "[me, server-side]: Allow only users on my Buddy List, neither user lists the other",
+			users: []user{
+				{sn: me, useFeedbag: true, pdMode: wire.FeedbagPDModePermitOnList},
+				{sn: them, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, YouBlock: true},
+		},
+		{
+			name: "[me, server-side]: Allow only the users below, neither user lists the other",
+			users: []user{
+				{sn: me, useFeedbag: true, pdMode: wire.FeedbagPDModePermitSome},
+				{sn: them, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, YouBlock: true},
+		},
+		{
+			name: "[me, server-side]: Block all users, neither user lists the other",
+			users: []user{
+				{sn: me, useFeedbag: true, pdMode: wire.FeedbagPDModeDenyAll},
+				{sn: them, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, YouBlock: true},
+		},
+		{
+			name: "[me, server-side]: Block the users Below, neither user lists the other",
+			users: []user{
+				{sn: me, useFeedbag: true, pdMode: wire.FeedbagPDModeDenySome},
+				{sn: them, pdMode: wire.FeedbagPDModePermitAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them},
+		},
+		{
+			name: "both users block all users, neither user lists the other",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModeDenyAll},
+				{sn: them, useFeedbag: true, pdMode: wire.FeedbagPDModeDenyAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, BlocksYou: true, YouBlock: true},
+		},
+		{
+			name: "[them, client-side]: Allow only users on my Buddy List, I'm on their buddy list",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, pdMode: wire.FeedbagPDModePermitOnList, buddyList: []IdentScreenName{me}},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, IsOnTheirList: true},
+		},
+		{
+			name: "[them, server-side]: Allow only the users below, I'm on their permit list",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, useFeedbag: true, pdMode: wire.FeedbagPDModePermitSome, permitList: []IdentScreenName{me}},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them},
+		},
+		{
+			name: "[them, server-side]: Block the users Below, I'm on their deny list",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModePermitAll},
+				{sn: them, useFeedbag: true, pdMode: wire.FeedbagPDModeDenySome, denyList: []IdentScreenName{me}},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them, BlocksYou: true},
+		},
+		{
+			name: "they have no active buddy list",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModeDenyAll},
+			},
+			me:   me,
+			them: them,
+			want: Relationship{User: them},
+		},
+		{
+			name: "I block all users, relationship with myself",
+			users: []user{
+				{sn: me, pdMode: wire.FeedbagPDModeDenyAll},
+			},
+			me:   me,
+			them: me,
+			want: Relationship{User: me},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer func() {
+				_ = os.Remove(testFile)
+			}()
+
+			store, err := NewSQLiteUserStore(testFile)
+			assert.NoError(t, err)
+
+			for _, u := range tt.users {
+				if !u.useFeedbag {
+					assert.NoError(t, store.SetPDMode(context.Background(), u.sn, u.pdMode))
+					for _, buddy := range u.buddyList {
+						assert.NoError(t, store.AddBuddy(context.Background(), u.sn, buddy))
+					}
+					for _, buddy := range u.permitList {
+						assert.NoError(t, store.PermitBuddy(context.Background(), u.sn, buddy))
+					}
+					for _, buddy := range u.denyList {
+						assert.NoError(t, store.DenyBuddy(context.Background(), u.sn, buddy))
+					}
+					continue
+				}
+
+				insertTestUsers(t, store, u.sn)
+				assert.NoError(t, store.UseFeedbag(context.Background(), u.sn))
+				items := []wire.FeedbagItem{
+					pdInfoItem(1, u.pdMode),
+				}
+				for _, buddy := range u.buddyList {
+					items = append(items, newFeedbagItem(wire.FeedbagClassIdBuddy, uint16(len(items)+1), buddy.String(), false))
+				}
+				for _, buddy := range u.permitList {
+					items = append(items, newFeedbagItem(wire.FeedbagClassIDPermit, uint16(len(items)+1), buddy.String(), false))
+				}
+				for _, buddy := range u.denyList {
+					items = append(items, newFeedbagItem(wire.FeedbagClassIDDeny, uint16(len(items)+1), buddy.String(), false))
+				}
+				assert.NoError(t, store.FeedbagUpsert(context.Background(), u.sn, items))
+			}
+
+			have, err := store.Relationship(context.Background(), tt.me, tt.them)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, have)
+		})
+	}
 }
