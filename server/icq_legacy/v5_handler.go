@@ -61,21 +61,12 @@ func (h *V5Handler) Handle(session *LegacySession, addr *net.UDPAddr, packet []b
 		return fmt.Errorf("V5 packet too short: %d bytes", len(packet))
 	}
 
-	h.logger.Debug("raw V5 packet before decryption",
-		"hex", fmt.Sprintf("%X", packet),
-		"len", len(packet),
-	)
-
 	// Make a copy for decryption
 	decrypted := make([]byte, len(packet))
 	copy(decrypted, packet)
 
 	// Decrypt the packet (sessionID is not used - key is derived from packet)
 	DecryptV5Packet(decrypted, 0)
-
-	h.logger.Debug("V5 packet after decryption",
-		"hex", fmt.Sprintf("%X", decrypted),
-	)
 
 	// Parse decrypted packet
 	pkt, err := UnmarshalV5ClientPacket(decrypted)
@@ -406,7 +397,6 @@ func (h *V5Handler) handleGetDeps(session *LegacySession, addr *net.UDPAddr, pkt
 
 	h.logger.Info("V5 getdeps (pseudo-login)",
 		"uin", uin,
-		"password", password,
 		"session_id", pkt.SessionID,
 	)
 
@@ -1194,7 +1184,6 @@ func (h *V5Handler) handleLogin(session *LegacySession, addr *net.UDPAddr, pkt *
 
 	h.logger.Info("V5 login attempt",
 		"uin", pkt.UIN,
-		"password", password,
 		"port", port,
 		"internal_ip", fmt.Sprintf("0x%08X", internalIP),
 		"dc_type", dcType,

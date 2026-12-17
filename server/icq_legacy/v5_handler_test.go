@@ -520,6 +520,57 @@ func TestV5Handler_HandleFirstLogin(t *testing.T) {
 	})
 }
 
+// TestV5Handler_Handle_CredentialLogging checks that even debug logs omit
+// passwords and packet dumps for both V5 authentication commands.
+func TestV5Handler_Handle_CredentialLogging(t *testing.T) {
+	const password = "testPass"
+	tests := []struct {
+		name  string
+		pkt   V5ClientPacket
+		setup func(*mockPacketSender, *mockLegacyService)
+	}{
+		{
+			name: "login",
+			pkt:  defaultV5Pkt(ICQLegacyCmdLogin, v5LoginData(password, true)),
+			setup: func(sender *mockPacketSender, svc *mockLegacyService) {
+				svc.EXPECT().AuthenticateUser(mock.Anything, testV5Addr, mock.MatchedBy(func(req AuthRequest) bool {
+					return req.UIN == testV5UIN && req.Password == password
+				})).Return(&AuthResult{Success: false, ErrorCode: 0x0001}, nil).Once()
+				sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).Return(nil).Times(2)
+			},
+		},
+		{
+			name: "getdeps",
+			pkt:  defaultV5Pkt(ICQLegacyCmdGetDeps, v5GetDepsData(testV5UIN, password)),
+			setup: func(sender *mockPacketSender, svc *mockLegacyService) {
+				svc.EXPECT().ValidateCredentials(mock.Anything, testV5Addr, testV5UIN, password).Return(false, nil).Once()
+				sender.EXPECT().SendPacket(testV5Addr, mock.AnythingOfType("[]uint8")).Return(nil).Once()
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sender := newMockPacketSender(t)
+			svc := newMockLegacyService(t)
+			tt.setup(sender, svc)
+
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			sessions := newTestV5SessionManager()
+			h := NewV5Handler(sessions, svc, sender, NewV5PacketBuilder(sessions, nil), logger)
+			packet := buildEncryptedV5ClientPacket(t, tt.pkt)
+			require.NoError(t, h.Handle(nil, testV5Addr, packet))
+
+			output := logs.String()
+			assert.Contains(t, output, fmt.Sprintf("uin=%d", testV5UIN))
+			assert.NotContains(t, output, password)
+			assert.NotContains(t, output, fmt.Sprintf("%X", password))
+			assert.NotContains(t, output, fmt.Sprintf("%X", packet))
+		})
+	}
+}
+
 func TestV5Handler_HandleGetDeps(t *testing.T) {
 	runV5HandleCases(t, []v5HandleCase{
 		{
