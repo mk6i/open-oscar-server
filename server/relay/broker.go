@@ -25,6 +25,13 @@ func (s *Server) BrokerRendezvous(instance *state.SessionInstance, recipient sta
 		s.registry.cancel(frag.Cookie)
 		return frag, false
 	}
+	// an accept can't say which of two offers under one cookie it answers
+	if frag.Type == wire.ICBMRdvMessagePropose {
+		if sess, err := s.registry.lookup(frag.Cookie); err == nil && sess.offerer.IdentScreenName() == instance.IdentScreenName() {
+			s.registry.cancel(frag.Cookie)
+			return frag, false
+		}
+	}
 	if frag.Type != wire.ICBMRdvMessagePropose || !slices.Contains(relayedCaps, uuid.UUID(frag.Capability)) || frag.HasTag(wire.ICBMRdvTLVTagsUseARS) {
 		return frag, false
 	}
@@ -58,15 +65,19 @@ func (s *Server) BrokerRendezvous(instance *state.SessionInstance, recipient sta
 // HoldRendezvous keeps back the recipient's accept. It only says the
 // recipient reached the server, and the offerer has a counter-offer to follow.
 // It implements foodgroup.RendezvousBroker.
-func (s *Server) HoldRendezvous(instance *state.SessionInstance, frag wire.ICBMCh2Fragment) bool {
+func (s *Server) HoldRendezvous(instance *state.SessionInstance, to state.IdentScreenName, frag wire.ICBMCh2Fragment) bool {
 	if frag.Type != wire.ICBMRdvMessageAccept {
 		return false
 	}
 	sess, err := s.registry.lookup(frag.Cookie)
-	if err != nil || instance.IdentScreenName() != sess.recipient {
+	if err != nil || instance.IdentScreenName() != sess.recipient || to != sess.offerer.IdentScreenName() {
 		return false
 	}
-	sess.markAccepted()
+	// an accept naming another capability answers a different offer
+	if frag.Capability != sess.capability && frag.Capability != [16]byte{} {
+		return false
+	}
+	sess.markAccepted(instanceIP(instance))
 	s.logger.Info("held rendezvous accept", "cookie", fmt.Sprintf("%x", frag.Cookie))
 	return true
 }

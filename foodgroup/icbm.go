@@ -445,7 +445,7 @@ func (s *ICBMService) rendezvousTLV(instance *state.SessionInstance, recip state
 		if err := wire.UnmarshalBE(&frag, bytes.NewReader(tlv.Value)); err != nil {
 			return tlv, fmt.Errorf("wire.UnmarshalBE: %w", err)
 		}
-		if s.rendezvousBroker.HoldRendezvous(instance, frag) {
+		if s.rendezvousBroker.HoldRendezvous(instance, recip, frag) {
 			return tlv, errRendezvousHeld
 		}
 		if rewritten, ok := s.rendezvousBroker.BrokerRendezvous(instance, recip, frag); ok {
