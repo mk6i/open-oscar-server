@@ -358,9 +358,17 @@ func (s *InMemorySessionManager) AllSessions() []*Session {
 // InMemoryChatSessionManager.
 func NewInMemoryChatSessionManager(logger *slog.Logger) *InMemoryChatSessionManager {
 	return &InMemoryChatSessionManager{
-		store:  make(map[string]*InMemorySessionManager),
+		store:  make(map[string]*roomSessions),
 		logger: logger,
 	}
+}
+
+// roomSessions is a chat room's session pool.
+type roomSessions struct {
+	*InMemorySessionManager
+	// joining counts the AddSession calls in progress for the room. The room
+	// is kept while it is non-zero, so that concurrent joiners share a pool.
+	joining int
 }
 
 // InMemoryChatSessionManager manages chat sessions for multiple chat rooms
@@ -369,7 +377,7 @@ func NewInMemoryChatSessionManager(logger *slog.Logger) *InMemoryChatSessionMana
 type InMemoryChatSessionManager struct {
 	logger   *slog.Logger
 	mapMutex sync.RWMutex
-	store    map[string]*InMemorySessionManager
+	store    map[string]*roomSessions
 }
 
 // AddSession adds a user to a chat room. If screenName already exists, the old
@@ -378,40 +386,44 @@ type InMemoryChatSessionManager struct {
 // created.
 func (s *InMemoryChatSessionManager) AddSession(ctx context.Context, chatCookie string, screenName DisplayScreenName, cfg ...func(sess *Session)) (*SessionInstance, error) {
 	s.mapMutex.Lock()
-	if _, ok := s.store[chatCookie]; !ok {
-		s.store[chatCookie] = NewInMemorySessionManager(s.logger)
+	room, ok := s.store[chatCookie]
+	if !ok {
+		room = &roomSessions{InMemorySessionManager: NewInMemorySessionManager(s.logger)}
+		s.store[chatCookie] = room
 	}
-	sessionManager := s.store[chatCookie]
+	room.joining++
 	s.mapMutex.Unlock()
+
+	defer func() {
+		s.mapMutex.Lock()
+		defer s.mapMutex.Unlock()
+		room.joining--
+		s.deleteIfUnused(chatCookie, room)
+	}()
 
 	ctx, cancel := context.WithTimeout(ctx, time.Second*5)
 	defer cancel()
 
-	sess, err := sessionManager.AddSession(ctx, screenName, false, cfg...)
+	// the cookie is set before the session is added to the room, so that a
+	// close callback can always find the session's room
+	setCookie := func(sess *Session) {
+		sess.SetChatRoomCookie(chatCookie)
+	}
+
+	instance, err := room.AddSession(ctx, screenName, false, append([]func(sess *Session){setCookie}, cfg...)...)
 	if err != nil {
 		return nil, fmt.Errorf("AddSession: %w", err)
 	}
 
-	sess.Session().SetChatRoomCookie(chatCookie)
+	return instance, nil
+}
 
-	s.mapMutex.Lock()
-	defer s.mapMutex.Unlock()
-
-	// at this point it's guaranteed that the prior chat session and corresponding
-	// session manager (if the room count dropped to 0) were removed.
-	//
-	// - SessionManager.RemoveSession() was called because that unlocks
-	//   SessionManager.AddSession(), which unblocks ChatSessionManager.AddSession()
-	// - ChatSessionManager.RemoveSession() must call room deletion routine before
-	//   releasing mapMutex
-	//
-	// now restore the chat session manager, which may have been deleted by the
-	// call to RemoveSession().
-	if _, ok := s.store[chatCookie]; !ok {
-		s.store[chatCookie] = sessionManager
+// deleteIfUnused deletes a room that has no sessions and no joins in
+// progress. The caller must hold mapMutex.
+func (s *InMemoryChatSessionManager) deleteIfUnused(chatCookie string, room *roomSessions) {
+	if room.joining == 0 && room.Empty() {
+		delete(s.store, chatCookie)
 	}
-
-	return sess, nil
 }
 
 // RemoveSession removes a user session from a chat room. It panics if you
@@ -420,15 +432,13 @@ func (s *InMemoryChatSessionManager) RemoveSession(sess *Session) {
 	s.mapMutex.Lock()
 	defer s.mapMutex.Unlock()
 
-	sessionManager, ok := s.store[sess.ChatRoomCookie()]
+	room, ok := s.store[sess.ChatRoomCookie()]
 	if !ok {
 		panic("attempting to remove a session after its room has been deleted")
 	}
-	sessionManager.RemoveSession(sess)
+	room.RemoveSession(sess)
 
-	if sessionManager.Empty() {
-		delete(s.store, sess.ChatRoomCookie())
-	}
+	s.deleteIfUnused(sess.ChatRoomCookie(), room)
 }
 
 // RemoveUserFromAllChats removes a user's session from all chat rooms.
@@ -438,8 +448,8 @@ func (s *InMemoryChatSessionManager) RemoveUserFromAllChats(user IdentScreenName
 	// make a copy since CloseSession() may call back to InMemoryChatSessionManager
 	// and deadlock with this call
 	s.mapMutex.RLock()
-	for _, sessionManager := range s.store {
-		cpy = append(cpy, sessionManager)
+	for _, room := range s.store {
+		cpy = append(cpy, room.InMemorySessionManager)
 	}
 	s.mapMutex.RUnlock()
 
@@ -457,12 +467,12 @@ func (s *InMemoryChatSessionManager) AllSessions(cookie string) []*Session {
 	s.mapMutex.RLock()
 	defer s.mapMutex.RUnlock()
 
-	sessionManager, ok := s.store[cookie]
+	room, ok := s.store[cookie]
 	if !ok {
 		s.logger.Debug("trying to get sessions for non-existent room", "cookie", cookie)
 		return nil
 	}
-	return sessionManager.AllSessions()
+	return room.AllSessions()
 }
 
 // RelayToAllExcept sends a message to all chat room participants except for
@@ -500,6 +510,9 @@ func (s *InMemoryChatSessionManager) RelayToScreenName(ctx context.Context, cook
 func (s *InMemoryChatSessionManager) room(cookie string) (*InMemorySessionManager, bool) {
 	s.mapMutex.RLock()
 	defer s.mapMutex.RUnlock()
-	sessionManager, ok := s.store[cookie]
-	return sessionManager, ok
+	room, ok := s.store[cookie]
+	if !ok {
+		return nil, false
+	}
+	return room.InMemorySessionManager, true
 }

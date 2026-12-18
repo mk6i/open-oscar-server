@@ -727,9 +727,11 @@ func TestInMemoryChatSessionManager_AddSession_AppliesCfgToSession(t *testing.T)
 	chatCookie := "chat-room-cfg"
 	wantUIN := uint32(777001)
 
+	var cookieInCfg string
 	instance, err := sm.AddSession(context.Background(), chatCookie, "user-screen-name",
 		func(sess *Session) {
 			sess.SetUIN(wantUIN)
+			cookieInCfg = sess.ChatRoomCookie()
 		},
 	)
 	assert.NoError(t, err)
@@ -737,6 +739,7 @@ func TestInMemoryChatSessionManager_AddSession_AppliesCfgToSession(t *testing.T)
 	s := instance.Session()
 	assert.Equal(t, wantUIN, s.UIN(), "cfg mutates Session via inner AddSession before instance is returned")
 	assert.Equal(t, chatCookie, s.ChatRoomCookie())
+	assert.Equal(t, chatCookie, cookieInCfg, "the room cookie is set before the session is added to the room")
 }
 
 func TestInMemoryChatSessionManager_RelayToAllExcept_HappyPath(t *testing.T) {
@@ -1019,6 +1022,139 @@ func TestInMemoryChatSessionManager_Relay_ClosesFullSession(t *testing.T) {
 			assert.Len(t, sm.AllSessions(cookie), 2)
 		})
 	}
+}
+
+// A user who joins a room while its last member leaves shares the room with
+// everyone who joins after them.
+func TestInMemoryChatSessionManager_AddSession_RoomEmptiesDuringJoin(t *testing.T) {
+	sm := NewInMemoryChatSessionManager(slog.Default())
+	cookie := "the-cookie"
+	removeOnClose := func(sess *Session) {
+		sess.OnSessionClose(func() {
+			sm.RemoveSession(sess)
+		})
+	}
+
+	userX, err := sm.AddSession(context.Background(), cookie, "user-x", removeOnClose)
+	require.NoError(t, err)
+	userX.SetSignonComplete()
+
+	// runs inside user-y's join, before user-y is added to the room
+	var userZ *SessionInstance
+	midJoin := func(*Session) {
+		userX.CloseInstance()
+		var err error
+		userZ, err = sm.AddSession(context.Background(), cookie, "user-z", removeOnClose)
+		require.NoError(t, err)
+		userZ.SetSignonComplete()
+	}
+
+	userY, err := sm.AddSession(context.Background(), cookie, "user-y", removeOnClose, midJoin)
+	require.NoError(t, err)
+	userY.SetSignonComplete()
+
+	var have []IdentScreenName
+	for _, sess := range sm.AllSessions(cookie) {
+		have = append(have, sess.IdentScreenName())
+	}
+	assert.ElementsMatch(t, []IdentScreenName{userY.IdentScreenName(), userZ.IdentScreenName()}, have)
+
+	assert.NotPanics(t, func() {
+		userZ.CloseInstance()
+		userY.CloseInstance()
+	})
+	assert.Empty(t, sm.store, "the room is deleted once its last member leaves")
+}
+
+// Each join by a user who is already in the room replaces their earlier
+// session, however the joins interleave.
+func TestInMemoryChatSessionManager_AddSession_ConcurrentJoinsBySameUser(t *testing.T) {
+	const joiners = 8
+
+	for i := 0; i < 200; i++ { // shake out race conditions
+		sm := NewInMemoryChatSessionManager(slog.Default())
+		cookie := "the-cookie"
+		removeOnClose := func(sess *Session) {
+			sess.OnSessionClose(func() {
+				sm.RemoveSession(sess)
+			})
+		}
+
+		errs := make(chan error, joiners)
+		panics := make(chan any, joiners)
+		wg := &sync.WaitGroup{}
+		for j := 0; j < joiners; j++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() {
+					if r := recover(); r != nil {
+						panics <- r
+					}
+				}()
+				instance, err := sm.AddSession(context.Background(), cookie, "user-screen-name", removeOnClose)
+				if err != nil {
+					errs <- err
+					return
+				}
+				instance.SetSignonComplete()
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		close(panics)
+
+		for r := range panics {
+			require.Failf(t, "join panicked", "%v", r)
+		}
+		for err := range errs {
+			require.NoError(t, err)
+		}
+		require.Len(t, sm.AllSessions(cookie), 1)
+
+		last, err := sm.AddSession(context.Background(), cookie, "user-screen-name", removeOnClose)
+		require.NoError(t, err)
+		last.CloseInstance()
+		require.Empty(t, sm.store, "the room is deleted once its last member leaves")
+	}
+}
+
+// A join that gives up waiting for the user's earlier session to be removed
+// keeps the room, which still holds that session.
+func TestInMemoryChatSessionManager_AddSession_FailedJoinKeepsRoom(t *testing.T) {
+	sm := NewInMemoryChatSessionManager(slog.Default())
+	cookie := "the-cookie"
+
+	first, err := sm.AddSession(context.Background(), cookie, "user-screen-name")
+	require.NoError(t, err)
+	first.SetSignonComplete()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err = sm.AddSession(ctx, cookie, "user-screen-name")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Len(t, sm.store, 1)
+
+	sm.RemoveSession(first.Session())
+	assert.Empty(t, sm.store, "the room is deleted once its last member leaves")
+}
+
+// A join that fails in a room with no members leaves no room behind.
+func TestInMemoryChatSessionManager_AddSession_FailedJoinDeletesEmptyRoom(t *testing.T) {
+	sm := NewInMemoryChatSessionManager(slog.Default())
+	cookie := "the-cookie"
+
+	assert.Panics(t, func() {
+		_, _ = sm.AddSession(context.Background(), cookie, "user-screen-name", func(*Session) {
+			panic("cfg failed")
+		})
+	})
+	assert.Empty(t, sm.store)
+
+	instance, err := sm.AddSession(context.Background(), cookie, "user-screen-name")
+	require.NoError(t, err, "the user can join the room afterwards")
+	sm.RemoveSession(instance.Session())
+	assert.Empty(t, sm.store)
 }
 
 // A session whose queue is full is closed by RelayToAll. Its close callback
