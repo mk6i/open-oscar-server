@@ -62,10 +62,13 @@ func (s *session) awaits(ip netip.Addr, ready bool) bool {
 	return s.offererIP == ip
 }
 
-func (s *session) markAccepted() {
+// markAccepted records the accept and expects the recipient only from the
+// address of the instance that sent it.
+func (s *session) markAccepted(ip netip.Addr) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.accepted = true
+	s.recipientIPs = []netip.Addr{ip}
 }
 
 // claim records a side arriving. It reports whether this side is the first.
@@ -125,17 +128,22 @@ func (r *registry) reserve(sess *session, ttl time.Duration) bool {
 	return true
 }
 
-// find returns the oldest session whose next side dials from ip.
-func (r *registry) find(ip netip.Addr, ready bool) *session {
+// find returns the oldest session whose next side dials from ip, and how
+// many such sessions there are.
+func (r *registry) find(ip netip.Addr, ready bool) (*session, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var found *session
+	n := 0
 	for _, sess := range r.sessions {
-		if sess.awaits(ip, ready) && (found == nil || sess.created.Before(found.created)) {
-			found = sess
+		if sess.awaits(ip, ready) {
+			n++
+			if found == nil || sess.created.Before(found.created) {
+				found = sess
+			}
 		}
 	}
-	return found
+	return found, n
 }
 
 func (r *registry) expire(sess *session) {

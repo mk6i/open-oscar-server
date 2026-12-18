@@ -30,7 +30,9 @@ func signIn(sessionRetriever *mockSessionRetriever, name, ip string) *state.Sess
 }
 
 func newTestServer(sessionRetriever SessionRetriever, logger *slog.Logger) *Server {
-	return NewServer(nil, netip.MustParseAddr("192.0.2.7"), 5190, logger, sessionRetriever)
+	srv := NewServer(nil, netip.MustParseAddr("192.0.2.7"), 4443, logger, sessionRetriever)
+	srv.headerWait = 100 * time.Millisecond
+	return srv
 }
 
 func discardLogger() *slog.Logger {
@@ -57,7 +59,7 @@ func assertServerAddress(t *testing.T, frag wire.ICBMCh2Fragment) {
 	port, _ := frag.Uint16BE(wire.ICBMRdvTLVTagsPort)
 	assert.Equal(t, []byte{192, 0, 2, 7}, requester)
 	assert.Equal(t, []byte{192, 0, 2, 7}, verified)
-	assert.Equal(t, uint16(5190), port)
+	assert.Equal(t, uint16(4443), port)
 	assert.False(t, frag.HasTag(wire.ICBMRdvTLVTagsRdvIP))
 	assert.False(t, frag.HasTag(wire.ICBMRdvTLVTagsIPXOR))
 	assert.False(t, frag.HasTag(wire.ICBMRdvTLVTagsPortXOR))
@@ -144,6 +146,32 @@ func TestServer_BrokerRendezvous_cookieInUse(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// An accept can't tell an offerer's second offer under a cookie from its
+// first, so the second ends the session.
+func TestServer_BrokerRendezvous_secondOffer(t *testing.T) {
+	sessionRetriever := newMockSessionRetriever(t)
+	srv := newTestServer(sessionRetriever, discardLogger())
+	offerer := signIn(sessionRetriever, "offerer", "203.0.113.1")
+	recipient := signIn(sessionRetriever, "recipient", "203.0.113.2")
+	cookie := [8]byte{11}
+	_, ok := srv.BrokerRendezvous(offerer, state.NewIdentScreenName("recipient"), directOffer(cookie, wire.CapFileTransfer))
+	require.True(t, ok)
+
+	connectToMe := directOffer(cookie, wire.CapFileTransfer)
+	connectToMe.Set(wire.NewTLVBE(wire.ICBMRdvTLVTagsSeqNum, uint16(2)))
+	_, ok = srv.BrokerRendezvous(recipient, state.NewIdentScreenName("offerer"), connectToMe)
+	assert.False(t, ok)
+	_, err := srv.registry.lookup(cookie)
+	require.NoError(t, err, "the recipient's proposal leaves the session")
+
+	_, ok = srv.BrokerRendezvous(offerer, state.NewIdentScreenName("recipient"), directOffer(cookie, wire.CapFileTransfer))
+	assert.False(t, ok)
+	accept := wire.ICBMCh2Fragment{Type: wire.ICBMRdvMessageAccept, Cookie: cookie, Capability: wire.CapFileTransfer}
+	assert.False(t, srv.HoldRendezvous(recipient, offerer.IdentScreenName(), accept))
+	sess, _ := srv.registry.find(netip.MustParseAddr("203.0.113.2"), true)
+	assert.Nil(t, sess)
+}
+
 func TestServer_BrokerRendezvous_cancel(t *testing.T) {
 	sessionRetriever := newMockSessionRetriever(t)
 	srv := newTestServer(sessionRetriever, discardLogger())
@@ -182,17 +210,57 @@ func TestServer_HoldRendezvous(t *testing.T) {
 	srv := newTestServer(sessionRetriever, discardLogger())
 	offerer := signIn(sessionRetriever, "offerer", "203.0.113.1")
 	recipient := signIn(sessionRetriever, "recipient", "203.0.113.2")
+	elsewhere := recipient.Session().AddInstance()
+	addr := netip.AddrPortFrom(netip.MustParseAddr("203.0.113.3"), 5190)
+	elsewhere.SetRemoteAddr(&addr)
 	cookie := [8]byte{9}
 	_, ok := srv.BrokerRendezvous(offerer, state.NewIdentScreenName("recipient"), directOffer(cookie, wire.CapDirectICBM))
 	require.True(t, ok)
-	accept := func(cookie [8]byte) wire.ICBMCh2Fragment {
-		return wire.ICBMCh2Fragment{Type: wire.ICBMRdvMessageAccept, Cookie: cookie}
+	accept := func(cookie [8]byte, capability [16]byte) wire.ICBMCh2Fragment {
+		return wire.ICBMCh2Fragment{Type: wire.ICBMRdvMessageAccept, Cookie: cookie, Capability: capability}
 	}
 
-	assert.False(t, srv.HoldRendezvous(offerer, accept(cookie)), "only the recipient's accept is held")
-	assert.False(t, srv.HoldRendezvous(recipient, accept([8]byte{10})), "no session")
-	assert.False(t, srv.HoldRendezvous(recipient, wire.ICBMCh2Fragment{Type: wire.ICBMRdvMessageCancel, Cookie: cookie}))
-	assert.True(t, srv.HoldRendezvous(recipient, accept(cookie)))
+	assert.False(t, srv.HoldRendezvous(offerer, recipient.IdentScreenName(), accept(cookie, wire.CapDirectICBM)), "only the recipient's accept is held")
+	assert.False(t, srv.HoldRendezvous(recipient, offerer.IdentScreenName(), accept([8]byte{10}, wire.CapDirectICBM)), "no session")
+	assert.False(t, srv.HoldRendezvous(recipient, offerer.IdentScreenName(), wire.ICBMCh2Fragment{Type: wire.ICBMRdvMessageCancel, Cookie: cookie}))
+	assert.False(t, srv.HoldRendezvous(recipient, state.NewIdentScreenName("someone"), accept(cookie, wire.CapDirectICBM)), "sent to someone other than the offerer")
+	assert.False(t, srv.HoldRendezvous(recipient, offerer.IdentScreenName(), accept(cookie, wire.CapFileSharing)), "accepts another kind of offer")
+	assert.True(t, srv.HoldRendezvous(recipient, offerer.IdentScreenName(), accept(cookie, wire.CapDirectICBM)))
+	assert.True(t, srv.HoldRendezvous(recipient, offerer.IdentScreenName(), accept(cookie, [16]byte{})), "an accept with no capability")
+
+	sess, err := srv.registry.lookup(cookie)
+	require.NoError(t, err)
+	assert.Equal(t, []netip.Addr{netip.MustParseAddr("203.0.113.2")}, sess.recipientIPs, "the instance that accepted dials")
+}
+
+// A stranger who reserves a cookie first doesn't get the accept meant for
+// another offer that uses it.
+func TestServer_HoldRendezvous_cookieTaken(t *testing.T) {
+	tests := []struct {
+		name       string
+		to         string
+		capability [16]byte
+	}{
+		{name: "a copy of a friend's offer", to: "friend", capability: wire.CapDirectICBM},
+		{name: "another kind of offer from the stranger", to: "stranger", capability: wire.CapFileSharing},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sessionRetriever := newMockSessionRetriever(t)
+			srv := newTestServer(sessionRetriever, discardLogger())
+			stranger := signIn(sessionRetriever, "stranger", "203.0.113.66")
+			signIn(sessionRetriever, "friend", "203.0.113.1")
+			recipient := signIn(sessionRetriever, "recipient", "203.0.113.2")
+			cookie := [8]byte{12}
+			_, ok := srv.BrokerRendezvous(stranger, state.NewIdentScreenName("recipient"), directOffer(cookie, wire.CapDirectICBM))
+			require.True(t, ok)
+
+			accept := wire.ICBMCh2Fragment{Type: wire.ICBMRdvMessageAccept, Cookie: cookie, Capability: tt.capability}
+			assert.False(t, srv.HoldRendezvous(recipient, state.NewIdentScreenName(tt.to), accept))
+			sess, _ := srv.registry.find(netip.MustParseAddr("203.0.113.2"), true)
+			assert.Nil(t, sess)
+		})
+	}
 }
 
 func TestServer_BrokerRendezvous_expiry(t *testing.T) {

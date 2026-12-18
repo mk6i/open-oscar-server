@@ -28,8 +28,9 @@ const (
 	// evenWriteWait bounds how long copyEven holds a byte back waiting for the
 	// next one.
 	evenWriteWait = 100 * time.Millisecond
-	// flapStartMarker is the first byte of every FLAP frame.
-	flapStartMarker = 0x2A
+	// headerWait bounds the wait for the frame header that carries a client's
+	// cookie.
+	headerWait = 500 * time.Millisecond
 )
 
 // NewServer creates a relay server that listens on endpointCfg and writes
@@ -49,6 +50,7 @@ func NewServer(
 		closed:           make(chan struct{}),
 		conns:            make(map[net.Conn]struct{}),
 		endpointCfg:      endpointCfg,
+		headerWait:       headerWait,
 		logger:           logger,
 		offererTimeout:   offererTimeout,
 		registry:         newRegistry(),
@@ -63,6 +65,7 @@ type Server struct {
 	advertisedIP     netip.Addr
 	advertisedPort   uint16
 	endpointCfg      []string
+	headerWait       time.Duration
 	logger           *slog.Logger
 	offererTimeout   time.Duration
 	registry         *registry
@@ -127,26 +130,6 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 	close(s.closed)
 	return nil
-}
-
-// Route returns the relay for a connection on the OSCAR port that the server
-// expects from that address, or nil to leave it to OSCAR. OSCAR clients wait
-// for a hello, so silence only counts once the client was told to dial.
-func (s *Server) Route(first []byte, remote net.Addr) func(conn net.Conn) {
-	if len(first) > 0 && first[0] == flapStartMarker {
-		return nil
-	}
-	ip, ok := remoteIP(remote)
-	if !ok || s.registry.find(ip, len(first) == 0) == nil {
-		return nil
-	}
-	return func(conn net.Conn) {
-		if !s.trackConn(conn) {
-			_ = conn.Close()
-			return
-		}
-		s.handleConnection(conn)
-	}
 }
 
 func remoteIP(addr net.Addr) (netip.Addr, bool) {
@@ -223,30 +206,51 @@ func (c peerConn) Read(b []byte) (int, error) {
 	return c.r.Read(b)
 }
 
-// serve pairs a connection with the session waiting for it, by the address
-// it signed in from.
+// serve pairs a connection with the session ready for its address: the
+// recipient's once its accept is held, the offerer's once the recipient has
+// connected. If no session or more than one is ready, the cookie in its first
+// frame header picks the session.
 func (s *Server) serve(conn net.Conn, logger *slog.Logger) error {
 	ip, ok := remoteIP(conn.RemoteAddr())
 	if !ok {
 		return fmt.Errorf("unusable address %s", conn.RemoteAddr())
 	}
-	sess := s.registry.find(ip, false)
+	peer := peerConn{Conn: conn, r: bufio.NewReader(conn)}
+	sess, n := s.registry.find(ip, true)
+	if n != 1 {
+		_ = conn.SetReadDeadline(time.Now().Add(s.headerWait))
+		header, _ := peer.r.Peek(20)
+		_ = conn.SetReadDeadline(time.Time{})
+		if cookie, ok := frameCookie(header); ok {
+			if sess, _ = s.registry.lookup(cookie); sess == nil || !sess.awaits(ip, false) {
+				return errNoSession
+			}
+		} else if sess, _ = s.registry.find(ip, true); sess == nil {
+			// AIM 4.1 connects for a Direct IM without sending an accept
+			if only, pending := s.registry.find(ip, false); pending == 1 && only.capability == wire.CapDirectICBM {
+				sess = only
+			}
+		}
+	}
 	if sess == nil {
 		return errNoSession
 	}
 	logger = logger.With("cookie", fmt.Sprintf("%x", sess.cookie))
 	logger.Info("client paired")
-	return s.meet(sess, newPeerConn(conn), logger)
+	return s.meet(sess, peer, logger)
 }
 
-// newPeerConn reads conn through the buffer the OSCAR server already gave a
-// connection it routed here, or through a new one for the relay's own
-// listeners.
-func newPeerConn(conn net.Conn) peerConn {
-	if bc, ok := conn.(interface{ BufferedReader() *bufio.Reader }); ok {
-		return peerConn{Conn: conn, r: bc.BufferedReader()}
+// frameCookie returns the cookie in a Direct IM or file transfer header. A
+// zero cookie counts as none.
+func frameCookie(header []byte) ([8]byte, bool) {
+	var cookie [8]byte
+	switch {
+	case len(header) >= 20 && string(header[:4]) == "ODC2":
+		copy(cookie[:], header[12:20])
+	case len(header) >= 16 && string(header[:4]) == "OFT2":
+		copy(cookie[:], header[8:16])
 	}
-	return peerConn{Conn: conn, r: bufio.NewReader(conn)}
+	return cookie, cookie != [8]byte{}
 }
 
 // meet waits for the other side of the session, then relays until one side
@@ -361,12 +365,21 @@ func copyEven(dst, src net.Conn) (int64, error) {
 // Files go in even-sized writes.
 func relay(a, b net.Conn, files bool) (ab, ba int64) {
 	transfer := func(dst, src net.Conn) int64 {
-		if files {
-			n, _ := copyEven(dst, src)
-			return n
+		// only Direct IM and file frames cross the relay
+		head := make([]byte, 4)
+		if _, err := io.ReadFull(src, head); err != nil || (string(head) != "ODC2" && string(head) != "OFT2") {
+			return 0
 		}
-		n, _ := io.Copy(dst, src)
-		return n
+		if _, err := dst.Write(head); err != nil {
+			return 0
+		}
+		var n int64
+		if files {
+			n, _ = copyEven(dst, src)
+		} else {
+			n, _ = io.Copy(dst, src)
+		}
+		return n + int64(len(head))
 	}
 	var wg sync.WaitGroup
 	wg.Add(2)

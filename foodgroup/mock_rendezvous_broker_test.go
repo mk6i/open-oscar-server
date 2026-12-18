@@ -119,16 +119,16 @@ func (_c *mockRendezvousBroker_BrokerRendezvous_Call) RunAndReturn(run func(inst
 }
 
 // HoldRendezvous provides a mock function for the type mockRendezvousBroker
-func (_mock *mockRendezvousBroker) HoldRendezvous(instance *state.SessionInstance, frag wire.ICBMCh2Fragment) bool {
-	ret := _mock.Called(instance, frag)
+func (_mock *mockRendezvousBroker) HoldRendezvous(instance *state.SessionInstance, recipient state.IdentScreenName, frag wire.ICBMCh2Fragment) bool {
+	ret := _mock.Called(instance, recipient, frag)
 
 	if len(ret) == 0 {
 		panic("no return value specified for HoldRendezvous")
 	}
 
 	var r0 bool
-	if returnFunc, ok := ret.Get(0).(func(*state.SessionInstance, wire.ICBMCh2Fragment) bool); ok {
-		r0 = returnFunc(instance, frag)
+	if returnFunc, ok := ret.Get(0).(func(*state.SessionInstance, state.IdentScreenName, wire.ICBMCh2Fragment) bool); ok {
+		r0 = returnFunc(instance, recipient, frag)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
@@ -142,24 +142,30 @@ type mockRendezvousBroker_HoldRendezvous_Call struct {
 
 // HoldRendezvous is a helper method to define mock.On call
 //   - instance *state.SessionInstance
+//   - recipient state.IdentScreenName
 //   - frag wire.ICBMCh2Fragment
-func (_e *mockRendezvousBroker_Expecter) HoldRendezvous(instance any, frag any) *mockRendezvousBroker_HoldRendezvous_Call {
-	return &mockRendezvousBroker_HoldRendezvous_Call{Call: _e.mock.On("HoldRendezvous", instance, frag)}
+func (_e *mockRendezvousBroker_Expecter) HoldRendezvous(instance any, recipient any, frag any) *mockRendezvousBroker_HoldRendezvous_Call {
+	return &mockRendezvousBroker_HoldRendezvous_Call{Call: _e.mock.On("HoldRendezvous", instance, recipient, frag)}
 }
 
-func (_c *mockRendezvousBroker_HoldRendezvous_Call) Run(run func(instance *state.SessionInstance, frag wire.ICBMCh2Fragment)) *mockRendezvousBroker_HoldRendezvous_Call {
+func (_c *mockRendezvousBroker_HoldRendezvous_Call) Run(run func(instance *state.SessionInstance, recipient state.IdentScreenName, frag wire.ICBMCh2Fragment)) *mockRendezvousBroker_HoldRendezvous_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 *state.SessionInstance
 		if args[0] != nil {
 			arg0 = args[0].(*state.SessionInstance)
 		}
-		var arg1 wire.ICBMCh2Fragment
+		var arg1 state.IdentScreenName
 		if args[1] != nil {
-			arg1 = args[1].(wire.ICBMCh2Fragment)
+			arg1 = args[1].(state.IdentScreenName)
+		}
+		var arg2 wire.ICBMCh2Fragment
+		if args[2] != nil {
+			arg2 = args[2].(wire.ICBMCh2Fragment)
 		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -170,7 +176,7 @@ func (_c *mockRendezvousBroker_HoldRendezvous_Call) Return(b bool) *mockRendezvo
 	return _c
 }
 
-func (_c *mockRendezvousBroker_HoldRendezvous_Call) RunAndReturn(run func(instance *state.SessionInstance, frag wire.ICBMCh2Fragment) bool) *mockRendezvousBroker_HoldRendezvous_Call {
+func (_c *mockRendezvousBroker_HoldRendezvous_Call) RunAndReturn(run func(instance *state.SessionInstance, recipient state.IdentScreenName, frag wire.ICBMCh2Fragment) bool) *mockRendezvousBroker_HoldRendezvous_Call {
 	_c.Call.Return(run)
 	return _c
 }

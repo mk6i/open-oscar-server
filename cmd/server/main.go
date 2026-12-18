@@ -70,9 +70,6 @@ func main() {
 	var relayServer *relay.Server
 	if deps.cfg.RelayEnabled {
 		relayServer = Relay(deps)
-		if deps.cfg.RelaySharedPortWait > 0 {
-			oscar.RouteFirstBytes(deps.cfg.RelaySharedPortWait, relayServer.Route)
-		}
 		g.Go(relayServer.ListenAndServe)
 	}
 
