@@ -1006,6 +1006,12 @@ func TestOSCARProxy_RecvClientCmd_SendIM(t *testing.T) {
 			wantMsg:   []string{},
 		},
 		{
+			name:      "successfully send TOC2 instant message with escaped quotes",
+			givenCmd:  `toc2_send_im chattingChuck "say \"hi\" now"`,
+			wantSNACs: []wire.SNACMessage{asciiIM(1, "chattingChuck", `say "hi" now`, false)},
+			wantMsg:   []string{},
+		},
+		{
 			name:      "successfully auto-reply send instant message",
 			givenCmd:  `toc_send_im chattingChuck "hello" auto`,
 			wantSNACs: []wire.SNACMessage{asciiIM(1, "chattingChuck", "hello", true)},
@@ -3501,6 +3507,27 @@ func Test_parseArgs(t *testing.T) {
 			wantVarArgs:  []string{"user1", "user2", "user3"},
 		},
 		{
+			name:         "escaped quotes in quoted argument with trailing option",
+			givenPayload: `toctest2 "He said \"hello\" \(wow\) for \$5" auto`,
+			givenArgs:    []*string{new(string), new(string)},
+			wantVarArgs:  []string{"auto"},
+			wantArgs:     []string{"toctest2", `He said \"hello\" \(wow\) for \$5`},
+		},
+		{
+			name:         "empty quoted field",
+			givenPayload: `toctest2 "" auto`,
+			givenArgs:    []*string{new(string), new(string)},
+			wantVarArgs:  []string{"auto"},
+			wantArgs:     []string{"toctest2", ""},
+		},
+		{
+			name:         "closing quote preceded by escaped backslash",
+			givenPayload: `toctest2 "trailing\\" auto`,
+			givenArgs:    []*string{new(string), new(string)},
+			wantVarArgs:  []string{"auto"},
+			wantArgs:     []string{"toctest2", `trailing\\`},
+		},
+		{
 			name:         "too many positional arg placeholders",
 			givenPayload: `toc_chat_invite`,
 			givenArgs:    []*string{new(string), new(string)},
@@ -3508,11 +3535,11 @@ func Test_parseArgs(t *testing.T) {
 			wantErrMsg:   "command contains fewer arguments than expected",
 		},
 		{
-			name:         "CSV parser error",
+			name:         "empty payload missing required positional argument",
 			givenPayload: ``,
 			givenArgs:    []*string{nil},
 			wantVarArgs:  []string{},
-			wantErrMsg:   "CSV reader error",
+			wantErrMsg:   "command contains fewer arguments than expected",
 		},
 	}
 
@@ -3529,12 +3556,11 @@ func Test_parseArgs(t *testing.T) {
 
 			// verify the placeholder pointers got populated
 			for i, want := range tt.wantArgs {
-				if want == "" {
-					assert.Nil(t, tt.givenArgs[i])
-				} else {
-					got := *tt.givenArgs[i]
-					assert.Equal(t, want, got)
+				if tt.givenArgs[i] == nil {
+					continue
 				}
+				got := *tt.givenArgs[i]
+				assert.Equal(t, want, got)
 			}
 
 			// verify we have the same varargs
