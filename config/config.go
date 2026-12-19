@@ -214,7 +214,7 @@ type Config struct {
 	// Rendezvous relay configuration
 	RelayEnabled        bool     `envconfig:"RELAY_ENABLED" required:"false" default:"false" basic:"false" ssl:"false" description:"Enable the rendezvous relay, which carries Direct IM and file transfers through the server so clients need no port forwarding. When enabled, the server listens on RELAY_LISTENERS."`
 	RelayListeners      []string `envconfig:"RELAY_LISTENERS" required:"false" basic:"0.0.0.0:4443" ssl:"0.0.0.0:4443" description:"Network listeners for the rendezvous relay. Clients must reach them directly, not through a proxy. AIM 5.1 dials port 4443 for Direct IM, whatever port the offer names.\n\nFormat: Comma-separated list of hostname:port pairs.\n\nExamples:\n\t// All interfaces, the port AIM 5.1 dials\n\t0.0.0.0:4443"`
-	RelayAdvertisedIP   string   `envconfig:"RELAY_ADVERTISED_IP" required:"false" basic:"" ssl:"" description:"IPv4 address clients dial to reach the relay. Required when RELAY_ENABLED is true."`
+	RelayAdvertisedIP   string   `envconfig:"RELAY_ADVERTISED_IP" required:"false" basic:"127.0.0.1" ssl:"127.0.0.1" description:"IPv4 address clients dial to reach the relay. Required when RELAY_ENABLED is true."`
 	RelayAdvertisedPort uint16   `envconfig:"RELAY_ADVERTISED_PORT" required:"false" default:"4443" basic:"4443" ssl:"4443" description:"Port clients dial to reach the relay. Use a port in RELAY_LISTENERS."`
 
 	// ICQ Legacy Protocol Configuration
