@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
@@ -1172,16 +1171,6 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "valid config with relay on the OSCAR port",
-			config: Config{
-				APIListener:         "127.0.0.1:8080",
-				RelayEnabled:        true,
-				RelaySharedPortWait: 500 * time.Millisecond,
-				RelayAdvertisedIP:   "192.0.2.7",
-			},
-			wantErr: false,
-		},
-		{
 			name: "invalid relay - nowhere to listen",
 			config: Config{
 				APIListener:       "127.0.0.1:8080",
@@ -1189,7 +1178,7 @@ func TestConfigValidate(t *testing.T) {
 				RelayAdvertisedIP: "192.0.2.7",
 			},
 			wantErr:     true,
-			errContains: "needs RELAY_LISTENERS or RELAY_SHARED_PORT_WAIT",
+			errContains: "needs RELAY_LISTENERS",
 		},
 		{
 			name: "invalid relay - missing advertised IP",

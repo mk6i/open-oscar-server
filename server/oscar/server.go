@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
-	"os"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -88,38 +87,6 @@ type Server struct {
 	handler func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error
 }
 
-// RouteFirstBytes offers plain-listener TCP connections to route, with up to
-// four bytes they sent within wait, and hands them to the function it returns
-// instead of OSCAR. A client_addr=proxy_protocol connection is offered with
-// the client address from its header. The bytes are peeked, so whoever serves
-// the connection still reads them; first is valid only during the call to
-// route. OSCAR clients wait for the server's hello, so the hello is held back
-// for up to wait. Call it before ListenAndServe.
-func (s *Server) RouteFirstBytes(wait time.Duration, route func(first []byte, remote net.Addr) func(conn net.Conn)) {
-	next := s.handler
-	s.handler = func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error {
-		bc := conn.(bufferedConn)
-		if _, isTCP := bc.Conn.(*net.TCPConn); !isTCP || endpointCfg.IsSSL {
-			return next(ctx, conn, endpointCfg)
-		}
-
-		started := time.Now()
-		_ = conn.SetReadDeadline(started.Add(wait))
-		first, err := bc.br.Peek(4)
-		_ = conn.SetReadDeadline(time.Time{})
-		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
-			return err
-		}
-
-		if serve := route(first, conn.RemoteAddr()); serve != nil {
-			s.logger.InfoContext(ctx, "routed connection by first bytes", "after", time.Since(started).String())
-			serve(conn)
-			return nil
-		}
-		return next(ctx, conn, endpointCfg)
-	}
-}
-
 // bufferedConn is a connection read through br, the one buffer every
 // connection gets, so that peeking at its bytes doesn't consume them. remote,
 // when set, is the client address from a PROXY protocol header.
@@ -142,12 +109,6 @@ func (c bufferedConn) RemoteAddr() net.Addr {
 		return c.remote
 	}
 	return c.Conn.RemoteAddr()
-}
-
-// BufferedReader returns the buffer the connection reads through, so a server
-// it is handed to can peek without adding a buffer of its own.
-func (c bufferedConn) BufferedReader() *bufio.Reader {
-	return c.br
 }
 
 func (s *Server) ListenAndServe() error {

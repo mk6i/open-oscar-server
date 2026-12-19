@@ -4848,7 +4848,7 @@ func TestICBMService_rendezvousTLV(t *testing.T) {
 			svc := &ICBMService{}
 			if tt.withBroker {
 				rendezvousBroker := newMockRendezvousBroker(t)
-				rendezvousBroker.EXPECT().HoldRendezvous(instance, frag).Return(tt.hold)
+				rendezvousBroker.EXPECT().HoldRendezvous(instance, them, frag).Return(tt.hold)
 				if !tt.hold {
 					rendezvousBroker.EXPECT().BrokerRendezvous(instance, them, frag).Return(rewritten, tt.brokered)
 				}
