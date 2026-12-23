@@ -27,6 +27,7 @@ const (
 	EventTypePermitDeny   EventType = "permitDeny"
 	EventTypeClientError  EventType = "clientError"
 	EventTypeService      EventType = "service"
+	EventTypeWarned       EventType = "warned"
 )
 
 // Event represents an event to be delivered to a web client.
@@ -53,6 +54,16 @@ type PresenceEvent struct {
 	OnlineTime int64  `json:"onlineTime,omitempty" xml:"onlineTime,omitempty"` // Unix timestamp
 	UserType   string `json:"userType" xml:"userType"`                         // "aim", "icq"
 	BuddyIcon  string `json:"buddyIcon,omitempty" xml:"buddyIcon,omitempty"`   // Absolute icon URL; empty preserves the client's current icon, the placeholder URL clears it
+	// WarningLevel is the buddy's warning percentage, sent with every update that
+	// carries one so that a level decaying to 0 still reaches the client's merge.
+	WarningLevel *int `json:"warningLevel,omitempty" xml:"warningLevel,omitempty"`
+}
+
+// WarnedEvent tells a user they were warned. Source is absent when the warning
+// was anonymous.
+type WarnedEvent struct {
+	WarningLevel int       `json:"warningLevel" xml:"warningLevel"`
+	Source       *UserInfo `json:"source,omitempty" xml:"source,omitempty"`
 }
 
 // imfPlainText is the message-format tag put on delivered IMs; bodies are always

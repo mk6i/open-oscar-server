@@ -59,6 +59,8 @@ type BuddyInfo struct {
 	MoodIcon     string   `json:"moodIcon,omitempty" xml:"moodIcon,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty" xml:"capabilities>capability,omitempty"`
 	MemberSince  int64    `json:"memberSince,omitempty" xml:"memberSince,omitempty"`
+	// WarningLevel is the buddy's warning percentage, absent while they're offline.
+	WarningLevel *int `json:"warningLevel,omitempty" xml:"warningLevel,omitempty"`
 }
 
 // GetBuddyListForUser retrieves and converts the buddy list for a user.
@@ -138,6 +140,8 @@ func (m *BuddyListManager) getBuddyInfo(ctx context.Context, sess *Session, budd
 	}
 
 	info.Capabilities = []string{}
+	warning := warningPercent(presence.Warning)
+	info.WarningLevel = &warning
 
 	info.BuddyIcon = m.iconSource.URLForHash(sess.BaseURL, ident, presence.IconHash)
 	info.MoodIcon = moodIconURL(sess.BaseURL, presence.State, presence.Caps)

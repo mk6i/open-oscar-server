@@ -75,6 +75,8 @@ type BuddyPresenceInfo struct {
 	Service    string `json:"service,omitempty" xml:"service,omitempty"` // Non-native network; omitted for AIM
 	BuddyIcon  string `json:"buddyIcon,omitempty" xml:"buddyIcon,omitempty"`
 	MoodIcon   string `json:"moodIcon,omitempty" xml:"moodIcon,omitempty"`
+	// WarningLevel is the user's warning percentage, absent while they're offline.
+	WarningLevel *int `json:"warningLevel,omitempty" xml:"warningLevel,omitempty"`
 	// Profile carries member-directory fields, present only under mdir=1. It must be
 	// non-nil even when empty: clients treat a missing profile as "not a user".
 	Profile *BuddyProfileInfo `json:"profile,omitempty" xml:"profile,omitempty"`
@@ -374,6 +376,8 @@ func (h *PresenceHandler) getUserPresence(ctx context.Context, session *Session,
 
 	presence.MoodIcon = moodIconURL(baseURL, presence.State, userInfoCaps(info.TLVUserInfo))
 	presence.StatusMsg = userStatusMsg(info.TLVUserInfo)
+	warning := warningPercent(info.WarningLevel)
+	presence.WarningLevel = &warning
 
 	return presence
 }

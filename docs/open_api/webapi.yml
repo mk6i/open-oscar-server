@@ -879,6 +879,66 @@ paths:
                     type: string
                     x-stoplight:
                       id: q9hpa5o01uszx
+  /im/warn:
+    get:
+      operationId: warn
+      tags:
+       - IM
+      summary: Warn a user who recently sent you an IM, raising their warning level. Requires a valid aimsid from the startSession call.
+      parameters:
+        - name: f
+          in: query
+          required: true
+          schema:
+            type: string
+          description: The format of the data returned
+        - name: c
+          in: query
+          required: false
+          schema:
+            type: string
+          description: JSONP callback
+        - name: r
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Request id
+        - name: aimsid
+          in: query
+          required: true
+          schema:
+            type: string
+          description: AIM Session Id from the startSession call
+        - name: t
+          in: query
+          required: true
+          schema:
+            type: string
+          description: aimId of the user to warn
+        - name: anonymous
+          in: query
+          required: false
+          schema:
+            type: integer
+            enum: [0, 1]
+          description: '1 hides who sent the warning, which then counts for less'
+      responses:
+        '200':
+          description: 'OK, or statusCode 602 in the envelope when the target is offline or blocked'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  warningLevel:
+                    type: integer
+                    format: int32
+                    description: The target's warning level after the warning, in percent
+        '400':
+          description: 't is missing, or names the caller'
+        '403':
+          description: 'The server refused the warning: the target has not sent the caller an IM recently, the caller has warned them too often, the target is a bot, or their warning level is already 100%'
   /expressions/get:
     get:
       operationId: getExpression
@@ -2277,6 +2337,7 @@ components:
         - sentIM
         - sentDataIM
         - chat
+        - warned
     TypingStatus:
       type: string
       enum:
@@ -2528,6 +2589,10 @@ components:
           format: int32
         awayMsg:
           type: string
+        warningLevel:
+          type: integer
+          format: int32
+          description: Warning level in percent, present while the user is online
         profileMsg:
           type: string
         statusMsg:
@@ -2793,6 +2858,28 @@ components:
         - cookie
         - channel
         - code
+    WarnedEventData:
+      type: object
+      properties:
+        warningLevel:
+          type: integer
+          format: int32
+          description: Your warning level after the warning, in percent
+        source:
+          $ref: '#/components/schemas/Presence'
+          description: Who warned you, absent when the warning was anonymous
+      required:
+        - warningLevel
+    WarnedEvent:
+      type: object
+      properties:
+        type:
+          type: string
+        eventData:
+          $ref: '#/components/schemas/WarnedEventData'
+      required:
+        - type
+        - eventData
     ClientErrorEvent:
       type: object
       properties:

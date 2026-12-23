@@ -2113,3 +2113,76 @@ func TestSession_RelayedFeedbagUpdateKeepsPresence(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "online", got.State)
 }
+
+func TestSession_HandleEvilNotification(t *testing.T) {
+	named := wire.SNAC_0x01_0x10_OServiceEvilNotification{NewEvil: 100}
+	named.Snitcher = &struct{ wire.TLVUserInfo }{TLVUserInfo: wire.TLVUserInfo{ScreenName: "Mike Kelly"}}
+
+	tests := []struct {
+		name   string
+		events []string
+		body   wire.SNAC_0x01_0x10_OServiceEvilNotification
+		want   []Event
+	}{
+		{
+			name:   "NamedWarning",
+			events: []string{"warned"},
+			body:   named,
+			want: []Event{{Type: EventTypeWarned, Data: WarnedEvent{
+				WarningLevel: 10,
+				Source:       &UserInfo{AimID: "mikekelly", DisplayID: "Mike Kelly", UserType: userTypeAIM},
+			}}},
+		},
+		{
+			name:   "AnonymousWarning",
+			events: []string{"warned"},
+			body:   wire.SNAC_0x01_0x10_OServiceEvilNotification{NewEvil: 30},
+			want:   []Event{{Type: EventTypeWarned, Data: WarnedEvent{WarningLevel: 3}}},
+		},
+		{
+			name:   "NotSubscribed",
+			events: []string{"im"},
+			body:   named,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sess := &Session{Events: tt.events, EventQueue: NewEventQueue(10)}
+
+			sess.handleOServiceMessage(wire.SNACMessage{
+				Frame: wire.SNACFrame{FoodGroup: wire.OService, SubGroup: wire.OServiceEvilNotification},
+				Body:  tt.body,
+			})
+
+			var got []Event
+			for _, e := range sess.EventQueue.GetAllEvents() {
+				got = append(got, Event{Type: e.Type, Data: e.Data})
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestSession_PresenceCarriesWarningLevel(t *testing.T) {
+	sess := &Session{Events: []string{"presence"}, EventQueue: NewEventQueue(10)}
+
+	warned := onlineBuddy("Mike Kelly")
+	warned.WarningLevel = 250
+	buddyArrives(sess, warned)
+	buddyArrives(sess, onlineBuddy("Mike Kelly"))
+	buddyDeparts(sess, "Mike Kelly")
+
+	events := sess.EventQueue.GetAllEvents()
+	require.Len(t, events, 3)
+
+	// A level that decayed to 0 is still sent, so the client's merge clears the
+	// one it holds.
+	if assert.NotNil(t, events[0].Data.(PresenceEvent).WarningLevel) {
+		assert.Equal(t, 25, *events[0].Data.(PresenceEvent).WarningLevel)
+	}
+	if assert.NotNil(t, events[1].Data.(PresenceEvent).WarningLevel) {
+		assert.Equal(t, 0, *events[1].Data.(PresenceEvent).WarningLevel)
+	}
+	assert.Nil(t, events[2].Data.(PresenceEvent).WarningLevel)
+}

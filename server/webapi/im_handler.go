@@ -268,6 +268,64 @@ func (h *MessagingHandler) SetTyping(w http.ResponseWriter, r *http.Request, ses
 	SendOK(w, r, nil, h.Logger)
 }
 
+// Warn handles the /im/warn endpoint, which warns (evils) a user. A warning
+// counts more when the warner is named; anonymous=1 hides the warner.
+func (h *MessagingHandler) Warn(w http.ResponseWriter, r *http.Request, sess *Session) {
+	ctx := r.Context()
+
+	target := param(r, "t")
+	if target == "" {
+		SendError(w, r, http.StatusBadRequest, "missing required parameter: t (target)")
+		return
+	}
+
+	inBody := wire.SNAC_0x04_0x08_ICBMEvilRequest{ScreenName: target}
+	if param(r, "anonymous") == "1" {
+		inBody.SendAs = 1
+	}
+
+	resp, err := sess.request(ctx, wire.ICBM, wire.ICBMEvilRequest, inBody, wire.ICBMEvilReply)
+	if err != nil {
+		sendRequestError(w, r, err, "failed to send warning", h.Logger)
+		return
+	}
+
+	if errSn, ok := resp.Body.(wire.SNACError); ok {
+		switch errSn.Code {
+		case wire.ErrorCodeNotLoggedOn:
+			SendEnvelopeStatus(w, r, statusSendFailed, "target is offline or blocked", h.Logger)
+		case wire.ErrorCodeNotSupportedByHost:
+			SendError(w, r, http.StatusBadRequest, "cannot warn yourself")
+		default:
+			// The target hasn't messaged the warner recently, was warned by
+			// them too often, is a bot, or is already at 100%.
+			SendError(w, r, http.StatusForbidden, "warning denied")
+		}
+		return
+	}
+
+	body, ok := resp.Body.(wire.SNAC_0x04_0x09_ICBMEvilReply)
+	if !ok {
+		SendError(w, r, http.StatusInternalServerError, "failed to send warning")
+		return
+	}
+
+	SendOK(w, r, &WarnData{
+		WarningLevel: warningPercent(body.UpdatedEvilValue),
+	}, h.Logger)
+}
+
+// WarnData reports the target's warning level after a warning.
+type WarnData struct {
+	WarningLevel int `json:"warningLevel" xml:"warningLevel"`
+}
+
+// warningPercent converts a warning level, which the server keeps in tenths of
+// a percent, to the whole percentage clients display.
+func warningPercent(level uint16) int {
+	return int(level / 10)
+}
+
 // SendIMData reports the fate of an accepted IM.
 type SendIMData struct {
 	MsgID string `json:"msgId" xml:"msgId"`

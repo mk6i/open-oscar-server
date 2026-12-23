@@ -135,6 +135,7 @@ func NewServer(listeners []string, logger *slog.Logger, handler Handler, session
 		mux.Handle("GET /im/sendIM", sendIM)
 		mux.Handle("POST /im/sendIM", sendIM)
 		mux.Handle("GET /im/setTyping", sessionRoute(messagingHandler.SetTyping))
+		mux.Handle("GET /im/warn", sessionRoute(messagingHandler.Warn))
 		mux.Handle("GET /imlog/fetchStoredIMs", sessionRoute(conversationStub.FetchStoredIMs))
 		mux.HandleFunc("GET /imlog/markRead", conversationStub.MarkRead)
 		mux.HandleFunc("GET /conversation/update", conversationStub.Update)
