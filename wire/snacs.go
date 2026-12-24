@@ -351,10 +351,15 @@ const (
 	OServicePrivacyFlagIdle   uint32 = 0x00000001
 	OServicePrivacyFlagMember uint32 = 0x00000002
 
+	OServiceClientUIHideUpdateEmail    uint32 = 0x00000001 // Remove "Update E-mail Address" from AIM
+	OServiceClientUIHideConfirmAccount uint32 = 0x00000002 // Remove "Confirm Account" from AIM
+	OServiceClientUIHideWebAlerts      uint32 = 0x00000010 // Remove "Manage Web Alerts" from AIM
+
 	OServiceTLVTagsLinkedAccounts uint16 = 0x02
 	OServiceTLVTagsReconnectHere  uint16 = 0x05
 	OServiceTLVTagsLoginCookie    uint16 = 0x06
 	OServiceTLVTagsGroupID        uint16 = 0x0D
+	OServiceTLVTagsClientUIBits   uint16 = 0x55
 	OServiceTLVTagsSSLCertName    uint16 = 0x8D
 	OServiceTLVTagsSSLState       uint16 = 0x8E
 	OserviceTLVTagsSSLUseSSL      uint16 = 0x8C
@@ -1172,6 +1177,7 @@ const (
 
 	AdminAcctConfirmStatusEmailSent        uint16 = 0x00
 	AdminAcctConfirmStatusAlreadyConfirmed uint16 = 0x1E
+	AdminAcctConfirmStatusNoEmailAddress   uint16 = 0x20
 	AdminAcctConfirmStatusServerError      uint16 = 0x23
 
 	AdminTLVScreenNameFormatted uint16 = 0x01

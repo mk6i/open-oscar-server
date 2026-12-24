@@ -1201,6 +1201,23 @@ func TestConfigValidate(t *testing.T) {
 			wantErr:     true,
 			errContains: "invalid RELAY_ADVERTISED_IP",
 		},
+		{
+			name: "valid disabled AIM features",
+			config: Config{
+				APIListener:         "127.0.0.1:8080",
+				DisabledAIMFeatures: []string{" Web_Alerts ", "none", ""},
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid disabled AIM feature",
+			config: Config{
+				APIListener:         "127.0.0.1:8080",
+				DisabledAIMFeatures: []string{"web_alerts", "confirm_acount"},
+			},
+			wantErr:     true,
+			errContains: "unsupported DISABLED_AIM_FEATURES entry \"confirm_acount\"",
+		},
 	}
 
 	for _, tt := range tests {
@@ -1351,6 +1368,28 @@ func TestParseICBMLegacyCharset(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("ParseICBMLegacyCharset() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDisabledAIMFeatureBits(t *testing.T) {
+	tests := []struct {
+		name     string
+		features []string
+		want     uint32
+	}{
+		{name: "none", features: []string{"none"}, want: 0},
+		{name: "case-insensitive", features: []string{"Web_Alerts"}, want: 0x10},
+		{name: "surrounding whitespace", features: []string{" update_email "}, want: 0x01},
+		{name: "several names", features: []string{"confirm_account", "web_alerts", "update_email"}, want: 0x13},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{DisabledAIMFeatures: tt.features}
+			if got := cfg.DisabledAIMFeatureBits(); got != tt.want {
+				t.Errorf("DisabledAIMFeatureBits() = %#x, want %#x", got, tt.want)
 			}
 		})
 	}

@@ -93,9 +93,12 @@ func (rt Handler) AlertNotifyDisplayCapabilities(ctx context.Context, _ *state.S
 	return nil
 }
 
-func (rt Handler) InviteRequest(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
-	rt.LogRequest(ctx, inFrame, nil)
-	return nil
+func (rt Handler) InviteRequest(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
+	// the server doesn't send email, so refuse before the client times out
+	outFrame := wire.SNACFrame{FoodGroup: wire.Invite, SubGroup: wire.InviteErr, RequestID: inFrame.RequestID}
+	outBody := wire.SNACError{Code: wire.ErrorCodeRequestDenied}
+	rt.LogRequestAndResponse(ctx, inFrame, nil, outFrame, outBody)
+	return rw.SendSNAC(outFrame, outBody)
 }
 
 func (rt Handler) PluginRequest(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {

@@ -3959,6 +3959,38 @@ func TestHandler_ICQDBQuery_QIP2005UINSearchBug(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestHandler_InviteRequest(t *testing.T) {
+	input := wire.SNACMessage{
+		Frame: wire.SNACFrame{
+			FoodGroup: wire.Invite,
+			SubGroup:  wire.InviteRequestQuery,
+			RequestID: 1234,
+		},
+	}
+	output := wire.SNACMessage{
+		Frame: wire.SNACFrame{
+			FoodGroup: wire.Invite,
+			SubGroup:  wire.InviteErr,
+			RequestID: 1234,
+		},
+		Body: wire.SNACError{
+			Code: wire.ErrorCodeRequestDenied,
+		},
+	}
+
+	h := Handler{
+		RouteLogger: middleware.RouteLogger{
+			Logger: slog.Default(),
+		},
+	}
+	responseWriter := newMockResponseWriter(t)
+	responseWriter.EXPECT().
+		SendSNAC(output.Frame, output.Body).
+		Return(nil)
+
+	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, nil, input.Frame, &bytes.Buffer{}, responseWriter, config.Endpoint{}))
+}
+
 func TestHandler_ODirInfoQuery(t *testing.T) {
 	tests := []struct {
 		name          string

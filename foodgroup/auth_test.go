@@ -853,6 +853,63 @@ func TestAuthService_BUCPLoginRequest(t *testing.T) {
 			},
 		},
 		{
+			name:        "AIM account exists, correct password, disabled AIM features in response",
+			endpointCfg: config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "127.0.0.1:5190"}},
+			cfg:         config.Config{DisabledAIMFeatures: []string{"confirm_account", "web_alerts"}},
+			inputSNAC: wire.SNAC_0x17_0x02_BUCPLoginRequest{
+				TLVRestBlock: wire.TLVRestBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.LoginTLVTagsScreenName, user.DisplayScreenName),
+						wire.NewTLVBE(wire.LoginTLVTagsPasswordHash, user.StrongMD5Pass),
+					},
+				},
+			},
+			mockParams: mockParams{
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: user.IdentScreenName,
+							result:     &user,
+						},
+					},
+				},
+				cookieBakerParams: cookieBakerParams{
+					cookieIssueParams: cookieIssueParams{
+						{
+							ttlIn: state.DefaultCookieTTL,
+							dataIn: func() []byte {
+								loginCookie := state.ServerCookie{
+									TokenTTL:   uint32((state.DefaultCookieTTL).Seconds()),
+									ScreenName: user.DisplayScreenName,
+								}
+								buf := &bytes.Buffer{}
+								assert.NoError(t, wire.MarshalBE(loginCookie, buf))
+								return buf.Bytes()
+							}(),
+							cookieOut: []byte("the-cookie"),
+						},
+					},
+				},
+			},
+			expectOutput: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.BUCP,
+					SubGroup:  wire.BUCPLoginResponse,
+				},
+				Body: wire.SNAC_0x17_0x03_BUCPLoginResponse{
+					TLVRestBlock: wire.TLVRestBlock{
+						TLVList: wire.TLVList{
+							wire.NewTLVBE(wire.LoginTLVTagsScreenName, user.DisplayScreenName),
+							wire.NewTLVBE(wire.LoginTLVTagsReconnectHere, "127.0.0.1:5190"),
+							wire.NewTLVBE(wire.LoginTLVTagsAuthorizationCookie, []byte("the-cookie")),
+							wire.NewTLVBE(wire.OServiceTLVTagsSSLState, uint8(0x00)),
+							wire.NewTLVBE(wire.OServiceTLVTagsClientUIBits, uint32(0x12)),
+						},
+					},
+				},
+			},
+		},
+		{
 			name:        "feedbag error during login, returns error",
 			endpointCfg: config.Endpoint{Group: config.ListenerGroup{BOSAdvertisedHostPlain: "127.0.0.1:5190"}},
 			inputSNAC: wire.SNAC_0x17_0x02_BUCPLoginRequest{
@@ -2609,6 +2666,98 @@ func TestAuthService_RegisterBOSSession(t *testing.T) {
 			},
 			wantSess: func(instance *state.SessionInstance) bool {
 				return instance.Session().AllUserInfoBitmask(wire.OServiceUserFlagAOL)
+			},
+		},
+		{
+			name:   "successfully register an unconfirmed AIM session",
+			cookie: aimAuthCookie,
+			cfg:    config.Config{DisabledAIMFeatures: []string{"web_alerts"}},
+			mockParams: mockParams{
+				sessionRegistryParams: sessionRegistryParams{
+					addSessionParams: addSessionParams{
+						{
+							screenName:  screenName,
+							doMultiSess: false,
+							result:      newTestInstance(screenName),
+						},
+					},
+				},
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result: &state.User{
+								IdentScreenName:   screenName.IdentScreenName(),
+								DisplayScreenName: screenName,
+							},
+						},
+					},
+				},
+				accountManagerParams: accountManagerParams{
+					accountManagerConfirmStatusParams: accountManagerConfirmStatusParams{
+						{
+							screenName:    screenName.IdentScreenName(),
+							confirmStatus: false,
+						},
+					},
+				},
+				bartItemManagerParams: bartItemManagerParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result:     nil,
+						},
+					},
+				},
+			},
+			wantSess: func(instance *state.SessionInstance) bool {
+				return instance.Session().AllUserInfoBitmask(wire.OServiceUserFlagUnconfirmed)
+			},
+		},
+		{
+			name:   "successfully register an unconfirmed AIM session, Confirm Account is disabled",
+			cookie: aimAuthCookie,
+			cfg:    config.Config{DisabledAIMFeatures: []string{"confirm_account"}},
+			mockParams: mockParams{
+				sessionRegistryParams: sessionRegistryParams{
+					addSessionParams: addSessionParams{
+						{
+							screenName:  screenName,
+							doMultiSess: false,
+							result:      newTestInstance(screenName),
+						},
+					},
+				},
+				userManagerParams: userManagerParams{
+					getUserParams: getUserParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result: &state.User{
+								IdentScreenName:   screenName.IdentScreenName(),
+								DisplayScreenName: screenName,
+							},
+						},
+					},
+				},
+				accountManagerParams: accountManagerParams{
+					accountManagerConfirmStatusParams: accountManagerConfirmStatusParams{
+						{
+							screenName:    screenName.IdentScreenName(),
+							confirmStatus: false,
+						},
+					},
+				},
+				bartItemManagerParams: bartItemManagerParams{
+					feedbagBARTIDsParams: feedbagBARTIDsParams{
+						{
+							screenName: screenName.IdentScreenName(),
+							result:     nil,
+						},
+					},
+				},
+			},
+			wantSess: func(instance *state.SessionInstance) bool {
+				return !instance.Session().AllUserInfoBitmask(wire.OServiceUserFlagUnconfirmed)
 			},
 		},
 		{
