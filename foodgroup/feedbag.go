@@ -60,7 +60,30 @@ type FeedbagService struct {
 	sessionRetriever          SessionRetriever
 	contactPreAuthorizer      ContactPreAuthorizer
 	userManager               UserManager
+	buddyListPictureHash      []byte
 	icbmSender                func(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.SNAC_0x04_0x06_ICBMChannelMsgToHost) (*wire.SNACMessage, error)
+}
+
+// SetBuddyListPicture sets the hash of the BART asset that AIM 5.9 shows at the
+// top of the Buddy List window.
+func (s *FeedbagService) SetBuddyListPicture(hash []byte) {
+	s.buddyListPictureHash = hash
+}
+
+// withBuddyListPicture returns items plus an unsaved item for the Buddy List
+// picture, unless the user has their own. AIM 5.9 looks for the item each time
+// it opens the Buddy List window.
+func (s *FeedbagService) withBuddyListPicture(instance *state.SessionInstance, items []wire.FeedbagItem) []wire.FeedbagItem {
+	if _, hasOwn := instance.Session().BARTItem(wire.BARTTypesBuddylistImage); hasOwn || len(s.buddyListPictureHash) == 0 {
+		return items
+	}
+	// not random, so that all of the user's clients get the same item ID
+	firstID := func(int) int { return 0 }
+	item, _ := state.NewFeedbagList(items, firstID).AddBARTItem(wire.BARTID{
+		Type:     wire.BARTTypesBuddylistImage,
+		BARTInfo: wire.BARTInfo{Hash: s.buddyListPictureHash},
+	})
+	return append(items, item)
 }
 
 // BridgeICBMService enables the FeedbagService to send instant messages via the
@@ -144,7 +167,7 @@ func (s *FeedbagService) Query(ctx context.Context, instance *state.SessionInsta
 		},
 		Body: wire.SNAC_0x13_0x06_FeedbagReply{
 			Version:    0,
-			Items:      fb,
+			Items:      s.withBuddyListPicture(instance, fb),
 			LastUpdate: uint32(lm.Unix()),
 		},
 	}, nil
@@ -167,7 +190,8 @@ func (s *FeedbagService) QueryIfModified(ctx context.Context, instance *state.Se
 		if err != nil {
 			return wire.SNACMessage{}, err
 		}
-		if lm.Before(time.Unix(int64(inBody.LastUpdate), 0)) {
+		// the client's copy may not have the current Buddy List picture
+		if len(s.buddyListPictureHash) == 0 && lm.Before(time.Unix(int64(inBody.LastUpdate), 0)) {
 			return wire.SNACMessage{
 				Frame: wire.SNACFrame{
 					FoodGroup: wire.Feedbag,
@@ -190,7 +214,7 @@ func (s *FeedbagService) QueryIfModified(ctx context.Context, instance *state.Se
 		},
 		Body: wire.SNAC_0x13_0x06_FeedbagReply{
 			Version:    0,
-			Items:      fb,
+			Items:      s.withBuddyListPicture(instance, fb),
 			LastUpdate: uint32(lm.Unix()),
 		},
 	}, nil

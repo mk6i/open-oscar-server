@@ -4,6 +4,7 @@ This guide covers some optional configuration steps to get the best experience f
 
 - [Configure User Directory Keywords](#configure-user-directory-keywords)
 - [Import AIM Smiley Packs](#import-aim-smiley-packs)
+- [Show a Picture on the Buddy List](#show-a-picture-on-the-buddy-list)
 
 ## Configure User Directory Keywords
 
@@ -183,3 +184,36 @@ from [The Internet Archive](https://archive.org/details/aol_instant_messenger_sm
    ```
 
    This code references the smiley pack with hash `2B000001E4` that should now be available in your server.
+
+## Show a Picture on the Buddy List
+
+AIM 5.9 can show a picture at the top of the Buddy List window, where AOL's ads used to be.
+
+1. **Choose a Picture**
+
+   Use a GIF file, which can be animated. It can be at most 120 pixels wide and 65,000 bytes. The box takes the height
+   of the picture, so a tall picture leaves less room for the buddy list. AOL's ads were 60 to 90 pixels high.
+
+2. **Set the Path**
+
+   Add this line to `settings.env`:
+
+   ```bash
+   export BUDDY_LIST_PICTURE_PATH=/full/path/to/picture.gif
+   ```
+
+   A relative path starts from the folder the server runs in, and `~` is not expanded. With Docker, put the file in the
+   project folder and use a path relative to it.
+
+3. **Restart the Server**
+
+   The server reads the file at startup, and doesn't start if the file is missing or can't be used. Users who had AIM
+   open when you first set a picture must exit AIM and start it again.
+
+To remove the picture, delete the line and restart the server. Old pictures stay in the database until you delete them
+with `DELETE /bart/{hash}` (see the [API Spec](../api.yml)).
+
+A user who has their own Buddy List image (BART type 257) sees that one instead.
+
+While a picture is set, AIM may also request an ad from `ar.atwola.com`, an outside server, when the Buddy List window
+opens. Open OSCAR Server can't prevent this.

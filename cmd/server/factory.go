@@ -139,6 +139,18 @@ func MakeCommonDeps() (Container, error) {
 	c.icbmSvc.BridgeFeedbagService(c.feedbagSvc)
 	c.icqService.BridgeFeedbagService(c.feedbagSvc)
 
+	if c.cfg.BuddyListPicturePath != "" {
+		picture, err := os.ReadFile(c.cfg.BuddyListPicturePath)
+		if err != nil {
+			return c, fmt.Errorf("unable to read BUDDY_LIST_PICTURE_PATH: %s", err.Error())
+		}
+		hash, err := foodgroup.StoreBuddyListPicture(context.Background(), picture, c.sqLiteUserStore)
+		if err != nil {
+			return c, fmt.Errorf("unable to use BUDDY_LIST_PICTURE_PATH: %s", err.Error())
+		}
+		c.feedbagSvc.SetBuddyListPicture(hash)
+	}
+
 	return c, nil
 }
 
