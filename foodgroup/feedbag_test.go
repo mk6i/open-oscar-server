@@ -27,6 +27,8 @@ func TestFeedbagService_Query(t *testing.T) {
 		// mockParams is the list of params sent to mocks that satisfy this
 		// method's dependencies
 		mockParams mockParams
+		// buddyListPictureHash is the hash of the Buddy List picture, if one is set
+		buddyListPictureHash []byte
 		// expectOutput is the SNAC sent from the server to client
 		expectOutput *wire.SNACMessage
 	}{
@@ -115,6 +117,105 @@ func TestFeedbagService_Query(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:                 "add Buddy List picture",
+			instance:             newTestInstance("me"),
+			buddyListPictureHash: []byte{0xAA, 0xBB, 0xCC},
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagQuery,
+					RequestID: 1234,
+				},
+			},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							results: []wire.FeedbagItem{
+								{ItemID: 1, ClassID: wire.FeedbagClassIdBuddy, Name: "buddy1"},
+							},
+						},
+					},
+					feedbagLastModifiedParams: feedbagLastModifiedParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							result:     time.UnixMilli(1696472198082),
+						},
+					},
+				},
+			},
+			expectOutput: &wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagReply,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x06_FeedbagReply{
+					Items: []wire.FeedbagItem{
+						{ItemID: 1, ClassID: wire.FeedbagClassIdBuddy, Name: "buddy1"},
+						{
+							ItemID:  2,
+							ClassID: wire.FeedbagClassIdBart,
+							Name:    "257",
+							TLVLBlock: wire.TLVLBlock{
+								TLVList: wire.TLVList{
+									wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{Hash: []byte{0xAA, 0xBB, 0xCC}}),
+								},
+							},
+						},
+					},
+					LastUpdate: uint32(time.UnixMilli(1696472198082).Unix()),
+				},
+			},
+		},
+		{
+			name: "don't add Buddy List picture for user who has their own",
+			instance: newTestInstance("me", sessOptBARTItem(wire.BARTID{
+				Type:     wire.BARTTypesBuddylistImage,
+				BARTInfo: wire.BARTInfo{Hash: []byte{0x11, 0x22, 0x33}},
+			})),
+			buddyListPictureHash: []byte{0xAA, 0xBB, 0xCC},
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagQuery,
+					RequestID: 1234,
+				},
+			},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							results: []wire.FeedbagItem{
+								{ItemID: 1, ClassID: wire.FeedbagClassIdBuddy, Name: "buddy1"},
+							},
+						},
+					},
+					feedbagLastModifiedParams: feedbagLastModifiedParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							result:     time.UnixMilli(1696472198082),
+						},
+					},
+				},
+			},
+			expectOutput: &wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagReply,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x06_FeedbagReply{
+					Items: []wire.FeedbagItem{
+						{ItemID: 1, ClassID: wire.FeedbagClassIdBuddy, Name: "buddy1"},
+					},
+					LastUpdate: uint32(time.UnixMilli(1696472198082).Unix()),
+				},
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -132,7 +233,8 @@ func TestFeedbagService_Query(t *testing.T) {
 			}
 
 			svc := FeedbagService{
-				feedbagManager: feedbagManager,
+				feedbagManager:       feedbagManager,
+				buddyListPictureHash: tc.buddyListPictureHash,
 			}
 			outputSNAC, err := svc.Query(context.Background(), tc.instance, tc.inputSNAC.Frame)
 			assert.NoError(t, err)
@@ -152,6 +254,8 @@ func TestFeedbagService_QueryIfModified(t *testing.T) {
 		// mockParams is the list of params sent to mocks that satisfy this
 		// method's dependencies
 		mockParams mockParams
+		// buddyListPictureHash is the hash of the Buddy List picture, if one is set
+		buddyListPictureHash []byte
 		// expectOutput is the SNAC sent from the server to client
 		expectOutput *wire.SNACMessage
 	}{
@@ -293,6 +397,62 @@ func TestFeedbagService_QueryIfModified(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:                 "send items with Buddy List picture even if they are not modified",
+			instance:             newTestInstance("me"),
+			buddyListPictureHash: []byte{0xAA, 0xBB, 0xCC},
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagQueryIfModified,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x05_FeedbagQueryIfModified{
+					LastUpdate: uint32(time.UnixMilli(200000).Unix()),
+				},
+			},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							results: []wire.FeedbagItem{
+								{ItemID: 1, ClassID: wire.FeedbagClassIdBuddy, Name: "buddy1"},
+							},
+						},
+					},
+					feedbagLastModifiedParams: feedbagLastModifiedParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							result:     time.UnixMilli(100000),
+						},
+					},
+				},
+			},
+			expectOutput: &wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagReply,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x06_FeedbagReply{
+					Items: []wire.FeedbagItem{
+						{ItemID: 1, ClassID: wire.FeedbagClassIdBuddy, Name: "buddy1"},
+						{
+							ItemID:  2,
+							ClassID: wire.FeedbagClassIdBart,
+							Name:    "257",
+							TLVLBlock: wire.TLVLBlock{
+								TLVList: wire.TLVList{
+									wire.NewTLVBE(wire.FeedbagAttributesBartInfo, wire.BARTInfo{Hash: []byte{0xAA, 0xBB, 0xCC}}),
+								},
+							},
+						},
+					},
+					LastUpdate: uint32(time.UnixMilli(100000).Unix()),
+				},
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -315,7 +475,8 @@ func TestFeedbagService_QueryIfModified(t *testing.T) {
 			// send input SNAC
 			//
 			svc := FeedbagService{
-				feedbagManager: feedbagManager,
+				feedbagManager:       feedbagManager,
+				buddyListPictureHash: tc.buddyListPictureHash,
 			}
 			outputSNAC, err := svc.QueryIfModified(context.Background(), tc.instance, tc.inputSNAC.Frame,
 				tc.inputSNAC.Body.(wire.SNAC_0x13_0x05_FeedbagQueryIfModified))

@@ -359,6 +359,10 @@ const (
 	OServiceTLVTagsSSLState       uint16 = 0x8E
 	OserviceTLVTagsSSLUseSSL      uint16 = 0x8C
 	OServiceTLVTagsMOTDMessage    uint16 = 0x0B
+	OServiceTLVTagsMOTDAdBox      uint16 = 0x05
+
+	OServiceMOTDTypeClientSettings uint16 = 0x05 // TLVs that change client features
+	OServiceMOTDAdBoxImage         uint32 = 0x04 // show an image file instead of a web page
 
 	OServiceDiscErrNewLogin   uint8 = 0x01
 	OServiceDiscErrAccDeleted uint8 = 0x02

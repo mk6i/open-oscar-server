@@ -1872,3 +1872,124 @@ func TestBARTService_RetrieveItem_BlankIcon(t *testing.T) {
 		})
 	}
 }
+
+func TestStoreBuddyListPicture(t *testing.T) {
+	picture := gifOfSize(t, 120, 60)
+	// paddedGIF returns picture padded with trailing bytes to size bytes.
+	paddedGIF := func(size int) []byte {
+		return append(bytes.Clone(picture), make([]byte, size-len(picture))...)
+	}
+	var pngData bytes.Buffer
+	require.NoError(t, png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 1, 1))))
+
+	tests := []struct {
+		// name is the unit test name
+		name string
+		// picture is the content of the picture file
+		picture []byte
+		// setupMocks sets the expected store calls for the picture's hash
+		setupMocks func(bm *mockBARTItemManager, hash []byte)
+		// wantErr is the expected error text
+		wantErr string
+	}{
+		{
+			name:    "bytes at limit, picture is not in the store",
+			picture: paddedGIF(65000),
+			setupMocks: func(bm *mockBARTItemManager, hash []byte) {
+				bm.EXPECT().BARTItem(matchContext(), hash).Return(nil, nil)
+				bm.EXPECT().DeleteBARTItem(matchContext(), hash).Return(state.ErrBARTItemNotFound)
+				bm.EXPECT().InsertBARTItem(matchContext(), hash, paddedGIF(65000), wire.BARTTypesBuddylistImage).Return(nil)
+			},
+		},
+		{
+			name:    "identical copy is left alone",
+			picture: picture,
+			setupMocks: func(bm *mockBARTItemManager, hash []byte) {
+				bm.EXPECT().BARTItem(matchContext(), hash).Return(picture, nil)
+			},
+		},
+		{
+			name:    "re-encoded copy is replaced",
+			picture: picture,
+			setupMocks: func(bm *mockBARTItemManager, hash []byte) {
+				bm.EXPECT().BARTItem(matchContext(), hash).Return([]byte("re-encoded"), nil)
+				bm.EXPECT().DeleteBARTItem(matchContext(), hash).Return(nil)
+				bm.EXPECT().InsertBARTItem(matchContext(), hash, picture, wire.BARTTypesBuddylistImage).Return(nil)
+			},
+		},
+		{
+			name:    "BARTItem returns an error",
+			picture: picture,
+			setupMocks: func(bm *mockBARTItemManager, hash []byte) {
+				bm.EXPECT().BARTItem(matchContext(), hash).Return(nil, assert.AnError)
+			},
+			wantErr: "BARTItem",
+		},
+		{
+			name:    "DeleteBARTItem returns an error",
+			picture: picture,
+			setupMocks: func(bm *mockBARTItemManager, hash []byte) {
+				bm.EXPECT().BARTItem(matchContext(), hash).Return(nil, nil)
+				bm.EXPECT().DeleteBARTItem(matchContext(), hash).Return(assert.AnError)
+			},
+			wantErr: "DeleteBARTItem",
+		},
+		{
+			name:    "InsertBARTItem returns an error",
+			picture: picture,
+			setupMocks: func(bm *mockBARTItemManager, hash []byte) {
+				bm.EXPECT().BARTItem(matchContext(), hash).Return(nil, nil)
+				bm.EXPECT().DeleteBARTItem(matchContext(), hash).Return(state.ErrBARTItemNotFound)
+				bm.EXPECT().InsertBARTItem(matchContext(), hash, picture, wire.BARTTypesBuddylistImage).Return(assert.AnError)
+			},
+			wantErr: "InsertBARTItem",
+		},
+		{
+			name:    "bytes over limit",
+			picture: paddedGIF(65001),
+			wantErr: "picture is 65001 bytes, the limit is 65000",
+		},
+		{
+			name:    "width over limit",
+			picture: gifOfSize(t, 121, 60),
+			wantErr: "picture is 121 pixels wide, the limit is 120",
+		},
+		{
+			name:    "PNG",
+			picture: pngData.Bytes(),
+			wantErr: "picture is not a valid GIF",
+		},
+		{
+			name:    "empty file",
+			picture: []byte{},
+			wantErr: "picture is not a valid GIF",
+		},
+		{
+			name:    "GIF with truncated image data",
+			picture: picture[:len(picture)-4],
+			wantErr: "picture is not a valid GIF",
+		},
+		{
+			name:    "GIF header followed by HTML",
+			picture: []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00<html></html>"),
+			wantErr: "picture is not a valid GIF",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			hash := md5.Sum(tc.picture)
+			bartItemManager := newMockBARTItemManager(t)
+			if tc.setupMocks != nil {
+				tc.setupMocks(bartItemManager, hash[:])
+			}
+
+			have, err := StoreBuddyListPicture(context.Background(), tc.picture, bartItemManager)
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, hash[:], have)
+		})
+	}
+}

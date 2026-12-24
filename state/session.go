@@ -988,7 +988,11 @@ func (s *Session) userInfo() wire.TLVList {
 		tlvs.Append(wire.NewTLVBE(wire.OServiceUserInfoIdleTime, uint16(s.nowFn().Sub(mostRecentIdleTime).Minutes())))
 	}
 
-	if bartIDs := s.BARTItems(); len(bartIDs) > 0 {
+	// Buddy List artwork is for the user's own client, not for their buddies.
+	bartIDs := slices.DeleteFunc(s.BARTItems(), func(id wire.BARTID) bool {
+		return id.Type >= wire.BARTTypesBuddylistBackground && id.Type <= wire.BARTTypesBuddylistSkin
+	})
+	if len(bartIDs) > 0 {
 		tlvs.Append(wire.NewTLVBE(wire.OServiceUserInfoBARTInfo, bartIDs))
 	}
 

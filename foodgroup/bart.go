@@ -22,6 +22,14 @@ import (
 // limit.
 var errImageTooBig = errors.New("image too big")
 
+// maxBuddyListPictureWidth is the width in pixels of the box at the top of the
+// AIM 5.9 Buddy List window.
+const maxBuddyListPictureWidth = 120
+
+// maxBuddyListPictureBytes leaves room in a FLAP frame for the rest of the
+// download reply.
+const maxBuddyListPictureBytes = 65000
+
 func NewBARTService(
 	logger *slog.Logger,
 	bartItemManager BARTItemManager,
@@ -368,4 +376,38 @@ func announceUserInfo(ctx context.Context, instance *state.SessionInstance, budd
 		return fmt.Errorf("BroadcastBuddyArrived: %w", err)
 	}
 	return nil
+}
+
+// StoreBuddyListPicture stores picture as the BART asset that AIM 5.9 shows at
+// the top of the Buddy List window and returns its hash. The picture must be a
+// GIF within the width and byte limits.
+func StoreBuddyListPicture(ctx context.Context, picture []byte, bartItemManager BARTItemManager) ([]byte, error) {
+	if len(picture) > maxBuddyListPictureBytes {
+		return nil, fmt.Errorf("picture is %d bytes, the limit is %d", len(picture), maxBuddyListPictureBytes)
+	}
+	g, err := gif.DecodeAll(bytes.NewReader(picture))
+	if err != nil {
+		return nil, fmt.Errorf("picture is not a valid GIF: %w", err)
+	}
+	if g.Config.Width > maxBuddyListPictureWidth {
+		return nil, fmt.Errorf("picture is %d pixels wide, the limit is %d", g.Config.Width, maxBuddyListPictureWidth)
+	}
+
+	hash := md5.Sum(picture)
+	stored, err := bartItemManager.BARTItem(ctx, hash[:])
+	if err != nil {
+		return nil, fmt.Errorf("BARTItem: %w", err)
+	}
+	if bytes.Equal(stored, picture) {
+		return hash[:], nil
+	}
+	// The store may hold a re-encoded copy under this hash, from a buddy icon
+	// upload of the same file.
+	if err := bartItemManager.DeleteBARTItem(ctx, hash[:]); err != nil && !errors.Is(err, state.ErrBARTItemNotFound) {
+		return nil, fmt.Errorf("DeleteBARTItem: %w", err)
+	}
+	if err := bartItemManager.InsertBARTItem(ctx, hash[:], picture, wire.BARTTypesBuddylistImage); err != nil {
+		return nil, fmt.Errorf("InsertBARTItem: %w", err)
+	}
+	return hash[:], nil
 }

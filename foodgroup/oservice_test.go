@@ -3007,6 +3007,64 @@ func TestOServiceService_ClientVersions(t *testing.T) {
 	assert.Equal(t, want, have)
 }
 
+func TestOServiceService_ClientVersions_BuddyListPicture(t *testing.T) {
+	svc := OServiceService{
+		cfg:    config.Config{BuddyListPicturePath: "picture.gif"},
+		logger: slog.Default(),
+	}
+
+	want := []wire.SNACMessage{
+		{
+			Frame: wire.SNACFrame{
+				FoodGroup: wire.OService,
+				SubGroup:  wire.OServiceHostVersions,
+				RequestID: 1234,
+			},
+			Body: wire.SNAC_0x01_0x18_OServiceHostVersions{
+				Versions: []uint16{5, 6, 7, 8},
+			},
+		},
+		{
+			Frame: wire.SNACFrame{
+				FoodGroup: wire.OService,
+				SubGroup:  wire.OServiceMotd,
+				RequestID: wire.ReqIDFromServer,
+			},
+			Body: wire.SNAC_0x01_0x13_OServiceMOTD{
+				MessageType: 0x0004,
+				TLVRestBlock: wire.TLVRestBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.OServiceTLVTagsMOTDMessage, "Welcome to Open OSCAR Server"),
+					},
+				},
+			},
+		},
+		{
+			Frame: wire.SNACFrame{
+				FoodGroup: wire.OService,
+				SubGroup:  wire.OServiceMotd,
+				RequestID: wire.ReqIDFromServer,
+			},
+			Body: wire.SNAC_0x01_0x13_OServiceMOTD{
+				MessageType: wire.OServiceMOTDTypeClientSettings,
+				TLVRestBlock: wire.TLVRestBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVBE(wire.OServiceTLVTagsMOTDAdBox, wire.OServiceMOTDAdBoxImage),
+					},
+				},
+			},
+		},
+	}
+
+	have := svc.ClientVersions(context.Background(), newTestInstance("me"), wire.SNACFrame{
+		RequestID: 1234,
+	}, wire.SNAC_0x01_0x17_OServiceClientVersions{
+		Versions: []uint16{5, 6, 7, 8},
+	})
+
+	assert.Equal(t, want, have)
+}
+
 // userInfoBlocks returns the user info blocks UserInfoQuery reports for instance.
 func userInfoBlocks(instance *state.SessionInstance) wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate {
 	msg := OServiceService{}.UserInfoQuery(context.Background(), instance, wire.SNACFrame{})
