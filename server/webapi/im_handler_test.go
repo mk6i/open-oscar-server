@@ -618,3 +618,90 @@ func TestMessagingHandler_SendIM_EchoesRealStates(t *testing.T) {
 		assert.Equal(t, "online", got.Sender.State)
 	})
 }
+
+func TestMessagingHandler_Warn(t *testing.T) {
+	tests := []struct {
+		name       string
+		query      string
+		answer     wire.SNACMessage
+		wantSendAs uint16
+		wantHTTP   int
+		wantBody   string
+	}{
+		{
+			name:     "NamedWarning",
+			query:    "&t=Mike+Kelly",
+			answer:   reply(wire.ICBM, wire.ICBMEvilReply, wire.SNAC_0x04_0x09_ICBMEvilReply{EvilDeltaApplied: 100, UpdatedEvilValue: 100}),
+			wantHTTP: http.StatusOK,
+			wantBody: `"warningLevel":10`,
+		},
+		{
+			name:       "AnonymousWarning",
+			query:      "&t=Mike+Kelly&anonymous=1",
+			answer:     reply(wire.ICBM, wire.ICBMEvilReply, wire.SNAC_0x04_0x09_ICBMEvilReply{EvilDeltaApplied: 30, UpdatedEvilValue: 30}),
+			wantSendAs: 1,
+			wantHTTP:   http.StatusOK,
+			wantBody:   `"warningLevel":3`,
+		},
+		{
+			name:     "TargetOfflineOrBlocked",
+			query:    "&t=Mike+Kelly",
+			answer:   snacErr(wire.ICBM, wire.ErrorCodeNotLoggedOn),
+			wantHTTP: http.StatusOK,
+			wantBody: `"statusCode":602`,
+		},
+		{
+			name:     "WarningSelf",
+			query:    "&t=testuser",
+			answer:   snacErr(wire.ICBM, wire.ErrorCodeNotSupportedByHost),
+			wantHTTP: http.StatusBadRequest,
+			wantBody: `"statusCode":400`,
+		},
+		{
+			name:     "WarningDenied",
+			query:    "&t=Mike+Kelly",
+			answer:   snacErr(wire.ICBM, wire.ErrorCodeRequestDenied),
+			wantHTTP: http.StatusForbidden,
+			wantBody: `"statusCode":403`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := newFakeConn().answering(func(req wire.SNACMessage) []wire.SNACMessage {
+				if _, ok := req.Body.(wire.SNAC_0x04_0x08_ICBMEvilRequest); ok {
+					return []wire.SNACMessage{tt.answer}
+				}
+				return nil
+			})
+			sessionMgr, session := createTestSessionManager(t, "testuser", conn)
+			handler := &MessagingHandler{Logger: slog.Default()}
+
+			req, err := http.NewRequest("GET", "/im/warn?aimsid="+session.AimSID+"&f=json"+tt.query, nil)
+			require.NoError(t, err)
+			rr := httptest.NewRecorder()
+			requireSession(sessionMgr, handler.Warn).ServeHTTP(rr, req)
+
+			assert.Equal(t, tt.wantHTTP, rr.Code)
+			assert.Contains(t, rr.Body.String(), tt.wantBody)
+
+			sent := conn.sentOf(wire.ICBM, wire.ICBMEvilRequest)
+			require.Len(t, sent, 1)
+			assert.Equal(t, tt.wantSendAs, sent[0].(wire.SNAC_0x04_0x08_ICBMEvilRequest).SendAs)
+		})
+	}
+}
+
+func TestMessagingHandler_Warn_MissingTarget(t *testing.T) {
+	conn := newFakeConn()
+	sessionMgr, session := createTestSessionManager(t, "testuser", conn)
+	handler := &MessagingHandler{Logger: slog.Default()}
+
+	req, err := http.NewRequest("GET", "/im/warn?aimsid="+session.AimSID+"&f=json", nil)
+	require.NoError(t, err)
+	rr := httptest.NewRecorder()
+	requireSession(sessionMgr, handler.Warn).ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusBadRequest, rr.Code)
+	assert.Empty(t, conn.sentOf(wire.ICBM, wire.ICBMEvilRequest))
+}

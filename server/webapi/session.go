@@ -175,6 +175,7 @@ type BuddyPresence struct {
 	IdleTime   int // minutes
 	Caps       [][16]byte
 	IconHash   []byte
+	Warning    uint16 // tenths of a percent
 }
 
 // Online reports whether the buddy is visible to the viewer.
@@ -345,6 +346,8 @@ func (s *Session) handleOServiceMessage(msg wire.SNACMessage) {
 			s.self.setRelayed(body.UserInfo[0])
 		}
 		s.handleUserInfoUpdate(msg)
+	case wire.OServiceEvilNotification:
+		s.handleEvilNotification(msg)
 	case wire.OServiceRateParamChange:
 		if body, ok := msg.Body.(wire.SNAC_0x01_0x0A_OServiceRateParamsChange); ok {
 			s.rates.announce(body.Code, body.Rate, time.Now())
@@ -390,6 +393,32 @@ func (s *Session) handleUserInfoUpdate(msg wire.SNACMessage) {
 	myInfo.StatusMsg = userStatusMsg(info)
 
 	s.PushEvent(EventTypeMyInfo, myInfo)
+}
+
+// handleEvilNotification surfaces OServiceEvilNotification, which tells a user
+// they were warned, as a warned event.
+func (s *Session) handleEvilNotification(msg wire.SNACMessage) {
+	if !s.IsSubscribedTo(EventTypeWarned) {
+		return
+	}
+
+	body, ok := msg.Body.(wire.SNAC_0x01_0x10_OServiceEvilNotification)
+	if !ok {
+		return
+	}
+
+	event := WarnedEvent{WarningLevel: warningPercent(body.NewEvil)}
+	if body.Snitcher != nil {
+		warner := state.NewIdentScreenName(body.Snitcher.ScreenName)
+		event.Source = &UserInfo{
+			AimID:     warner.String(),
+			DisplayID: body.Snitcher.ScreenName,
+			Friendly:  s.aliasFor(warner),
+			UserType:  userTypeFor(warner),
+		}
+	}
+
+	s.PushEvent(EventTypeWarned, event)
 }
 
 // handleRateLimitUpdate translates a rate limit status change — broadcast by the
@@ -674,6 +703,8 @@ func (s *Session) handleBuddyArrived(msg wire.SNACMessage) {
 		OnlineTime: presence.OnlineTime,
 		MoodIcon:   moodIconURL(s.BaseURL, presence.State, presence.Caps),
 	}
+	warning := warningPercent(presence.Warning)
+	presenceEvent.WarningLevel = &warning
 
 	// A BuddyArrived carries the buddy's current icon in TLV 0x1D whenever they
 	// have one, so an icon change (or clear, which arrives as the sentinel hash)
@@ -773,6 +804,7 @@ func buddyPresenceFrom(info wire.TLVUserInfo, isAIMViewer bool) BuddyPresence {
 		StatusMsg: userStatusMsg(info),
 		Caps:      userInfoCaps(info),
 		IconHash:  buddyIconHash(info),
+		Warning:   info.WarningLevel,
 	}
 	if tod, ok := info.Uint32BE(wire.OServiceUserInfoSignonTOD); ok {
 		p.OnlineTime = int64(tod)

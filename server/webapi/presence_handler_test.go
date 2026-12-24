@@ -1661,3 +1661,47 @@ func TestPresenceHandler_GetPresence_InvisibleUserPublishesNothing(t *testing.T)
 
 	iconRetriever.AssertNotCalled(t, "BuddyIconMetadata", mock.Anything, mock.Anything)
 }
+
+func TestPresenceHandler_GetPresence_PublishesWarningLevel(t *testing.T) {
+	warned := onlineUserInfo("warned", 0)
+	warned.WarningLevel = 100
+
+	conn := newFakeConn().answering(locateReplies(map[string]wire.SNAC_0x02_0x06_LocateUserInfoReply{
+		"warned": warned,
+	}))
+	sessionMgr, sess := createTestSessionManager(t, "testuser", conn)
+
+	iconRetriever := newMockBuddyIconRetriever(t)
+	iconRetriever.EXPECT().BuddyIconMetadata(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+
+	handler := &PresenceHandler{
+		SessionManager: sessionMgr,
+		IconSource:     BuddyIconSource{IconRetriever: iconRetriever, Logger: slog.Default()},
+		Logger:         slog.Default(),
+	}
+
+	rr := getPresence(t, handler, sess, "&t=warned,offline")
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	var got struct {
+		Response struct {
+			Data struct {
+				Users []struct {
+					AimID        string `json:"aimId"`
+					WarningLevel *int   `json:"warningLevel"`
+				} `json:"users"`
+			} `json:"data"`
+		} `json:"response"`
+	}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
+	require.Len(t, got.Response.Data.Users, 2)
+
+	byName := map[string]*int{}
+	for _, u := range got.Response.Data.Users {
+		byName[u.AimID] = u.WarningLevel
+	}
+	if assert.NotNil(t, byName["warned"]) {
+		assert.Equal(t, 10, *byName["warned"])
+	}
+	assert.Nil(t, byName["offline"])
+}

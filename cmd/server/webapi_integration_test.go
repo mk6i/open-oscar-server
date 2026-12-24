@@ -281,7 +281,7 @@ func TestWebAPI_OSCARIntegration(t *testing.T) {
 	}
 
 	baseURL := "http://" + webAPIAddr
-	const events = "myInfo,buddylist,presence,im,sentIM,typing"
+	const events = "myInfo,buddylist,presence,im,sentIM,typing,warned"
 	const password = "0x2408105c23001130"
 
 	// a web user signs on and adds a TOC user to their buddy list
@@ -321,6 +321,18 @@ func TestWebAPI_OSCARIntegration(t *testing.T) {
 	alice.expect("typing", func(data json.RawMessage) bool {
 		return field(data, "aimId") == "bob" && field(data, "typingStatus") == "typing"
 	})
+
+	// warnings in both directions, each allowed by the IM just received
+	status, data = alice.session("/im/warn", url.Values{"t": {"bob"}})
+	assert.Equal(t, http.StatusOK, status)
+	assert.JSONEq(t, `{"warningLevel":10}`, string(data))
+	bob.expect(`^EVILED:10:alice$`)
+	alice.expect("presence", func(data json.RawMessage) bool {
+		return field(data, "aimId") == "bob" && strings.Contains(string(data), `"warningLevel":10`)
+	})
+	bob.send("toc_evil alice anon")
+	warned := alice.expect("warned", func(json.RawMessage) bool { return true })
+	assert.JSONEq(t, `{"warningLevel":3}`, string(warned))
 
 	// a message to an offline user who can't receive offline messages fails
 	status, _ = alice.session("/im/sendIM", url.Values{"t": {"nobody"}, "message": {"hello"}})
