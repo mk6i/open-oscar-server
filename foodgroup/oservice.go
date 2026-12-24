@@ -754,6 +754,17 @@ func (s OServiceService) ServiceRequest(ctx context.Context, service uint16, ins
 		}
 	}
 
+	tlvs := wire.TLVList{
+		wire.NewTLVBE(wire.OServiceTLVTagsGroupID, inBody.FoodGroup),
+		wire.NewTLVBE(wire.OServiceTLVTagsReconnectHere, host),
+		wire.NewTLVBE(wire.OServiceTLVTagsLoginCookie, cookie),
+		wire.NewTLVBE(wire.OServiceTLVTagsSSLState, stateCode),
+	}
+	// a linked account signs on with this response, not a login response
+	if bits := s.cfg.DisabledAIMFeatureBits(); inBody.FoodGroup == wire.OService && bits != 0 {
+		tlvs.Append(wire.NewTLVBE(wire.OServiceTLVTagsClientUIBits, bits))
+	}
+
 	return wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.OService,
@@ -762,12 +773,7 @@ func (s OServiceService) ServiceRequest(ctx context.Context, service uint16, ins
 		},
 		Body: wire.SNAC_0x01_0x05_OServiceServiceResponse{
 			TLVRestBlock: wire.TLVRestBlock{
-				TLVList: wire.TLVList{
-					wire.NewTLVBE(wire.OServiceTLVTagsGroupID, inBody.FoodGroup),
-					wire.NewTLVBE(wire.OServiceTLVTagsReconnectHere, host),
-					wire.NewTLVBE(wire.OServiceTLVTagsLoginCookie, cookie),
-					wire.NewTLVBE(wire.OServiceTLVTagsSSLState, stateCode),
-				},
+				TLVList: tlvs,
 			},
 		},
 	}, nil

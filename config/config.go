@@ -11,6 +11,8 @@ import (
 
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
+
+	"github.com/mk6i/open-oscar-server/wire"
 )
 
 var (
@@ -210,6 +212,8 @@ type Config struct {
 	SystemMsgScreenName    string `envconfig:"SYSTEM_MSG_SCREEN_NAME" required:"false" basic:"" ssl:"" description:"Screen name that server notifications, such as the multiple sign-in and offline message notices, are sent from. Defaults to 'OOS System Msg' when blank."`
 	LogLevel               string `envconfig:"LOG_LEVEL" required:"true" basic:"info" ssl:"info" description:"Set logging granularity. Possible values: 'trace', 'debug', 'info', 'warn', 'error'."`
 	ICBMLegacyCharset      string `envconfig:"ICBM_LEGACY_CHARSET" required:"false" default:"Windows1251" basic:"Windows1251" ssl:"Windows1251" description:"Fallback character set used to transcode IMs between Unicode-capable and legacy clients. Possible values: Windows1250 (central european: polish, czech, hungarian), Windows1251 (russian), Windows1252 (western european: english, french, german), Windows1253 (greek), Windows1254 (turkish), Windows1255 (hebrew), Windows1256 (arabic), Windows1257 (baltic: lithuanian, latvian, estonian), Windows1258 (vietnamese), KOI8R (russian), KOI8U (ukrainian)."`
+
+	DisabledAIMFeatures []string `envconfig:"DISABLED_AIM_FEATURES" required:"false" default:"confirm_account,web_alerts" basic:"confirm_account,web_alerts" ssl:"confirm_account,web_alerts" description:"Comma-separated list of menu items to remove from AIM 5.9. Possible values: confirm_account (Confirm Account, also stops flagging accounts as unconfirmed), web_alerts (Manage Web Alerts), update_email (Update E-mail Address), none. Users may need to sign off and on again to see a change."`
 
 	// Rendezvous relay configuration
 	RelayEnabled        bool     `envconfig:"RELAY_ENABLED" required:"false" default:"false" basic:"false" ssl:"false" description:"Enable the rendezvous relay, which carries Direct IM and file transfers through the server so clients need no port forwarding. When enabled, the server listens on RELAY_LISTENERS."`
@@ -578,7 +582,33 @@ func (c *Config) ParseICBMLegacyCharset() (encoding.Encoding, error) {
 	return cm, nil
 }
 
+// aimFeatureBits maps lower-cased DISABLED_AIM_FEATURES values to the bits that
+// hide them.
+var aimFeatureBits = map[string]uint32{
+	"":                0,
+	"none":            0,
+	"confirm_account": wire.OServiceClientUIHideConfirmAccount,
+	"web_alerts":      wire.OServiceClientUIHideWebAlerts,
+	"update_email":    wire.OServiceClientUIHideUpdateEmail,
+}
+
+// DisabledAIMFeatureBits returns the bits that hide the features named by
+// DISABLED_AIM_FEATURES. Validate rejects unknown names.
+func (c *Config) DisabledAIMFeatureBits() uint32 {
+	var bits uint32
+	for _, name := range c.DisabledAIMFeatures {
+		bits |= aimFeatureBits[strings.ToLower(strings.TrimSpace(name))]
+	}
+	return bits
+}
+
 func (c *Config) Validate() error {
+	for _, name := range c.DisabledAIMFeatures {
+		if _, ok := aimFeatureBits[strings.ToLower(strings.TrimSpace(name))]; !ok {
+			return fmt.Errorf("unsupported DISABLED_AIM_FEATURES entry %q. Possible values: confirm_account, web_alerts, update_email, none", name)
+		}
+	}
+
 	if c.RelayEnabled {
 		if len(c.RelayListeners) == 0 {
 			return errors.New("RELAY_ENABLED needs RELAY_LISTENERS")

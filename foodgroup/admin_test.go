@@ -16,6 +16,12 @@ import (
 )
 
 func TestAdminService_ConfirmRequest(t *testing.T) {
+	// isConfirmed returns whether the user info lacks the unconfirmed flag
+	isConfirmed := func(userInfo wire.TLVUserInfo) bool {
+		flags, ok := userInfo.Uint16BE(wire.OServiceUserInfoUserFlags)
+		return ok && flags&wire.OServiceUserFlagUnconfirmed == 0
+	}
+
 	cases := []struct {
 		// name is the unit test name
 		name string
@@ -34,8 +40,12 @@ func TestAdminService_ConfirmRequest(t *testing.T) {
 		expectErr error
 	}{
 		{
-			name:     "unconfirmed account sends confirmation request",
-			instance: newTestInstance("chattingchuck"),
+			name: "unconfirmed account sends confirmation request",
+			instance: func() *state.SessionInstance {
+				instance := newTestInstance("chattingchuck", sessOptUserInfoFlag(wire.OServiceUserFlagUnconfirmed))
+				instance.Session().AddInstance().SetUserInfoFlag(wire.OServiceUserFlagUnconfirmed)
+				return instance
+			}(),
 			inputSNAC: wire.SNACMessage{
 				Frame: wire.SNACFrame{
 					FoodGroup: wire.Admin,
@@ -51,7 +61,7 @@ func TestAdminService_ConfirmRequest(t *testing.T) {
 					RequestID: 1234,
 				},
 				Body: wire.SNAC_0x07_0x07_AdminConfirmReply{
-					Status: wire.AdminAcctConfirmStatusEmailSent,
+					Status: wire.AdminAcctConfirmStatusAlreadyConfirmed,
 				},
 			},
 			mockParams: mockParams{
@@ -88,6 +98,18 @@ func TestAdminService_ConfirmRequest(t *testing.T) {
 						},
 					},
 				},
+				messageRelayerParams: messageRelayerParams{
+					relayToSelfParams: relayToSelfParams{
+						{
+							screenName: state.NewIdentScreenName("chattingchuck"),
+							message:    wire.SNACMessage{Frame: wire.SNACFrame{FoodGroup: wire.OService, SubGroup: wire.OServiceUserInfoUpdate, RequestID: wire.ReqIDFromServer}},
+						},
+						{
+							screenName: state.NewIdentScreenName("chattingchuck"),
+							message:    wire.SNACMessage{Frame: wire.SNACFrame{FoodGroup: wire.OService, SubGroup: wire.OServiceUserInfoUpdate, RequestID: wire.ReqIDFromServer}},
+						},
+					},
+				},
 			},
 		},
 		{
@@ -113,16 +135,6 @@ func TestAdminService_ConfirmRequest(t *testing.T) {
 			},
 			mockParams: mockParams{
 				accountManagerParams: accountManagerParams{
-					accountManagerEmailAddressParams: accountManagerEmailAddressParams{
-						{
-
-							screenName: state.NewIdentScreenName("chattingchuck"),
-							emailAddress: &mail.Address{
-								Address: "chuck@aol.com",
-							},
-							err: nil,
-						},
-					},
 					accountManagerConfirmStatusParams: accountManagerConfirmStatusParams{
 						{
 							screenName:    state.NewIdentScreenName("chattingchuck"),
@@ -151,7 +163,7 @@ func TestAdminService_ConfirmRequest(t *testing.T) {
 					RequestID: 1234,
 				},
 				Body: wire.SNAC_0x07_0x07_AdminConfirmReply{
-					Status: wire.AdminAcctConfirmStatusServerError,
+					Status: wire.AdminAcctConfirmStatusNoEmailAddress,
 				},
 			},
 			mockParams: mockParams{
@@ -162,6 +174,13 @@ func TestAdminService_ConfirmRequest(t *testing.T) {
 							screenName:   state.NewIdentScreenName("chattingchuck"),
 							emailAddress: nil,
 							err:          state.ErrNoEmailAddress,
+						},
+					},
+					accountManagerConfirmStatusParams: accountManagerConfirmStatusParams{
+						{
+							screenName:    state.NewIdentScreenName("chattingchuck"),
+							confirmStatus: false,
+							err:           nil,
 						},
 					},
 				},
@@ -192,8 +211,16 @@ func TestAdminService_ConfirmRequest(t *testing.T) {
 			}
 			for _, params := range tc.mockParams.broadcastBuddyArrivedParams {
 				buddyBroadcaster.EXPECT().
-					BroadcastBuddyArrived(mock.Anything, tc.instance.IdentScreenName(), tc.instance.Session().TLVUserInfo()).
+					BroadcastBuddyArrived(mock.Anything, tc.instance.IdentScreenName(), mock.MatchedBy(isConfirmed)).
 					Return(params.err)
+			}
+			for _, params := range tc.mockParams.relayToSelfParams {
+				messageRelayer.EXPECT().
+					RelayToSelf(mock.Anything, matchSession(params.screenName), mock.MatchedBy(func(msg wire.SNACMessage) bool {
+						body, ok := msg.Body.(wire.SNAC_0x01_0x0F_OServiceUserInfoUpdate)
+						return ok && msg.Frame == params.message.Frame && isConfirmed(body.UserInfo[0])
+					})).
+					Once()
 			}
 			svc := AdminService{
 				messageRelayer:   messageRelayer,

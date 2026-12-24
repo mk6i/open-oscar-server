@@ -53,13 +53,6 @@ func (s AdminService) ConfirmRequest(ctx context.Context, instance *state.Sessio
 		}
 	}
 
-	_, err := s.accountManager.EmailAddress(ctx, instance.IdentScreenName())
-	if errors.Is(err, state.ErrNoEmailAddress) {
-		return getAdminConfirmReply(wire.AdminAcctConfirmStatusServerError), nil
-	} else if err != nil {
-		return wire.SNACMessage{}, err
-	}
-
 	accountConfirmed, err := s.accountManager.ConfirmStatus(ctx, instance.IdentScreenName())
 	if err != nil {
 		return wire.SNACMessage{}, err
@@ -67,14 +60,25 @@ func (s AdminService) ConfirmRequest(ctx context.Context, instance *state.Sessio
 	if accountConfirmed {
 		return getAdminConfirmReply(wire.AdminAcctConfirmStatusAlreadyConfirmed), nil
 	}
+
+	_, err = s.accountManager.EmailAddress(ctx, instance.IdentScreenName())
+	if errors.Is(err, state.ErrNoEmailAddress) {
+		return getAdminConfirmReply(wire.AdminAcctConfirmStatusNoEmailAddress), nil
+	} else if err != nil {
+		return wire.SNACMessage{}, err
+	}
+
 	if err := s.accountManager.UpdateConfirmStatus(ctx, instance.IdentScreenName(), true); err != nil {
 		return wire.SNACMessage{}, err
 	}
-	instance.ClearUserInfoFlag(wire.OServiceUserFlagUnconfirmed)
-	if err := s.buddyBroadcaster.BroadcastBuddyArrived(ctx, instance.IdentScreenName(), instance.Session().TLVUserInfo()); err != nil {
+	for _, inst := range instance.Session().Instances() {
+		inst.ClearUserInfoFlag(wire.OServiceUserFlagUnconfirmed)
+	}
+	if err := announceUserInfo(ctx, instance, s.buddyBroadcaster, s.messageRelayer); err != nil {
 		return wire.SNACMessage{}, err
 	}
-	return getAdminConfirmReply(wire.AdminAcctConfirmStatusEmailSent), nil
+	// AdminAcctConfirmStatusEmailSent would tell the user to expect an email
+	return getAdminConfirmReply(wire.AdminAcctConfirmStatusAlreadyConfirmed), nil
 }
 
 // InfoQuery returns the requested information about the account
