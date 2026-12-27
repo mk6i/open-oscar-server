@@ -2997,18 +2997,30 @@ func TestOServiceService_ClientVersions(t *testing.T) {
 		name string
 		// cfg is the app configuration
 		cfg config.Config
+		// clientID is the client identity sent at login
+		clientID string
 		// expectOutput is the list of SNACs sent from the server to the client
 		expectOutput []wire.SNACMessage
 	}{
 		{
 			name:         "DisableAIMToday is false, MOTD only",
+			clientID:     "AOL Instant Messenger, version 5.9.3702/WIN32",
 			expectOutput: want,
 		},
 		{
-			name: "DisableAIMToday is true, client settings follow the MOTD",
+			name: "DisableAIMToday is true, client is not AIM, MOTD only",
 			cfg: config.Config{
 				DisableAIMToday: true,
 			},
+			clientID:     "ICQBasic",
+			expectOutput: want,
+		},
+		{
+			name: "DisableAIMToday is true, client is AIM, client settings follow the MOTD",
+			cfg: config.Config{
+				DisableAIMToday: true,
+			},
+			clientID: "AOL Instant Messenger, version 5.9.3702/WIN32",
 			expectOutput: append(want, wire.SNACMessage{
 				Frame: wire.SNACFrame{
 					FoodGroup: wire.OService,
@@ -3034,7 +3046,7 @@ func TestOServiceService_ClientVersions(t *testing.T) {
 				logger: slog.Default(),
 			}
 
-			instance := newTestInstance("me")
+			instance := newTestInstance("me", sessClientID(tc.clientID))
 			have := svc.ClientVersions(context.Background(), instance, wire.SNACFrame{
 				RequestID: 1234,
 			}, wire.SNAC_0x01_0x17_OServiceClientVersions{
