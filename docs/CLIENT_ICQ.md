@@ -134,6 +134,47 @@ ICQ_LEGACY_VERSIONS=5
 ICQ_LEGACY_DIRECT_CONNECTIONS=5
 ```
 
+### Lists for Legacy Clients
+
+ICQ clients up to 99a can load external programs (games, phones), servers, tips,
+random chat groups and announcements from the server. The lists are empty until you add entries
+with the management API:
+
+```shell
+curl -d '{"program":{"name":"Chess","kind":2,"executable":"chess.exe","command":"%i","home_page":"http://www.example.com/"}}' \
+  http://localhost:8080/icq/catalog/programs
+curl -d '{"text":"Press F1 for help."}' http://localhost:8080/icq/catalog/tips
+curl -d '{"text":"The server moves on Sunday.","link":"http://www.example.com/","link_name":"Read more"}' \
+  http://localhost:8080/icq/catalog/announcements
+curl http://localhost:8080/icq/catalog/programs
+curl -X DELETE http://localhost:8080/icq/catalog/programs/24
+```
+
+Clients load new entries when the program is started, if their option to receive
+updates automatically is on. See `api.yml` for the fields of each list.
+
+### Usage Statistics
+
+Legacy clients report once a day how many messages, files, chats and other events
+the user sent and received. Set `ICQ_LEGACY_USAGE_STATISTICS=true` to store the
+reports with the UIN for up to a year. Reports of users who refused to take part
+in the anonymous survey of their client are not stored. ICQ 99b and 2000a have no
+such question, so all their reports are. ICQ 1.02 sends none.
+
+```shell
+curl http://localhost:8080/icq/usage          # totals by day
+curl http://localhost:8080/icq/usage/100001   # reports of one user
+curl -X DELETE http://localhost:8080/icq/usage
+```
+
+### Future Users
+
+When a search by email finds nobody, a client can ask to be told as soon as the
+person registers, and to be added to that person's contact list. The server keeps
+these requests for up to a year. It delivers the notices only to legacy clients.
+The clients can also ask the server to email an invitation. The server sends no
+email, although the client reports success.
+
 ### Docker
 
 If running via Docker, ensure UDP port 4000 is mapped in `docker-compose.yaml`:

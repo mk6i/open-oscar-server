@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/text/encoding"
+
+	"github.com/mk6i/open-oscar-server/state"
 )
 
 const (
@@ -51,6 +53,9 @@ var v3LoginWords = [11]uint16{
 var v3ProfileLimits = profileLimits{
 	nickname: 20, name: 20, email: 60, city: 50, state: 3, phone: 20, homepage: 100, about: 255,
 }
+
+// v3CatalogClient describes the catalogs of V3 clients.
+var v3CatalogClient = catalogClient{maxProgramKind: state.ICQProgramServerPlain, deletes: true}
 
 // V3Handler handles packets of ICQ 98a clients. The ICQ Groupware client has the
 // same version number and its own GroupwareHandler.
@@ -180,6 +185,14 @@ func (h *V3Handler) command(command uint16) func(*LegacySession, *v3Packet) erro
 		return h.handleReverseConnect
 	case ICQLegacyCmdReconnectFail:
 		return h.handleReverseConnectFailed
+	case ICQLegacyCmdGetServers, ICQLegacyCmdGetPrograms, ICQLegacyCmdGetTips, ICQLegacyCmdGetChatGroups:
+		return h.handleCatalogReq
+	case ICQLegacyCmdWatchSignup, ICQLegacyCmdAddMeAtSignup:
+		return h.handleSignupWatchReq
+	case ICQLegacyCmdGetAnnounce:
+		return h.handleAnnouncementsReq
+	case ICQLegacyCmdUsageReport:
+		return h.handleUsageReport
 	case ICQLegacyCmdRandomFind:
 		return h.handleRandomFind
 	}
@@ -308,6 +321,7 @@ type v3Login struct {
 	status     uint32
 	peerVer    uint16
 	peerSubver uint16
+	survey     uint32 // answers to a survey during the installation
 }
 
 // parseV3Login reads a login request.
@@ -318,7 +332,10 @@ func parseV3Login(data []byte) (login *v3Login, ok bool) {
 	r.uint16() // operating system
 	login.localIP, login.mode, login.status = r.uint32(), r.uint8(), r.uint32()
 	login.peerVer, login.peerSubver = r.uint16(), r.uint16()
-	return login, !r.failed
+	ok = !r.failed
+	r.uint32() // address of a SOCKS proxy
+	login.survey = r.uint32()
+	return login, ok
 }
 
 // login checks a login request (0x03E8) and creates its session. When the login
@@ -361,6 +378,7 @@ func (h *V3Handler) login(ctx context.Context, addr *net.UDPAddr, pkt *v3Packet)
 		return nil, nil, refusal
 	}
 	session.markSeen(pkt.SeqNum)
+	session.setSurvey(login.survey)
 	session.SetDirectConnectionInfo(login.port, login.localIP, login.peerVer, login.mode)
 	session.mu.Lock()
 	session.DCSubversion, session.ClientBuild = login.peerSubver, uint32(login.build)
@@ -372,7 +390,9 @@ func (h *V3Handler) login(ctx context.Context, addr *net.UDPAddr, pkt *v3Packet)
 // client with an invisible list they are told when that list has arrived.
 func (h *V3Handler) completeLogin(session *LegacySession, login *v3Login, requestID uint16) error {
 	body := append([]byte(nil), ipv4Bytes(session.Addr.IP)...)
-	for _, word := range v3LoginWords {
+	words := v3LoginWords
+	h.setNewestCatalogIDs(&words, v3CatalogClient)
+	for _, word := range words {
 		body = binary.LittleEndian.AppendUint16(body, word)
 	}
 	if err := h.reply(session, requestID, ICQLegacySrvHello, body); err != nil {
@@ -891,4 +911,48 @@ func (h *V3Handler) sendPeerRequestFailed(session *LegacySession, fromUIN uint32
 // record of zeros, which means that nobody was found.
 func (h *V3Handler) handleRandomFind(session *LegacySession, pkt *v3Packet) error {
 	return h.reply(session, pkt.RequestID, ICQLegacySrvRandomFound, v3UserOnlineBody(0, 0, v3PeerAddress{}))
+}
+
+// handleCatalogReq sends the record after the version of the client from the
+// server list (0x04BA), the external programs (0x04C4), the tips (0x04CE)
+// or the random chat groups (0x0640).
+// The client asks again after each record.
+func (h *V3Handler) handleCatalogReq(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	if pkt.Command == ICQLegacyCmdGetChatGroups {
+		r.uint16() // kind of the list
+	}
+	body := h.nextCatalogPacket(pkt.Command, r.uint32(), v3CatalogClient, h.charset)
+	if r.failed || body == nil {
+		return nil
+	}
+	return h.send(session, ICQLegacySrvCatalog, body)
+}
+
+// handleUsageReport stores the usage report of the client (0x0532).
+func (h *V3Handler) handleUsageReport(session *LegacySession, pkt *v3Packet) error {
+	h.saveUsageReport(session, pkt.Data)
+	return nil
+}
+
+// handleSignupWatchReq stores a request about a person who is not registered yet
+// (0x0474, 0x047E).
+func (h *V3Handler) handleSignupWatchReq(session *LegacySession, pkt *v3Packet) error {
+	h.handleSignupWatch(session, pkt.Command, pkt.Data)
+	return nil
+}
+
+// handleAnnouncementsReq sends the announcement after the last one of the client
+// (0x04F6). The client asks again after each one.
+func (h *V3Handler) handleAnnouncementsReq(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	last := r.uint32()
+	if r.failed {
+		return nil
+	}
+	records := h.announcementsAfter(last)
+	if len(records) == 0 {
+		return nil
+	}
+	return h.send(session, ICQLegacySrvAnnouncement, announcementBody98a(records[0], h.charset))
 }

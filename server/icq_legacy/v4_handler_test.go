@@ -29,11 +29,13 @@ type v4Env struct {
 	service  *mockLegacyService
 	sessions *LegacySessionManager
 	sent     map[string][]string
+	catalog  testCatalog
 }
 
 func newV4Env(t *testing.T) *v4Env {
 	sender := newMockPacketSender(t)
 	e := &v4Env{t: t, service: newMockLegacyService(t), sent: map[string][]string{}}
+	expectCatalog(e.service, &e.catalog)
 	e.sessions = NewLegacySessionManager(newTestLegacySessionManager().sessionMgr,
 		config.ICQLegacyConfig{DirectConnections: []int{4}}, slog.Default())
 	record := func(addr *net.UDPAddr, packet []byte) {

@@ -38,11 +38,13 @@ type v3Env struct {
 	service   *mockLegacyService
 	sessions  *LegacySessionManager
 	sent      map[string][]string
+	catalog   testCatalog
 }
 
 func newV3Env(t *testing.T, groupware bool) *v3Env {
 	sender := newMockPacketSender(t)
 	e := &v3Env{t: t, groupware: groupware, service: newMockLegacyService(t), sent: map[string][]string{}}
+	expectCatalog(e.service, &e.catalog)
 	e.sessions = NewLegacySessionManager(newTestLegacySessionManager().sessionMgr,
 		config.ICQLegacyConfig{DirectConnections: []int{3}}, slog.Default())
 	record := func(addr *net.UDPAddr, packet []byte) {

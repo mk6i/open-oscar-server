@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/text/encoding"
+
+	"github.com/mk6i/open-oscar-server/state"
 )
 
 const (
@@ -60,6 +62,9 @@ var v4LoginWords = [11]uint16{
 var v4ProfileLimits = profileLimits{
 	nickname: 20, name: 20, email: 60, city: 50, state: 3, phone: 20, homepage: 100, about: 255,
 }
+
+// v4CatalogClient describes the catalogs of V4 clients for Windows 95 and NT.
+var v4CatalogClient = catalogClient{maxProgramKind: state.ICQProgramServerPlain, deletes: true, hasPrograms: true}
 
 // V4Handler handles packets of ICQ 98a clients from release 1.07 on and of the
 // client for Windows CE.
@@ -186,6 +191,14 @@ func (h *V4Handler) command(command uint16) func(*LegacySession, *v4Packet) erro
 		return h.handleReverseConnect
 	case ICQLegacyCmdReconnectFail:
 		return h.handleReverseConnectFailed
+	case ICQLegacyCmdGetServers, ICQLegacyCmdGetPrograms, ICQLegacyCmdGetTips, ICQLegacyCmdGetChatGroups:
+		return h.handleCatalogReq
+	case ICQLegacyCmdWatchSignup, ICQLegacyCmdAddMeAtSignup:
+		return h.handleSignupWatchReq
+	case ICQLegacyCmdGetAnnounce:
+		return h.handleAnnouncementsReq
+	case ICQLegacyCmdUsageReport:
+		return h.handleUsageReport
 	case ICQLegacyCmdRandomFind:
 		return h.handleRandomFind
 	}
@@ -314,6 +327,7 @@ type v4Login struct {
 	status     uint32
 	peerVer    uint16
 	peerSubver uint16
+	survey     uint32 // answers to a survey during the installation
 }
 
 // parseV4Login reads a login request.
@@ -324,7 +338,10 @@ func parseV4Login(data []byte) (login *v4Login, ok bool) {
 	r.uint16() // operating system
 	login.localIP, login.mode, login.status = r.uint32(), r.uint8(), r.uint32()
 	login.peerVer, login.peerSubver = r.uint16(), r.uint16()
-	return login, !r.failed
+	ok = !r.failed
+	r.uint32() // address of a SOCKS proxy
+	login.survey = r.uint32()
+	return login, ok
 }
 
 // login checks a login request (0x03E8) and creates its session. When the login
@@ -367,6 +384,7 @@ func (h *V4Handler) login(ctx context.Context, addr *net.UDPAddr, pkt *v4Packet)
 		return nil, nil, refusal
 	}
 	session.markSeen(pkt.SeqNum)
+	session.setSurvey(login.survey)
 	if login.build == v4BuildCE {
 		login.peerVer = 0
 	}
@@ -381,7 +399,11 @@ func (h *V4Handler) login(ctx context.Context, addr *net.UDPAddr, pkt *v4Packet)
 // client with an invisible list they are told when that list has arrived.
 func (h *V4Handler) completeLogin(session *LegacySession, login *v4Login, requestID uint16) error {
 	body := append([]byte(nil), ipv4Bytes(session.Addr.IP)...)
-	for _, word := range v4LoginWords {
+	words := v4LoginWords
+	if !v4ClientOf(session).windowsCE {
+		h.setNewestCatalogIDs(&words, v4CatalogClient)
+	}
+	for _, word := range words {
 		body = binary.LittleEndian.AppendUint16(body, word)
 	}
 	if err := h.reply(session, requestID, ICQLegacySrvHello, body); err != nil {
@@ -900,4 +922,51 @@ func (h *V4Handler) sendPeerRequestFailed(session *LegacySession, fromUIN uint32
 // record of zeros, which means that nobody was found.
 func (h *V4Handler) handleRandomFind(session *LegacySession, pkt *v4Packet) error {
 	return h.reply(session, pkt.RequestID, ICQLegacySrvRandomFound, v4UserOnlineBody(0, 0, v4PeerAddress{}))
+}
+
+// handleCatalogReq sends the record after the version of the client from the
+// server list (0x04BA), the external programs (0x04C4), the tips (0x04CE)
+// or the random chat groups (0x0640).
+// The client asks again after each record.
+func (h *V4Handler) handleCatalogReq(session *LegacySession, pkt *v4Packet) error {
+	if v4ClientOf(session).windowsCE {
+		return nil
+	}
+	r := bodyReader{data: pkt.Data}
+	if pkt.Command == ICQLegacyCmdGetChatGroups {
+		r.uint16() // kind of the list
+	}
+	body := h.nextCatalogPacket(pkt.Command, r.uint32(), v4CatalogClient, h.charset)
+	if r.failed || body == nil {
+		return nil
+	}
+	return h.send(session, ICQLegacySrvCatalog, body)
+}
+
+// handleUsageReport stores the usage report of the client (0x0532).
+func (h *V4Handler) handleUsageReport(session *LegacySession, pkt *v4Packet) error {
+	h.saveUsageReport(session, pkt.Data)
+	return nil
+}
+
+// handleSignupWatchReq stores a request about a person who is not registered yet
+// (0x0474, 0x047E).
+func (h *V4Handler) handleSignupWatchReq(session *LegacySession, pkt *v4Packet) error {
+	h.handleSignupWatch(session, pkt.Command, pkt.Data)
+	return nil
+}
+
+// handleAnnouncementsReq sends the announcement after the last one of the client
+// (0x04F6). The client asks again after each one.
+func (h *V4Handler) handleAnnouncementsReq(session *LegacySession, pkt *v4Packet) error {
+	r := bodyReader{data: pkt.Data}
+	last := r.uint32()
+	if r.failed || v4ClientOf(session).windowsCE {
+		return nil
+	}
+	records := h.announcementsAfter(last)
+	if len(records) == 0 {
+		return nil
+	}
+	return h.send(session, ICQLegacySrvAnnouncement, announcementBody98a(records[0], h.charset))
 }

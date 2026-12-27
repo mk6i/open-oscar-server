@@ -27,6 +27,28 @@ func encodeLegacyText(charset encoding.Encoding, text string) string {
 	return sb.String()
 }
 
+// encodeLegacyField converts UTF-8 text to the code page of legacy clients for a
+// field of a message. A character encoded as the separator of the fields is
+// replaced: the Cyrillic letter yu by its transliteration, others by '?'.
+func encodeLegacyField(charset encoding.Encoding, text string) string {
+	if !utf8.ValidString(text) {
+		return strings.ReplaceAll(text, fieldSeparator, "?")
+	}
+	var sb strings.Builder
+	for _, r := range text {
+		encoded := encodeLegacyText(charset, string(r))
+		switch {
+		case encoded != fieldSeparator:
+			sb.WriteString(encoded)
+		case r == 'ю':
+			sb.WriteString("yu")
+		default:
+			sb.WriteByte('?')
+		}
+	}
+	return sb.String()
+}
+
 // decodeLegacyText converts text in the code page of legacy clients to UTF-8.
 func decodeLegacyText(charset encoding.Encoding, text string) string {
 	if isASCII(text) {

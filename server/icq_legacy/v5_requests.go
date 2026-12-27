@@ -82,13 +82,14 @@ var v5StoreReplies = map[uint16]uint16{
 	v5ReqSetHome: 0x0064, v5ReqSetWork: 0x006E, v5ReqSetMore: 0x0078, v5ReqSetAbout: 0x0082,
 	v5ReqSetInterests: 0x008C, v5ReqSetAffiliations: 0x0096, v5ReqSetPermissions: 0x00A0,
 	v5ReqSetPassword: 0x00AA, v5ReqUnregister: 0x00B4, v5ReqSetHomepage: 0x00BE,
+	v5ReqAddMeAtSignup: 0x0258, v5ReqWatchSignup: 0x0262, v5ReqInvitation: 0x0352,
 }
 
 // v5RefusedReplies are the replies to the requests for services that this server
 // does not offer. They are always refused.
 var v5RefusedReplies = map[uint16]uint16{
-	v5ReqListUpdate: 0x01F4, v5ReqAddMeAtSignup: 0x0258, v5ReqWatchSignup: 0x0262, v5ReqPluginStatus: 0x026C,
-	v5ReqInvitation: 0x0352, v5ReqMailAddresses: 0x035C, v5ReqRandomFind: 0x0366, v5ReqListDetails: 0x03BC,
+	v5ReqPluginStatus:  0x026C,
+	v5ReqMailAddresses: 0x035C, v5ReqRandomFind: 0x0366, v5ReqListDetails: 0x03BC,
 	v5ReqListSearch: 0x03D6, v5ReqListByNumber: 0x03D6, v5ReqListSearchAny: 0x03D6, v5ReqOtherProgram: 0x1392,
 }
 
@@ -227,9 +228,19 @@ func (h *V5Handler) handleRequest(session *LegacySession, pkt *v5Packet) error {
 		return h.handleSearch(session, req, v5ReplyFound, v5ReplyLastFound)
 	case v5ReqWhitePages, v5ReqWhitePagesAny:
 		return h.handleSearch(session, req, v5ReplyWhiteFound, v5ReplyWhiteLast)
-	case v5ReqUsageStatistics, v5ReqWebSearchUsed, v5ReqRandomSet, v5ReqServiceMessages,
+	case v5ReqUsageStatistics:
+		// The 99a client also reports for users who refused to take part in the
+		// survey. Later clients have no such question.
+		if !req.is99a || session.survey() != 0 {
+			h.saveUsageReport(session, req.body.data)
+		}
+		return nil
+	case v5ReqWebSearchUsed, v5ReqRandomSet, v5ReqServiceMessages,
 		v5ReqServiceOpened, v5ReqServiceAdded, v5ReqServiceDeleted:
 		return nil
+	}
+	if req.number == v5ReqListUpdate {
+		return h.handleListUpdate(session, req)
 	}
 	if number, ok := v5StoreReplies[req.number]; ok {
 		return h.handleStore(session, req, number)
@@ -262,6 +273,13 @@ func (h *V5Handler) handleStore(session *LegacySession, req *v5Request, number u
 				return errMalformedRequest
 			}
 			return h.storePermissions(session.UIN, authRequired, webAware)
+		case v5ReqInvitation:
+			// The server sends no email. The wizard of the client stops after a
+			// refusal and never adds the person to its list.
+			h.logger.Info("invitation by email is not sent", "uin", session.UIN)
+			return nil
+		case v5ReqAddMeAtSignup, v5ReqWatchSignup:
+			return h.watchSignup(session, req.body, req.number == v5ReqAddMeAtSignup)
 		}
 		return h.storePage(session, req)
 	}()

@@ -592,6 +592,18 @@ type LegacyService interface {
 	// NotifyUserOnline broadcasts a user arrival to OSCAR clients after legacy login.
 	NotifyUserOnline(ctx context.Context, uin uint32, status uint32) error
 
+	// CatalogEntries returns the entries of a list that clients load from the
+	// server, with the deleted ones.
+	CatalogEntries(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error)
+
+	// SaveUsageReport stores a usage report if the server collects them.
+	SaveUsageReport(ctx context.Context, report state.ICQUsageReport) error
+
+	// SaveSignupWatch stores the request of a user about the person with an email
+	// address that no user has published yet. The user is told about the
+	// registration, and with addMe the new user is asked to add this user.
+	SaveSignupWatch(ctx context.Context, uin uint32, email string, addMe bool) error
+
 	// Unregister closes the account of a user whose password is given.
 	Unregister(ctx context.Context, uin uint32, password string) error
 

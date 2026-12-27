@@ -198,6 +198,7 @@ type v5Login struct {
 	status     uint32
 	peerVer    uint16
 	peerSubver uint16
+	survey     uint32 // answers to a survey during the installation
 }
 
 // parseV5Login reads a login request.
@@ -209,7 +210,7 @@ func parseV5Login(data []byte) (login *v5Login, ok bool) {
 	login.localIP, login.mode, login.status = r.uint32(), r.uint8(), r.uint32()
 	login.peerVer, login.peerSubver = r.uint16(), r.uint16()
 	r.uint32() // address of a SOCKS proxy
-	r.uint32() // answers to a survey during the installation
+	login.survey = r.uint32()
 	if r.failed {
 		return nil, false
 	}

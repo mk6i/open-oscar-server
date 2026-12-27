@@ -110,6 +110,9 @@ func TestICQLegacyService_loginRateLimit(t *testing.T) {
 				newMockICBMService(t),
 				newMockContactPreAuthorizer(t),
 				newMockRelationshipFetcher(t),
+				newMockCatalogRetriever(t),
+				nil, // usageReportStore
+				newMockSignupWatchStore(t),
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				NewIPRateLimiter(rate.Every(time.Hour), 1),
@@ -283,6 +286,9 @@ func TestICQLegacyService_AuthenticateUser(t *testing.T) {
 				newMockICBMService(t),
 				newMockContactPreAuthorizer(t),
 				newMockRelationshipFetcher(t),
+				newMockCatalogRetriever(t),
+				nil, // usageReportStore
+				newMockSignupWatchStore(t),
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
@@ -480,6 +486,9 @@ func TestICQLegacyService_ProcessContactList(t *testing.T) {
 				newMockICBMService(t),
 				preAuthorizer,
 				relationships,
+				newMockCatalogRetriever(t),
+				nil, // usageReportStore
+				newMockSignupWatchStore(t),
 				charmap.Windows1251,
 				tc.legacyMgr,
 				newUnlimitedLoginLimiter(),
@@ -612,7 +621,9 @@ func TestICQLegacyService_GetOfflineMessages_unicode(t *testing.T) {
 		},
 	}}, nil)
 
-	svc := &ICQLegacyService{offlineMessageManager: messages, charset: charmap.Windows1251, logger: slog.Default()}
+	watches := newMockSignupWatchStore(t)
+	watches.EXPECT().ICQSignupMatches(mock.Anything, uint32(12345)).Return(nil, nil)
+	svc := &ICQLegacyService{offlineMessageManager: messages, signupWatchStore: watches, charset: charmap.Windows1251, logger: slog.Default()}
 	got, err := svc.GetOfflineMessages(context.Background(), 12345)
 	assert.NoError(t, err)
 	assert.Equal(t, "\xcf\xf0\xe8\xe2\xb3\xf2", got[0].Message)
@@ -670,6 +681,9 @@ func TestICQLegacyService_ProcessStatusChange(t *testing.T) {
 				newMockICBMService(t),
 				newMockContactPreAuthorizer(t),
 				newMockRelationshipFetcher(t),
+				newMockCatalogRetriever(t),
+				nil, // usageReportStore
+				newMockSignupWatchStore(t),
 				charmap.Windows1251,
 				tc.legacyMgr,
 				newUnlimitedLoginLimiter(),
@@ -752,6 +766,9 @@ func TestICQLegacyService_GetFullUserInfo(t *testing.T) {
 				newMockICBMService(t),
 				newMockContactPreAuthorizer(t),
 				newMockRelationshipFetcher(t),
+				newMockCatalogRetriever(t),
+				nil, // usageReportStore
+				newMockSignupWatchStore(t),
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
@@ -886,6 +903,9 @@ func TestICQLegacyService_SearchByName(t *testing.T) {
 				newMockICBMService(t),
 				newMockContactPreAuthorizer(t),
 				newMockRelationshipFetcher(t),
+				newMockCatalogRetriever(t),
+				nil, // usageReportStore
+				newMockSignupWatchStore(t),
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
@@ -962,6 +982,8 @@ func TestICQLegacyService_GetOfflineMessages(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			offlineMsgMgr := newMockOfflineMessageManager(t)
+			watches := newMockSignupWatchStore(t)
+			watches.EXPECT().ICQSignupMatches(matchContext(), tc.uin).Return(nil, nil)
 			for _, p := range tc.mockParams.retrieveMessagesParams {
 				offlineMsgMgr.EXPECT().
 					RetrieveMessages(matchContext(), p.recip).
@@ -983,6 +1005,9 @@ func TestICQLegacyService_GetOfflineMessages(t *testing.T) {
 				newMockICBMService(t),
 				newMockContactPreAuthorizer(t),
 				newMockRelationshipFetcher(t),
+				newMockCatalogRetriever(t),
+				nil, // usageReportStore
+				watches,
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
@@ -1051,6 +1076,9 @@ func TestICQLegacyService_RegisterNewUser(t *testing.T) {
 				newMockICBMService(t),
 				newMockContactPreAuthorizer(t),
 				newMockRelationshipFetcher(t),
+				newMockCatalogRetriever(t),
+				nil, // usageReportStore
+				newMockSignupWatchStore(t),
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
@@ -1203,6 +1231,9 @@ func TestICQLegacyService_Unregister(t *testing.T) {
 				newMockICBMService(t),
 				newMockContactPreAuthorizer(t),
 				newMockRelationshipFetcher(t),
+				newMockCatalogRetriever(t),
+				nil, // usageReportStore
+				newMockSignupWatchStore(t),
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),

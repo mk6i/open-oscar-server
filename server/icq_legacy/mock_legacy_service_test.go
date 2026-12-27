@@ -243,6 +243,74 @@ func (_c *mockLegacyService_AuthenticateUser_Call) RunAndReturn(run func(ctx con
 	return _c
 }
 
+// CatalogEntries provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) CatalogEntries(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error) {
+	ret := _mock.Called(ctx, catalog)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CatalogEntries")
+	}
+
+	var r0 []state.ICQCatalogEntry
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.ICQCatalog) ([]state.ICQCatalogEntry, error)); ok {
+		return returnFunc(ctx, catalog)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.ICQCatalog) []state.ICQCatalogEntry); ok {
+		r0 = returnFunc(ctx, catalog)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]state.ICQCatalogEntry)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, state.ICQCatalog) error); ok {
+		r1 = returnFunc(ctx, catalog)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_CatalogEntries_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CatalogEntries'
+type mockLegacyService_CatalogEntries_Call struct {
+	*mock.Call
+}
+
+// CatalogEntries is a helper method to define mock.On call
+//   - ctx context.Context
+//   - catalog state.ICQCatalog
+func (_e *mockLegacyService_Expecter) CatalogEntries(ctx any, catalog any) *mockLegacyService_CatalogEntries_Call {
+	return &mockLegacyService_CatalogEntries_Call{Call: _e.mock.On("CatalogEntries", ctx, catalog)}
+}
+
+func (_c *mockLegacyService_CatalogEntries_Call) Run(run func(ctx context.Context, catalog state.ICQCatalog)) *mockLegacyService_CatalogEntries_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.ICQCatalog
+		if args[1] != nil {
+			arg1 = args[1].(state.ICQCatalog)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_CatalogEntries_Call) Return(iCQCatalogEntrys []state.ICQCatalogEntry, err error) *mockLegacyService_CatalogEntries_Call {
+	_c.Call.Return(iCQCatalogEntrys, err)
+	return _c
+}
+
+func (_c *mockLegacyService_CatalogEntries_Call) RunAndReturn(run func(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error)) *mockLegacyService_CatalogEntries_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetFullUserInfo provides a mock function for the type mockLegacyService
 func (_mock *mockLegacyService) GetFullUserInfo(ctx context.Context, viewerUIN uint32, uin uint32) (*state.User, error) {
 	ret := _mock.Called(ctx, viewerUIN, uin)
@@ -990,6 +1058,132 @@ func (_c *mockLegacyService_RegisterNewUser_Call) Return(v uint32, err error) *m
 }
 
 func (_c *mockLegacyService_RegisterNewUser_Call) RunAndReturn(run func(ctx context.Context, nickname string, firstName string, lastName string, email string, password string) (uint32, error)) *mockLegacyService_RegisterNewUser_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SaveSignupWatch provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) SaveSignupWatch(ctx context.Context, uin uint32, email string, addMe bool) error {
+	ret := _mock.Called(ctx, uin, email, addMe)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SaveSignupWatch")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, string, bool) error); ok {
+		r0 = returnFunc(ctx, uin, email, addMe)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockLegacyService_SaveSignupWatch_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SaveSignupWatch'
+type mockLegacyService_SaveSignupWatch_Call struct {
+	*mock.Call
+}
+
+// SaveSignupWatch is a helper method to define mock.On call
+//   - ctx context.Context
+//   - uin uint32
+//   - email string
+//   - addMe bool
+func (_e *mockLegacyService_Expecter) SaveSignupWatch(ctx any, uin any, email any, addMe any) *mockLegacyService_SaveSignupWatch_Call {
+	return &mockLegacyService_SaveSignupWatch_Call{Call: _e.mock.On("SaveSignupWatch", ctx, uin, email, addMe)}
+}
+
+func (_c *mockLegacyService_SaveSignupWatch_Call) Run(run func(ctx context.Context, uin uint32, email string, addMe bool)) *mockLegacyService_SaveSignupWatch_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint32
+		if args[1] != nil {
+			arg1 = args[1].(uint32)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 bool
+		if args[3] != nil {
+			arg3 = args[3].(bool)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_SaveSignupWatch_Call) Return(err error) *mockLegacyService_SaveSignupWatch_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockLegacyService_SaveSignupWatch_Call) RunAndReturn(run func(ctx context.Context, uin uint32, email string, addMe bool) error) *mockLegacyService_SaveSignupWatch_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SaveUsageReport provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) SaveUsageReport(ctx context.Context, report state.ICQUsageReport) error {
+	ret := _mock.Called(ctx, report)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SaveUsageReport")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.ICQUsageReport) error); ok {
+		r0 = returnFunc(ctx, report)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockLegacyService_SaveUsageReport_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SaveUsageReport'
+type mockLegacyService_SaveUsageReport_Call struct {
+	*mock.Call
+}
+
+// SaveUsageReport is a helper method to define mock.On call
+//   - ctx context.Context
+//   - report state.ICQUsageReport
+func (_e *mockLegacyService_Expecter) SaveUsageReport(ctx any, report any) *mockLegacyService_SaveUsageReport_Call {
+	return &mockLegacyService_SaveUsageReport_Call{Call: _e.mock.On("SaveUsageReport", ctx, report)}
+}
+
+func (_c *mockLegacyService_SaveUsageReport_Call) Run(run func(ctx context.Context, report state.ICQUsageReport)) *mockLegacyService_SaveUsageReport_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.ICQUsageReport
+		if args[1] != nil {
+			arg1 = args[1].(state.ICQUsageReport)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_SaveUsageReport_Call) Return(err error) *mockLegacyService_SaveUsageReport_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockLegacyService_SaveUsageReport_Call) RunAndReturn(run func(ctx context.Context, report state.ICQUsageReport) error) *mockLegacyService_SaveUsageReport_Call {
 	_c.Call.Return(run)
 	return _c
 }

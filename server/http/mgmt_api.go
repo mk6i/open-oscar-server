@@ -23,7 +23,7 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
-func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
+func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, icqCatalogManager ICQCatalogManager, icqUsageReportManager ICQUsageReportManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
 	mux := http.NewServeMux()
 
 	// Handlers for '/user' route
@@ -143,6 +143,32 @@ func NewManagementAPI(bld config.Build, listener string, userManager UserManager
 	// Handlers for '/directory/aim' route
 	mux.HandleFunc("GET /directory/aim", func(w http.ResponseWriter, r *http.Request) {
 		getDirectoryAIMHandler(w, r, directoryManager, logger)
+	})
+
+	// Handlers for '/icq/catalog/{catalog}' route
+	mux.HandleFunc("GET /icq/catalog/{catalog}", func(w http.ResponseWriter, r *http.Request) {
+		getICQCatalogHandler(w, r, icqCatalogManager, logger)
+	})
+	mux.HandleFunc("POST /icq/catalog/{catalog}", func(w http.ResponseWriter, r *http.Request) {
+		postICQCatalogHandler(w, r, icqCatalogManager, logger)
+	})
+
+	// Handlers for '/icq/catalog/{catalog}/{id}' route
+	mux.HandleFunc("DELETE /icq/catalog/{catalog}/{id}", func(w http.ResponseWriter, r *http.Request) {
+		deleteICQCatalogHandler(w, r, icqCatalogManager, logger)
+	})
+
+	// Handlers for '/icq/usage' route
+	mux.HandleFunc("GET /icq/usage", func(w http.ResponseWriter, r *http.Request) {
+		getICQUsageHandler(w, r, icqUsageReportManager, logger)
+	})
+	mux.HandleFunc("DELETE /icq/usage", func(w http.ResponseWriter, r *http.Request) {
+		deleteICQUsageHandler(w, r, icqUsageReportManager, logger)
+	})
+
+	// Handlers for '/icq/usage/{uin}' route
+	mux.HandleFunc("GET /icq/usage/{uin}", func(w http.ResponseWriter, r *http.Request) {
+		getICQUserUsageHandler(w, r, icqUsageReportManager, logger)
 	})
 
 	// Handlers for '/bart' route
@@ -1067,6 +1093,214 @@ func postDirectoryCategoryHandler(w http.ResponseWriter, r *http.Request, manage
 	if err := json.NewEncoder(w).Encode(dc); err != nil {
 		errorMsg(w, err.Error(), http.StatusBadRequest)
 	}
+}
+
+// getICQUsageHandler handles the GET /icq/usage endpoint.
+func getICQUsageHandler(w http.ResponseWriter, r *http.Request, manager ICQUsageReportManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	reports, err := manager.ICQUsageReports(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/usage", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if err := json.NewEncoder(w).Encode(icqUsageByDay(reports)); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// icqUsageByDay sums up reports, which are in the order of their arrival, by day.
+func icqUsageByDay(reports []state.ICQUsageReport) []*icqUsageDay {
+	days := []*icqUsageDay{}
+	var day *icqUsageDay
+	latest := map[*icqUsageDay]map[uint32]state.ICQUsageReport{} // last report of each user
+	for _, report := range reports {
+		if date := report.Received.UTC().Format(time.DateOnly); day == nil || day.Day != date {
+			day = &icqUsageDay{
+				Day: date, Builds: map[string]int{}, Occupations: map[string]int{}, UsedAt: map[string]int{},
+				Events: map[string]state.ICQUsageCounts{},
+			}
+			latest[day] = map[uint32]state.ICQUsageReport{}
+			days = append(days, day)
+		}
+		latest[day][report.UIN] = report
+		for event, counts := range report.Events {
+			sum := day.Events[event]
+			sum.Opened += counts.Opened
+			sum.Sent += counts.Sent
+			sum.Received += counts.Received
+			sum.Seconds += counts.Seconds
+			day.Events[event] = sum
+		}
+		day.ChatWindows += report.ChatWindows
+		day.ChatSeconds += report.ChatSeconds
+		day.WindowSeconds += report.WindowSeconds
+		day.ConnectedSeconds += report.ConnectedSeconds
+	}
+
+	for day, users := range latest {
+		day.Users = len(users)
+		for _, report := range users {
+			day.Builds[strconv.Itoa(int(report.Build))]++
+			if report.Occupation != "" {
+				day.Occupations[report.Occupation]++
+			}
+			if report.UsedAt != "" {
+				day.UsedAt[report.UsedAt]++
+			}
+		}
+	}
+	return days
+}
+
+// getICQUserUsageHandler handles the GET /icq/usage/{uin} endpoint.
+func getICQUserUsageHandler(w http.ResponseWriter, r *http.Request, manager ICQUsageReportManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	uin, err := strconv.ParseUint(r.PathValue("uin"), 10, 32)
+	if err != nil {
+		errorMsg(w, "invalid UIN", http.StatusBadRequest)
+		return
+	}
+	reports, err := manager.ICQUsageReports(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/usage/{uin}", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	out := []icqUsageReport{}
+	for _, report := range reports {
+		if report.UIN != uint32(uin) {
+			continue
+		}
+		item := icqUsageReport{Received: report.Received, ICQUsageReport: report}
+		if report.PeriodStart.Unix() != 0 {
+			item.PeriodStart = &report.PeriodStart
+		}
+		out = append(out, item)
+	}
+	if err := json.NewEncoder(w).Encode(out); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// deleteICQUsageHandler handles the DELETE /icq/usage endpoint.
+func deleteICQUsageHandler(w http.ResponseWriter, r *http.Request, manager ICQUsageReportManager, logger *slog.Logger) {
+	if err := manager.DeleteICQUsageReports(r.Context()); err != nil {
+		logger.Error("error in DELETE /icq/usage", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// icqCatalogFromPath returns the catalog named in the path. It answers the
+// request and returns false if there is none.
+func icqCatalogFromPath(w http.ResponseWriter, r *http.Request) (state.ICQCatalog, bool) {
+	catalog := state.ICQCatalog(r.PathValue("catalog"))
+	switch catalog {
+	case state.ICQCatalogServers, state.ICQCatalogPrograms, state.ICQCatalogTips, state.ICQCatalogChatGroups,
+		state.ICQCatalogAnnouncements:
+		return catalog, true
+	}
+	errorMsg(w, "catalog not found", http.StatusNotFound)
+	return "", false
+}
+
+// getICQCatalogHandler handles the GET /icq/catalog/{catalog} endpoint.
+func getICQCatalogHandler(w http.ResponseWriter, r *http.Request, manager ICQCatalogManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	catalog, ok := icqCatalogFromPath(w, r)
+	if !ok {
+		return
+	}
+	entries, err := manager.ICQCatalogEntries(r.Context(), catalog)
+	if err != nil {
+		logger.Error("error in GET /icq/catalog/{catalog}", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	out := []icqCatalogEntry{}
+	for _, entry := range entries {
+		if entry.DeletedID == 0 {
+			out = append(out, icqCatalogEntry{ID: entry.ID, ICQCatalogEntry: entry})
+		}
+	}
+	if err := json.NewEncoder(w).Encode(out); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// postICQCatalogHandler handles the POST /icq/catalog/{catalog} endpoint.
+func postICQCatalogHandler(w http.ResponseWriter, r *http.Request, manager ICQCatalogManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	catalog, ok := icqCatalogFromPath(w, r)
+	if !ok {
+		return
+	}
+	input := state.ICQCatalogEntry{}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		errorMsg(w, "malformed input", http.StatusBadRequest)
+		return
+	}
+
+	entry, err := manager.AddICQCatalogEntry(r.Context(), catalog, input)
+	if err != nil {
+		switch {
+		case errors.Is(err, state.ErrICQCatalogEntryInvalid):
+			errorMsg(w, err.Error(), http.StatusBadRequest)
+		case errors.Is(err, state.ErrICQChatGroupExists):
+			errorMsg(w, "chat group already exists", http.StatusConflict)
+		case errors.Is(err, state.ErrICQCatalogFull):
+			errorMsg(w, "catalog has no IDs left", http.StatusConflict)
+		default:
+			logger.Error("error in POST /icq/catalog/{catalog}", "err", err.Error())
+			errorMsg(w, "internal server error", http.StatusInternalServerError)
+		}
+		return
+	}
+
+	w.WriteHeader(http.StatusCreated)
+	if err := json.NewEncoder(w).Encode(icqCatalogEntry{ID: entry.ID, ICQCatalogEntry: entry}); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// deleteICQCatalogHandler handles the DELETE /icq/catalog/{catalog}/{id} endpoint.
+func deleteICQCatalogHandler(w http.ResponseWriter, r *http.Request, manager ICQCatalogManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	catalog, ok := icqCatalogFromPath(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseUint(r.PathValue("id"), 10, 16)
+	if err != nil {
+		errorMsg(w, "invalid entry ID", http.StatusBadRequest)
+		return
+	}
+
+	if err := manager.DeleteICQCatalogEntry(r.Context(), catalog, uint16(id)); err != nil {
+		switch {
+		case errors.Is(err, state.ErrICQCatalogEntryNotFound):
+			errorMsg(w, "entry not found", http.StatusNotFound)
+		case errors.Is(err, state.ErrICQCatalogFull):
+			errorMsg(w, "catalog has no IDs left", http.StatusConflict)
+		default:
+			logger.Error("error in DELETE /icq/catalog/{catalog}/{id}", "err", err.Error())
+			errorMsg(w, "internal server error", http.StatusInternalServerError)
+		}
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // deleteDirectoryCategoryHandler handles the DELETE /directory/category/{id} endpoint.

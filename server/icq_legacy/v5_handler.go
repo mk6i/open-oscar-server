@@ -397,6 +397,7 @@ func (h *V5Handler) login(ctx context.Context, addr *net.UDPAddr, pkt *v5Packet)
 		return nil, nil, refusal
 	}
 	session.markSeen(pkt.SeqNum)
+	session.setSurvey(login.survey)
 	session.SetDirectConnectionInfo(login.port, login.localIP, login.peerVer, login.mode)
 	return login, session, nil
 }
@@ -404,7 +405,7 @@ func (h *V5Handler) login(ctx context.Context, addr *net.UDPAddr, pkt *v5Packet)
 // completeLogin sends the login reply and tells the contacts of the user. For a
 // client with an invisible list they are told when that list has arrived.
 func (h *V5Handler) completeLogin(session *LegacySession, login *v5Login, requestID uint16) error {
-	if err := h.reply(session, requestID, ICQLegacySrvHello, v5LoginReplyBody(login.family, session.Addr.IP)); err != nil {
+	if err := h.reply(session, requestID, ICQLegacySrvHello, h.loginReplyBody(login.family, session.Addr.IP)); err != nil {
 		return err
 	}
 	h.logger.Info("V5 login successful", "uin", session.UIN, "build", login.build, "session_id", session.SessionID)
@@ -416,11 +417,15 @@ func (h *V5Handler) completeLogin(session *LegacySession, login *v5Login, reques
 	return nil
 }
 
-// v5LoginReplyBody returns the body of the login reply for a client at an address.
-func v5LoginReplyBody(family v5Family, ip net.IP) []byte {
+// loginReplyBody returns the body of the login reply for a client at an address.
+func (h *V5Handler) loginReplyBody(family v5Family, ip net.IP) []byte {
 	if !family.hasNumberedRequests() {
+		words := v5LoginWords98a
+		if family == v5Family98a {
+			h.setNewestCatalogIDs(&words, v5CatalogClient98a)
+		}
 		body := append([]byte(nil), ipv4Bytes(ip)...)
-		for _, word := range v5LoginWords98a {
+		for _, word := range words {
 			body = binary.LittleEndian.AppendUint16(body, word)
 		}
 		return body
@@ -431,8 +436,14 @@ func v5LoginReplyBody(family v5Family, ip net.IP) []byte {
 	}
 	body = append(body, ipv4Bytes(ip)...)
 	body = binary.LittleEndian.AppendUint32(body, 0)
-	body = binary.LittleEndian.AppendUint16(body, 4) // length of the rest, with this field
-	return append(body, 0, v5UseAuthKey)             // no lists to update, then the flags
+	lists := []byte{0} // number of lists with a new version
+	if family == v5Family99a {
+		lists = h.appendListVersions(nil)
+	}
+	lists = append(lists, v5UseAuthKey)
+	// the length includes its own two bytes
+	body = binary.LittleEndian.AppendUint16(body, uint16(2+len(lists)))
+	return append(body, lists...)
 }
 
 // handleContactList adds contacts to the list of the session (0x0406) and

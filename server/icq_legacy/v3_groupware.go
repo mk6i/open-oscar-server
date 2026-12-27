@@ -53,6 +53,9 @@ var groupwareProfileLimits = profileLimits{
 	nickname: 20, name: 20, email: 60, city: 50, state: 3, phone: 20, homepage: 100, about: 255,
 }
 
+// groupwareCatalogClient describes the catalogs of Groupware clients.
+var groupwareCatalogClient = catalogClient{maxProgramKind: state.ICQProgramServerDocument, deletes: true}
+
 // GroupwareHandler handles packets of the ICQ Groupware client, which has
 // version number 3 and packets of its own.
 type GroupwareHandler struct {
@@ -205,6 +208,12 @@ func (h *GroupwareHandler) command(command uint16) func(*LegacySession, *v3Packe
 		return h.handleReverseConnect
 	case ICQLegacyCmdReconnectFail:
 		return h.handleReverseConnectFailed
+	case ICQLegacyCmdGetServers, ICQLegacyCmdGetPrograms, ICQLegacyCmdGetTips:
+		return h.handleCatalogReq
+	case ICQLegacyCmdGetAnnounce:
+		return h.handleAnnouncementsReq
+	case ICQLegacyCmdUsageReport:
+		return h.handleUsageReport
 	}
 	return nil
 }
@@ -365,6 +374,8 @@ func (h *GroupwareHandler) login(ctx context.Context, addr *net.UDPAddr, pkt *v3
 		h.logger.Debug("malformed Groupware login", "uin", pkt.UIN, "addr", addr.String())
 		return nil, wrongPassword
 	}
+	r.uint32() // address of a SOCKS proxy
+	survey := r.uint32()
 	if build < groupwareMinBuild {
 		return nil, disabled(groupwareOldBuild)
 	}
@@ -404,6 +415,7 @@ func (h *GroupwareHandler) login(ctx context.Context, addr *net.UDPAddr, pkt *v3
 		return nil, wrongPassword
 	}
 	session.markSeen(pkt.SeqNum)
+	session.setSurvey(survey)
 	session.SetDirectConnectionInfo(port, localIP, peerVersion, mode)
 	session.mu.Lock()
 	session.DCSubversion, session.ClientBuild = peerSubversion, uint32(build)
@@ -415,7 +427,14 @@ func (h *GroupwareHandler) login(ctx context.Context, addr *net.UDPAddr, pkt *v3
 // the first contact list.
 func (h *GroupwareHandler) completeLogin(session *LegacySession, requestID uint16) error {
 	body := append([]byte(nil), ipv4Bytes(session.Addr.IP)...)
-	body = append(body, make([]byte, 8)...) // newest servers, system messages, externals and tips
+	for _, id := range []uint16{
+		h.newestCatalogID(state.ICQCatalogServers, groupwareCatalogClient),
+		h.newestCatalogID(state.ICQCatalogAnnouncements, groupwareCatalogClient),
+		h.newestCatalogID(state.ICQCatalogPrograms, groupwareCatalogClient),
+		h.newestCatalogID(state.ICQCatalogTips, groupwareCatalogClient),
+	} {
+		body = binary.LittleEndian.AppendUint16(body, id)
+	}
 	body = binary.LittleEndian.AppendUint32(body, groupwareListVersion)
 	body = append(body, 0, 0) // no change of the password needed, no right to broadcast
 	for _, word := range groupwareLoginWords {
@@ -694,7 +713,7 @@ func (h *GroupwareHandler) handleBroadcastsReq(session *LegacySession, pkt *v3Pa
 // handleDepartmentsReq sends the department list (0x05F0).
 func (h *GroupwareHandler) handleDepartmentsReq(session *LegacySession, pkt *v3Packet) error {
 	body := binary.LittleEndian.AppendUint16(nil, groupwareDepartmentList)
-	return h.reply(session, pkt.RequestID, ICQLegacySrvUserDepsList1, append(body, groupwareDepartments()...))
+	return h.reply(session, pkt.RequestID, ICQLegacySrvCatalog, append(body, groupwareDepartments()...))
 }
 
 // handleSearch searches the directory (0x05C8).
@@ -1092,3 +1111,37 @@ func (h *GroupwareHandler) parseCriteria(data []byte) ([][]state.ICQDirectoryCri
 
 // authErrorSuspended is the error code of a login to a suspended account.
 const authErrorSuspended = wire.LoginErrSuspendedAccount
+
+// handleCatalogReq sends the record after the version of the client from the
+// server list (0x04BA), the external programs (0x04C4) or the tips (0x04CE).
+// The client asks again after each record.
+func (h *GroupwareHandler) handleCatalogReq(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	body := h.nextCatalogPacket(pkt.Command, r.uint32(), groupwareCatalogClient, h.charset)
+	if r.failed || body == nil {
+		return nil
+	}
+	return h.send(session, ICQLegacySrvCatalog, body)
+}
+
+// handleUsageReport stores the usage report of the client (0x0532).
+func (h *GroupwareHandler) handleUsageReport(session *LegacySession, pkt *v3Packet) error {
+	h.saveUsageReport(session, pkt.Data)
+	return nil
+}
+
+// handleAnnouncementsReq sends all announcements after the last one of the client
+// (0x04F6).
+func (h *GroupwareHandler) handleAnnouncementsReq(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	last := r.uint32()
+	if r.failed {
+		return nil
+	}
+	for _, record := range h.announcementsAfter(last) {
+		if err := h.send(session, ICQLegacySrvAnnouncement, announcementBody(record, h.charset)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

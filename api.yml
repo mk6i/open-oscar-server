@@ -972,6 +972,187 @@ paths:
                       items:
                         type: string
 
+  /icq/catalog/{catalog}:
+    get:
+      summary: List the entries of an ICQ catalog.
+      description: |
+        Legacy ICQ clients (protocol versions 1 to 5) load four lists from the server:
+        - `servers`: servers that the client can connect to
+        - `programs`: external programs, such as games and phones, that two users start together
+        - `tips`: texts of the tip window
+        - `chat-groups`: groups of the random chat (from ICQ 98a on)
+        - `announcements`: messages of the server to all users (ICQ 1.111, Groupware and
+          98a). A client gets the last ten.
+
+        ICQ 99a gets no tips, and ICQ 99b, 2000a and the clients for Macintosh, Palm OS,
+        Windows CE and Java get none of the lists.
+      parameters:
+        - name: catalog
+          in: path
+          required: true
+          description: The name of the list.
+          schema:
+            type: string
+            enum: [ servers, programs, tips, chat-groups, announcements ]
+      responses:
+        '200':
+          description: The entries in the order of their IDs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ICQCatalogEntry'
+        '404':
+          description: Catalog not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+    post:
+      summary: Add an entry to an ICQ catalog.
+      description: |
+        Clients load the entry after their next login. An entry can't be changed:
+        delete it and add a new one. Chat groups with the numbers 1 to 11
+        replace the groups that ICQ 98a and 99a install.
+      parameters:
+        - name: catalog
+          in: path
+          required: true
+          description: The name of the list.
+          schema:
+            type: string
+            enum: [ servers, programs, tips, chat-groups, announcements ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ICQCatalogEntry'
+            examples:
+              server:
+                value: { "host": "icq.example.com", "port": 4000 }
+              tip:
+                value: { "text": "Press F1 for help." }
+              chat-group:
+                value: { "group": 20, "name": "Music" }
+              program:
+                value: { "program": { "name": "Chess", "kind": 2, "executable": "chess.exe", "command": "%i", "home_page": "http://www.example.com/" } }
+      responses:
+        '201':
+          description: Entry added.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogEntry'
+        '400':
+          description: Malformed input body or an entry that clients cannot load.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '404':
+          description: Catalog not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '409':
+          description: The chat group exists or the catalog has no IDs left.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+
+  /icq/catalog/{catalog}/{id}:
+    delete:
+      summary: Delete an entry from an ICQ catalog.
+      description: |
+        Clients that have loaded the entry remove it after their next login. Tips and
+        the entries of ICQ 1.x clients stay on the client.
+      parameters:
+        - name: catalog
+          in: path
+          required: true
+          description: The name of the list.
+          schema:
+            type: string
+            enum: [ servers, programs, tips, chat-groups, announcements ]
+        - name: id
+          in: path
+          required: true
+          description: The ID of the entry.
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Entry deleted.
+        '400':
+          description: Invalid entry ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '404':
+          description: Catalog or entry not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '409':
+          description: The catalog has no IDs left.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+
+  /icq/usage:
+    get:
+      summary: Get the use of legacy ICQ clients by day.
+      description: |
+        Sums up the daily usage reports of legacy ICQ clients. The server stores them
+        only if `ICQ_LEGACY_USAGE_STATISTICS` is set, and not for users who refused to
+        take part in the anonymous survey of their client. ICQ 99b and 2000a have no such
+        question. ICQ 1.02 has no reports. Reports are kept for up to a year.
+      responses:
+        '200':
+          description: One item for each day (UTC) with reports.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ICQUsageDay'
+    delete:
+      summary: Delete all usage reports.
+      responses:
+        '204':
+          description: Reports deleted.
+  /icq/usage/{uin}:
+    get:
+      summary: Get the usage reports of a legacy ICQ user.
+      parameters:
+        - name: uin
+          in: path
+          required: true
+          description: The UIN of the user.
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: The reports in the order of their arrival.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ICQUsageReport'
+        '400':
+          description: Invalid UIN.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
   /bart:
     get:
       summary: Get BART entries by type
@@ -1663,6 +1844,213 @@ components:
           description: Response message describing the result or error.
       required:
         - message
+
+    ICQUsageCounts:
+      type: object
+      properties:
+        opened:
+          type: integer
+          description: Send windows opened.
+        sent:
+          type: integer
+        received:
+          type: integer
+        seconds:
+          type: integer
+          description: Time for which the send windows were open. ICQ 1.x reports none.
+
+    ICQUsageDay:
+      type: object
+      properties:
+        day:
+          type: string
+          format: date
+        users:
+          type: integer
+        builds:
+          type: object
+          description: Users by build number of the client.
+          additionalProperties:
+            type: integer
+        occupations:
+          type: object
+          description: Users by their answer in the survey.
+          additionalProperties:
+            type: integer
+        used_at:
+          type: object
+          description: Users by the place where they use ICQ.
+          additionalProperties:
+            type: integer
+        events:
+          type: object
+          description: |
+            Counts by type of event: `message`, `chat`, `file`, `url`, `program`, `contacts`,
+            `phone`, `web_pager`, `email_express` and `email`.
+          additionalProperties:
+            $ref: '#/components/schemas/ICQUsageCounts'
+        chat_windows:
+          type: integer
+        chat_seconds:
+          type: integer
+        window_seconds:
+          type: integer
+          description: Time online with an open ICQ window (from ICQ 98a on).
+        connected_seconds:
+          type: integer
+          description: Time online (from ICQ 98a 1.20 on).
+
+    ICQUsageReport:
+      type: object
+      properties:
+        received:
+          type: string
+          format: date-time
+        period_start:
+          type: string
+          format: date-time
+          description: Time of the report before. Not set in the first report.
+        build:
+          type: integer
+          description: Build number of the client.
+        occupation:
+          type: string
+        used_at:
+          type: string
+        contacts:
+          type: integer
+          description: Length of the contact list.
+        events:
+          type: object
+          description: |
+            Counts by type of event: `message`, `chat`, `file`, `url`, `program`, `contacts`,
+            `phone`, `web_pager`, `email_express` and `email`.
+          additionalProperties:
+            $ref: '#/components/schemas/ICQUsageCounts'
+        chat_windows:
+          type: integer
+        chat_seconds:
+          type: integer
+        window_seconds:
+          type: integer
+          description: Time online with an open ICQ window (from ICQ 98a on).
+        connected_seconds:
+          type: integer
+          description: Time online (from ICQ 98a 1.20 on).
+
+    ICQCatalogMessage:
+      type: object
+      properties:
+        message:
+          type: string
+
+    ICQCatalogEntry:
+      type: object
+      description: An entry of a list for legacy ICQ clients. The catalog decides which fields are used.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        host:
+          type: string
+          maxLength: 259
+          description: Name or address of a server (`servers`).
+        port:
+          type: integer
+          description: UDP port of a server (`servers`).
+        text:
+          type: string
+          maxLength: 511
+          description: Text of a tip (`tips`), at most 511 bytes.
+        group:
+          type: integer
+          minimum: 1
+          maximum: 32767
+          description: Number of a chat group (`chat-groups`).
+        name:
+          type: string
+          maxLength: 259
+          description: Name of a chat group (`chat-groups`).
+        link:
+          type: string
+          maxLength: 100
+          description: Address that the button of an announcement opens.
+        link_name:
+          type: string
+          maxLength: 100
+          description: Caption of the button of an announcement.
+        date:
+          type: string
+          maxLength: 100
+          description: Date of an announcement as a text. ICQ 98a shows it as it is.
+        program:
+          $ref: '#/components/schemas/ICQProgram'
+
+    ICQProgram:
+      type: object
+      description: An external program (`programs`). Its texts together have at most about 600 bytes.
+      required:
+        - name
+        - kind
+      properties:
+        name:
+          type: string
+        kind:
+          type: integer
+          enum: [ 1, 2, 3, 4, 6, 8 ]
+          description: |
+            How the client starts the program:
+            - 1: opens a file, generated from `command`, by its `extension`
+            - 2: runs `executable` with the command line `command`
+            - 3: runs `executable` with a file generated from `command`
+            - 4: one user runs `executable`, the other `server_executable`
+            - 6: like 1, with a server and parameters to choose
+            - 8: like 2, with a server and parameters to choose (from ICQ 98a on)
+
+            ICQ 1.x clients get only the kinds 1 to 3.
+        extension:
+          type: string
+          maxLength: 19
+        executable:
+          type: string
+        home_page:
+          type: string
+          description: Web page for users who don't have the program.
+        command:
+          type: string
+          description: Command line or file template. `%i` stands for the address of the other user or of the chosen server, `%h` for the nickname, `%1` to `%3` for the chosen parameters.
+        server_executable:
+          type: string
+        server_command:
+          type: string
+        servers:
+          type: array
+          description: Servers to choose from (kinds 4, 6 and 8).
+          items:
+            type: string
+        params:
+          type: array
+          maxItems: 3
+          description: Parameters to choose (kinds 6 and 8).
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              changeable:
+                type: boolean
+                description: Lets the invited user choose another value.
+              values:
+                type: array
+                minItems: 1
+                description: The choices. The first one is the default.
+                items:
+                  type: string
+        preinstalled:
+          type: boolean
+          description: |
+            Set for programs that ICQ 98a 1.07 to 99a bring with their installation.
+            These clients don't get the entry.
 
     BARTType:
       type: integer

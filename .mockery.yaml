@@ -95,6 +95,12 @@ packages:
       DirectoryManager:
         config:
           filename: "mock_directory_manager_test.go"
+      ICQCatalogManager:
+        config:
+          filename: "mock_icq_catalog_manager_test.go"
+      ICQUsageReportManager:
+        config:
+          filename: "mock_icq_usage_report_manager_test.go"
       FeedBagRetriever:
         config:
           filename: "mock_feedbag_retriever_test.go"
@@ -255,6 +261,15 @@ packages:
       ContactPreAuthorizer:
         config:
           filename: "mock_contact_pre_authorizer_test.go"
+      CatalogRetriever:
+        config:
+          filename: "mock_catalog_retriever_test.go"
+      UsageReportStore:
+        config:
+          filename: "mock_usage_report_store_test.go"
+      SignupWatchStore:
+        config:
+          filename: "mock_signup_watch_store_test.go"
       RelationshipFetcher:
         config:
           filename: "mock_relationship_fetcher_test.go"

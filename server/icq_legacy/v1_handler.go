@@ -10,12 +10,18 @@ import (
 	"time"
 
 	"golang.org/x/text/encoding"
+
+	"github.com/mk6i/open-oscar-server/state"
 )
 
 // v1ProfileLimits are the lengths of the input fields for user info in V1 clients.
 var v1ProfileLimits = profileLimits{
 	nickname: 20, name: 20, email: 40, city: 50, state: 2, phone: 40, homepage: 100, about: 255,
 }
+
+// v1CatalogClient describes the catalogs of V1 clients. They keep showing an
+// entry after its deletion, so they get no deletions.
+var v1CatalogClient = catalogClient{maxProgramKind: state.ICQProgramGeneratedFile}
 
 // V1Handler handles ICQ V1 protocol packets.
 type V1Handler struct {
@@ -136,6 +142,10 @@ func (h *V1Handler) command(command uint16) func(*LegacySession, *v1Packet) erro
 		return h.handleReverseConnect
 	case ICQLegacyCmdReconnectFail:
 		return h.handleReverseConnectFailed
+	case ICQLegacyCmdGetServers, ICQLegacyCmdGetPrograms, ICQLegacyCmdGetTips:
+		return h.handleCatalogReq
+	case ICQLegacyCmdWatchSignup, ICQLegacyCmdAddMeAtSignup:
+		return h.handleSignupWatchReq
 	}
 	return nil
 }
@@ -621,4 +631,23 @@ func (h *V1Handler) handleReverseConnectFailed(session *LegacySession, pkt *v1Pa
 // sendPeerRequestFailed reports a failed peer request (0x0168).
 func (h *V1Handler) sendPeerRequestFailed(session *LegacySession, fromUIN uint32) error {
 	return h.send(session, ICQLegacySrvReconnectFail, v1UINBody(fromUIN))
+}
+
+// handleCatalogReq sends the record after the version of the client from the
+// server list (0x04BA), the external programs (0x04C4) or the tips (0x04CE).
+// The client asks again after each record.
+func (h *V1Handler) handleCatalogReq(session *LegacySession, pkt *v1Packet) error {
+	r := bodyReader{data: pkt.Data}
+	body := h.nextCatalogPacket(pkt.Command, r.uint32(), v1CatalogClient, h.charset)
+	if r.failed || body == nil {
+		return nil
+	}
+	return h.send(session, ICQLegacySrvCatalog, body)
+}
+
+// handleSignupWatchReq stores a request about a person who is not registered yet
+// (0x0474, 0x047E).
+func (h *V1Handler) handleSignupWatchReq(session *LegacySession, pkt *v1Packet) error {
+	h.handleSignupWatch(session, pkt.Command, pkt.Data)
+	return nil
 }

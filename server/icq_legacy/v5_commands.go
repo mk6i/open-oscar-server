@@ -43,6 +43,14 @@ func (h *V5Handler) command98a(command uint16) func(*LegacySession, *v5Packet) e
 		return h.handleSetPassword
 	case ICQLegacyCmdUnregister:
 		return h.handleUnregister
+	case ICQLegacyCmdGetServers, ICQLegacyCmdGetPrograms, ICQLegacyCmdGetTips, ICQLegacyCmdGetChatGroups:
+		return h.handleCatalogReq
+	case ICQLegacyCmdGetAnnounce:
+		return h.handleAnnouncementsReq
+	case ICQLegacyCmdUsageReport:
+		return h.handleUsageReport
+	case ICQLegacyCmdWatchSignup, ICQLegacyCmdAddMeAtSignup:
+		return h.handleSignupWatchReq
 	}
 	return nil
 }
@@ -323,4 +331,32 @@ func (h *V5Handler) handleUnregister(session *LegacySession, pkt *v5Packet) erro
 	}
 	h.endSessionOf(target)
 	return nil
+}
+
+// handleUsageReport stores the usage report of the client (0x0532).
+func (h *V5Handler) handleUsageReport(session *LegacySession, pkt *v5Packet) error {
+	h.saveUsageReport(session, pkt.Data)
+	return nil
+}
+
+// handleSignupWatchReq stores a request about a person who is not registered yet
+// (0x0474, 0x047E).
+func (h *V5Handler) handleSignupWatchReq(session *LegacySession, pkt *v5Packet) error {
+	h.handleSignupWatch(session, pkt.Command, pkt.Data)
+	return nil
+}
+
+// handleAnnouncementsReq sends the announcement after the last one of the client
+// (0x04F6). The client asks again after each one.
+func (h *V5Handler) handleAnnouncementsReq(session *LegacySession, pkt *v5Packet) error {
+	r := bodyReader{data: pkt.Data}
+	last := r.uint32()
+	if r.failed || session.v5Client().family != v5Family98a {
+		return nil
+	}
+	records := h.announcementsAfter(last)
+	if len(records) == 0 {
+		return nil
+	}
+	return h.send(session, ICQLegacySrvAnnouncement, announcementBody98a(records[0], h.charsetOf(session)))
 }

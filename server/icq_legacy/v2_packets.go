@@ -128,10 +128,10 @@ func v2UINReplyBody(requestID uint16, uin uint32) []byte {
 
 // v2LoginReplyBody returns the 30-byte body of the login reply. The address is
 // the one that the server sees.
-func v2LoginReplyBody(uin uint32, ip net.IP, requestID uint16) []byte {
+func v2LoginReplyBody(uin uint32, ip net.IP, requestID uint16, words [10]uint16) []byte {
 	body := append(v2UINBody(uin), ipv4Bytes(ip)...)
 	body = binary.LittleEndian.AppendUint16(body, requestID)
-	for _, word := range v2LoginWords {
+	for _, word := range words {
 		body = binary.LittleEndian.AppendUint16(body, word)
 	}
 	return body

@@ -31,7 +31,9 @@ func TestStoredMessage(t *testing.T) {
 			var saved state.OfflineMessage
 			store.EXPECT().SaveMessage(mock.Anything, mock.Anything).
 				Run(func(_ context.Context, msg state.OfflineMessage) { saved = msg }).Return(1, nil).Once()
-			service := &ICQLegacyService{offlineMessageManager: store}
+			watches := newMockSignupWatchStore(t)
+			watches.EXPECT().ICQSignupMatches(mock.Anything, mock.Anything).Return(nil, nil)
+			service := &ICQLegacyService{signupWatchStore: watches, offlineMessageManager: store}
 			service.StoreUndelivered(context.Background(), []LegacyOfflineMessage{
 				{FromUIN: 100001, ToUIN: 100002, MsgType: tt.msgType, Message: tt.text},
 			})

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/text/encoding"
+
+	"github.com/mk6i/open-oscar-server/state"
 )
 
 // v2MaxSearchResults is the number of users that one search returns.
@@ -20,6 +22,9 @@ const v2MaxSearchResults = 40
 var v2ProfileLimits = profileLimits{
 	nickname: 20, name: 20, email: 60, city: 50, state: 3, phone: 40, homepage: 100, about: 255,
 }
+
+// v2CatalogClient describes the catalogs of V2 clients for Windows.
+var v2CatalogClient = catalogClient{maxProgramKind: state.ICQProgramServerDocument, deletes: true}
 
 // V2Handler handles ICQ V2 protocol packets.
 type V2Handler struct {
@@ -141,6 +146,14 @@ func (h *V2Handler) command(command uint16) func(*LegacySession, *v2Packet) erro
 		return h.handleReverseConnect
 	case ICQLegacyCmdReconnectFail:
 		return h.handleReverseConnectFailed
+	case ICQLegacyCmdGetServers, ICQLegacyCmdGetPrograms, ICQLegacyCmdGetTips:
+		return h.handleCatalogReq
+	case ICQLegacyCmdWatchSignup, ICQLegacyCmdAddMeAtSignup:
+		return h.handleSignupWatchReq
+	case ICQLegacyCmdGetAnnounce:
+		return h.handleAnnouncementsReq
+	case ICQLegacyCmdUsageReport:
+		return h.handleUsageReport
 	}
 	return nil
 }
@@ -276,6 +289,7 @@ func (h *V2Handler) login(ctx context.Context, addr *net.UDPAddr, pkt *v2Packet)
 	}
 	session.markSeen(pkt.SeqNum)
 	session.SetStatus(status)
+	session.setSurvey(login.flags)
 	session.SetDirectConnectionInfo(login.port, login.localIP, login.peerVer, login.mode)
 	session.mu.Lock()
 	session.DCSubversion, session.ClientBuild = login.peerSubver, login.build
@@ -301,7 +315,14 @@ func v2LoginStatus(login v2Login) uint32 {
 
 // completeLogin sends the login reply and tells the contacts of the user.
 func (h *V2Handler) completeLogin(session *LegacySession, requestID uint16) error {
-	body := v2LoginReplyBody(session.UIN, session.Addr.IP, requestID)
+	words := v2LoginWords
+	if !v2IsMac(session) {
+		words[0] = h.newestCatalogID(state.ICQCatalogServers, v2CatalogClient)
+		words[1] = h.newestCatalogID(state.ICQCatalogAnnouncements, v2CatalogClient)
+		words[2] = h.newestCatalogID(state.ICQCatalogPrograms, v2CatalogClient)
+		words[3] = h.newestCatalogID(state.ICQCatalogTips, v2CatalogClient)
+	}
+	body := v2LoginReplyBody(session.UIN, session.Addr.IP, requestID, words)
 	if err := h.send(session, ICQLegacySrvHello, body); err != nil {
 		return err
 	}
@@ -752,4 +773,48 @@ func (h *V2Handler) handleReverseConnectFailed(session *LegacySession, pkt *v2Pa
 // sendPeerRequestFailed reports a failed peer request (0x0168).
 func (h *V2Handler) sendPeerRequestFailed(session *LegacySession, fromUIN uint32, ownPort uint32, targetPort uint32) error {
 	return h.send(session, ICQLegacySrvReconnectFail, v2ReconnectFailBody(fromUIN, ownPort, targetPort))
+}
+
+// handleCatalogReq sends the record after the version of the client from the
+// server list (0x04BA), the external programs (0x04C4) or the tips (0x04CE).
+// The client asks again after each record.
+func (h *V2Handler) handleCatalogReq(session *LegacySession, pkt *v2Packet) error {
+	if v2IsMac(session) {
+		return nil
+	}
+	r := bodyReader{data: pkt.Data}
+	body := h.nextCatalogPacket(pkt.Command, r.uint32(), v2CatalogClient, h.charset)
+	if r.failed || body == nil {
+		return nil
+	}
+	return h.send(session, ICQLegacySrvCatalog, body)
+}
+
+// handleUsageReport stores the usage report of the client (0x0532).
+func (h *V2Handler) handleUsageReport(session *LegacySession, pkt *v2Packet) error {
+	h.saveUsageReport(session, pkt.Data)
+	return nil
+}
+
+// handleSignupWatchReq stores a request about a person who is not registered yet
+// (0x0474, 0x047E).
+func (h *V2Handler) handleSignupWatchReq(session *LegacySession, pkt *v2Packet) error {
+	h.handleSignupWatch(session, pkt.Command, pkt.Data)
+	return nil
+}
+
+// handleAnnouncementsReq sends all announcements after the last one of the client
+// (0x04F6).
+func (h *V2Handler) handleAnnouncementsReq(session *LegacySession, pkt *v2Packet) error {
+	r := bodyReader{data: pkt.Data}
+	last := r.uint32()
+	if r.failed || v2IsMac(session) {
+		return nil
+	}
+	for _, record := range h.announcementsAfter(last) {
+		if err := h.send(session, ICQLegacySrvAnnouncement, announcementBody(record, h.charset)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

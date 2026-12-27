@@ -95,6 +95,29 @@ type ChatSessionRetriever interface {
 	AllSessions(cookie string) []*state.Session
 }
 
+// ICQUsageReportManager defines methods for reading the usage reports of legacy
+// ICQ clients.
+type ICQUsageReportManager interface {
+	// DeleteICQUsageReports deletes all stored reports.
+	DeleteICQUsageReports(ctx context.Context) error
+
+	// ICQUsageReports returns the stored reports in the order of their arrival.
+	ICQUsageReports(ctx context.Context) ([]state.ICQUsageReport, error)
+}
+
+// ICQCatalogManager defines methods for managing the lists that legacy ICQ
+// clients load from the server.
+type ICQCatalogManager interface {
+	// AddICQCatalogEntry validates and stores an entry and returns it with its ID.
+	AddICQCatalogEntry(ctx context.Context, catalog state.ICQCatalog, entry state.ICQCatalogEntry) (state.ICQCatalogEntry, error)
+
+	// DeleteICQCatalogEntry marks an entry as deleted.
+	DeleteICQCatalogEntry(ctx context.Context, catalog state.ICQCatalog, id uint16) error
+
+	// ICQCatalogEntries returns all entries of a catalog with the deleted ones.
+	ICQCatalogEntries(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error)
+}
+
 // DirectoryManager defines methods for managing interest categories and keywords
 // used in user profiles and directory listings.
 type DirectoryManager interface {
@@ -357,6 +380,33 @@ type aimDirectoryEntryHandle struct {
 
 type directoryCategoryCreate struct {
 	Name string `json:"name"`
+}
+
+// icqCatalogEntry is an entry of a list for legacy ICQ clients with its ID.
+type icqCatalogEntry struct {
+	ID uint16 `json:"id"`
+	state.ICQCatalogEntry
+}
+
+// icqUsageDay sums up the usage reports of legacy ICQ clients of one day (UTC).
+type icqUsageDay struct {
+	Day              string                          `json:"day"`
+	Users            int                             `json:"users"`
+	Builds           map[string]int                  `json:"builds"` // users by build number of the client
+	Occupations      map[string]int                  `json:"occupations"`
+	UsedAt           map[string]int                  `json:"used_at"`
+	Events           map[string]state.ICQUsageCounts `json:"events"`
+	ChatWindows      int                             `json:"chat_windows"`
+	ChatSeconds      int                             `json:"chat_seconds"`
+	WindowSeconds    int                             `json:"window_seconds"`
+	ConnectedSeconds int                             `json:"connected_seconds"`
+}
+
+// icqUsageReport is a usage report of one user.
+type icqUsageReport struct {
+	Received    time.Time  `json:"received"`
+	PeriodStart *time.Time `json:"period_start,omitempty"`
+	state.ICQUsageReport
 }
 
 type directoryKeywordCreate struct {

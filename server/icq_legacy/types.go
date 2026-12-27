@@ -85,6 +85,7 @@ type LegacySession struct {
 	DCSubversion uint16
 
 	// ClientBuild is the build number of a V2 client, with the client type in
+	surveyFlags uint32 // login flags with the answers to the usage survey
 	// the high word.
 	ClientBuild uint32
 
@@ -431,6 +432,27 @@ type AccountManager interface {
 // ContactPreAuthorizer stores the permission to add a user as a contact.
 type ContactPreAuthorizer interface {
 	RecordPreAuth(ctx context.Context, owner, requester state.IdentScreenName) error
+}
+
+// CatalogRetriever provides the lists that clients load from the server.
+type CatalogRetriever interface {
+	ICQCatalogEntries(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error)
+}
+
+// SignupWatchStore stores the requests of users about people who are not
+// registered yet.
+type SignupWatchStore interface {
+	// EndICQSignupWatch removes the parts of a request that are set in done.
+	EndICQSignupWatch(ctx context.Context, done state.ICQSignupWatch) error
+	// ICQSignupMatches returns the requests whose address a user has published
+	// and that were made by uin or are about uin.
+	ICQSignupMatches(ctx context.Context, uin uint32) ([]state.ICQSignupWatch, error)
+	SaveICQSignupWatch(ctx context.Context, watch state.ICQSignupWatch, now time.Time) error
+}
+
+// UsageReportStore stores the usage reports of clients.
+type UsageReportStore interface {
+	SaveICQUsageReport(ctx context.Context, report state.ICQUsageReport) error
 }
 
 // RelationshipFetcher provides the contact list and privacy relation of two users.

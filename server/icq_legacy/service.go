@@ -49,6 +49,9 @@ type ICQLegacyService struct {
 	buddyService          BuddyService
 	contactPreAuthorizer  ContactPreAuthorizer
 	relationshipFetcher   RelationshipFetcher
+	catalogRetriever      CatalogRetriever
+	usageReportStore      UsageReportStore // nil if the server collects no usage reports
+	signupWatchStore      SignupWatchStore
 	charset               encoding.Encoding // code page of the legacy clients
 	// legacySessionManager tracks legacy ICQ UDP sessions for presence, messaging,
 	// and contact notifications (shared with protocol handlers).
@@ -84,6 +87,9 @@ func NewICQLegacyService(
 	icbmSvc ICBMService,
 	contactPreAuthorizer ContactPreAuthorizer,
 	relationshipFetcher RelationshipFetcher,
+	catalogRetriever CatalogRetriever,
+	usageReportStore UsageReportStore,
+	signupWatchStore SignupWatchStore,
 	charset encoding.Encoding,
 	legacySessionManager *LegacySessionManager,
 	loginLimiter *IPRateLimiter,
@@ -105,6 +111,9 @@ func NewICQLegacyService(
 		icbmService:           icbmSvc,
 		contactPreAuthorizer:  contactPreAuthorizer,
 		relationshipFetcher:   relationshipFetcher,
+		catalogRetriever:      catalogRetriever,
+		usageReportStore:      usageReportStore,
+		signupWatchStore:      signupWatchStore,
 		charset:               charset,
 		legacySessionManager:  legacySessionManager,
 		loginLimiter:          loginLimiter,
@@ -671,8 +680,9 @@ func (s *ICQLegacyService) nextFreeUIN(ctx context.Context, after uint32) (uint3
 // Messages are converted from the internal OSCAR ICBM format to the legacy
 // LegacyOfflineMessage format suitable for delivery by protocol handlers.
 func (s *ICQLegacyService) GetOfflineMessages(ctx context.Context, uin uint32) ([]LegacyOfflineMessage, error) {
-	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
+	s.deliverSignupNotices(ctx, uin, true)
 
+	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
 	messages, err := s.offlineMessageManager.RetrieveMessages(ctx, screenName)
 	if err != nil {
 		return nil, fmt.Errorf("retrieving offline messages: %w", err)
@@ -720,31 +730,35 @@ func (s *ICQLegacyService) GetOfflineMessages(ctx context.Context, uin uint32) (
 // delivery at the next login.
 func (s *ICQLegacyService) StoreUndelivered(ctx context.Context, messages []LegacyOfflineMessage) {
 	for _, msg := range messages {
-		recipient := state.NewIdentScreenName(strconv.FormatUint(uint64(msg.ToUIN), 10))
-		_, err := s.offlineMessageManager.SaveMessage(ctx, state.OfflineMessage{
-			Sender:    state.NewIdentScreenName(strconv.FormatUint(uint64(msg.FromUIN), 10)),
-			Recipient: recipient,
-			Sent:      msg.Timestamp.UTC(),
-			Message: wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{
-				ChannelID:  wire.ICBMChannelICQ,
-				ScreenName: recipient.String(),
-				TLVRestBlock: wire.TLVRestBlock{
-					TLVList: wire.TLVList{
-						wire.NewTLVLE(wire.ICBMTLVData, wire.ICBMCh4Message{
-							UIN:         msg.FromUIN,
-							MessageType: uint8(msg.MsgType),
-							Flags:       icqMessageFlags(msg.MsgType),
-							Message:     msg.Message,
-						}),
-						wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
-					},
-				},
-			},
-		})
-		if err != nil {
+		if err := s.storeMessage(ctx, msg); err != nil {
 			s.logger.Error("failed to store undelivered message", "from", msg.FromUIN, "to", msg.ToUIN, "err", err)
 		}
 	}
+}
+
+// storeMessage stores a message for the next login of its recipient.
+func (s *ICQLegacyService) storeMessage(ctx context.Context, msg LegacyOfflineMessage) error {
+	_, err := s.offlineMessageManager.SaveMessage(ctx, state.OfflineMessage{
+		Sender:    uinScreenName(msg.FromUIN),
+		Recipient: uinScreenName(msg.ToUIN),
+		Sent:      msg.Timestamp.UTC(),
+		Message: wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{
+			ChannelID:  wire.ICBMChannelICQ,
+			ScreenName: uinScreenName(msg.ToUIN).String(),
+			TLVRestBlock: wire.TLVRestBlock{
+				TLVList: wire.TLVList{
+					wire.NewTLVLE(wire.ICBMTLVData, wire.ICBMCh4Message{
+						UIN:         msg.FromUIN,
+						MessageType: uint8(msg.MsgType),
+						Flags:       icqMessageFlags(msg.MsgType),
+						Message:     msg.Message,
+					}),
+					wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
+				},
+			},
+		},
+	})
+	return err
 }
 
 // AckOfflineMessages acknowledges and deletes offline messages for the given UIN.
@@ -965,7 +979,13 @@ func (s *ICQLegacyService) NotifyUserOffline(ctx context.Context, uin uint32) er
 // This is used by V3/V5 handlers when processing META_SET_BASIC (0x03EA) commands.
 func (s *ICQLegacyService) UpdateBasicInfo(ctx context.Context, uin uint32, info state.ICQBasicInfo) error {
 	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
-	return s.userUpdater.SetBasicInfo(ctx, screenName, info)
+	if err := s.userUpdater.SetBasicInfo(ctx, screenName, info); err != nil {
+		return err
+	}
+	if info.EmailAddress != "" && info.PublishEmail {
+		s.deliverSignupNotices(ctx, uin, false)
+	}
+	return nil
 }
 
 // UpdateWorkInfo updates a user's work information (company, department, position, etc.).
@@ -1042,6 +1062,21 @@ func (s *ICQLegacyService) SetAffiliations(ctx context.Context, uin uint32, affi
 func (s *ICQLegacyService) UpdatePermissions(ctx context.Context, uin uint32, info state.ICQPermissions) error {
 	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
 	return s.userUpdater.SetPermissions(ctx, screenName, info)
+}
+
+// CatalogEntries returns the entries of a list that clients load from the
+// server, with the deleted ones.
+func (s *ICQLegacyService) CatalogEntries(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error) {
+	return s.catalogRetriever.ICQCatalogEntries(ctx, catalog)
+}
+
+// SaveUsageReport stores a usage report if the server collects them.
+func (s *ICQLegacyService) SaveUsageReport(ctx context.Context, report state.ICQUsageReport) error {
+	if s.usageReportStore == nil {
+		return nil
+	}
+	report.Received = s.timeNow()
+	return s.usageReportStore.SaveICQUsageReport(ctx, report)
 }
 
 // Unregister closes the account of a user whose password is given. The account

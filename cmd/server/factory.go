@@ -457,6 +457,8 @@ func MgmtAPI(deps Container) *http.Server {
 		deps.sqLiteUserStore,          // accountManager
 		deps.sqLiteUserStore,          // profileRetriever
 		deps.sqLiteUserStore,          // icqProfileManager
+		deps.sqLiteUserStore,          // icqCatalogManager
+		deps.sqLiteUserStore,          // icqUsageReportManager
 		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
 		logger,
 	)
@@ -623,6 +625,10 @@ func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
 	)
 
 	// Create the ICQ legacy service
+	var usageReportStore icq_legacy.UsageReportStore
+	if deps.cfg.ICQLegacy.UsageStatistics {
+		usageReportStore = deps.sqLiteUserStore
+	}
 	icqLegacyService := icq_legacy.NewICQLegacyService(
 		authService,
 		deps.sqLiteUserStore, // userManager
@@ -638,6 +644,9 @@ func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
 		deps.icbmSvc,
 		deps.sqLiteUserStore, // contactPreAuthorizer
 		deps.sqLiteUserStore, // relationshipFetcher
+		deps.sqLiteUserStore, // catalogRetriever
+		usageReportStore,
+		deps.sqLiteUserStore, // signupWatchStore
 		deps.legacyCharset,
 		sessionManager, // legacySessionManager
 		icq_legacy.NewIPRateLimiter(rate.Every(1*time.Minute), 10),

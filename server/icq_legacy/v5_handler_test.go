@@ -34,11 +34,13 @@ type v5Env struct {
 	service  *mockLegacyService
 	sessions *LegacySessionManager
 	sent     map[string][]string
+	catalog  testCatalog
 }
 
 func newV5Env(t *testing.T) *v5Env {
 	sender := newMockPacketSender(t)
 	e := &v5Env{t: t, service: newMockLegacyService(t), sent: map[string][]string{}}
+	expectCatalog(e.service, &e.catalog)
 	e.sessions = NewLegacySessionManager(noopSessionRegistry{},
 		config.ICQLegacyConfig{DirectConnections: []int{5}}, slog.Default())
 	record := func(addr *net.UDPAddr, packet []byte) {
