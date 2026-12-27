@@ -31,8 +31,8 @@ type BARTService interface {
 
 // BuddyBroadcaster announces a user's arrival and departure to their watchers.
 type BuddyBroadcaster interface {
-	BroadcastBuddyArrived(ctx context.Context, screenName state.IdentScreenName, userInfo wire.TLVUserInfo) error
 	BroadcastBuddyDeparted(ctx context.Context, screenName state.IdentScreenName) error
+	BroadcastPresence(ctx context.Context, you *state.Session, viewers []state.IdentScreenName) error
 }
 
 // BuddyService adds and removes buddies that live only for the duration of the

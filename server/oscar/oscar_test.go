@@ -549,7 +549,7 @@ func TestOscarHandler_Handle_BOS_MultiSessionSignoff(t *testing.T) {
 
 	departureNotifier := newMockDepartureNotifier(t)
 	departureNotifier.EXPECT().
-		BroadcastBuddyArrived(mock.Anything, mock.Anything, mock.Anything).
+		BroadcastPresence(mock.Anything, mock.Anything, mock.Anything).
 		Return(nil)
 
 	chatSessionManager := newMockChatSessionManager(t)

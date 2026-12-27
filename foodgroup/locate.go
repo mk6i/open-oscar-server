@@ -201,10 +201,15 @@ func (s LocateService) UserInfoQuery(ctx context.Context, instance *state.Sessio
 		}
 
 		lookupSess = s.sessionRetriever.RetrieveSession(lookupSN)
-		if lookupSess == nil {
-			// user is offline
+		if lookupSess == nil || !lookupSess.VisibleTo(instance.IdentScreenName()) {
+			// user is offline or appears so to this user
 			return newLocateErr(inFrame.RequestID, wire.ErrorCodeNotLoggedOn), nil
 		}
+	}
+
+	userInfo := lookupSess.TLVUserInfo()
+	if lookupSN != instance.IdentScreenName() {
+		userInfo = userInfoForViewer(userInfo)
 	}
 
 	var list wire.TLVList
@@ -235,7 +240,7 @@ func (s LocateService) UserInfoQuery(ctx context.Context, instance *state.Sessio
 			RequestID: inFrame.RequestID,
 		},
 		Body: wire.SNAC_0x02_0x06_LocateUserInfoReply{
-			TLVUserInfo: lookupSess.TLVUserInfo(),
+			TLVUserInfo: userInfo,
 			LocateInfo: wire.TLVRestBlock{
 				TLVList: list,
 			},

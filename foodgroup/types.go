@@ -92,6 +92,11 @@ type buddyBroadcaster interface {
 	// BroadcastBuddyDeparted notifies all relevant users that the given user has gone offline.
 	BroadcastBuddyDeparted(ctx context.Context, screenName state.IdentScreenName) error
 
+	// BroadcastPresence sends an arrival to the viewers who may see the user and a
+	// departure to the others. No viewers means all users who have this user on
+	// their buddy list.
+	BroadcastPresence(ctx context.Context, you *state.Session, viewers []state.IdentScreenName) error
+
 	// BroadcastVisibility sends presence updates to the specified filter list.
 	// If sendDepartures is true, departure events are sent as well.
 	BroadcastVisibility(ctx context.Context, you *state.SessionInstance, filter []state.IdentScreenName, sendDepartures bool) error

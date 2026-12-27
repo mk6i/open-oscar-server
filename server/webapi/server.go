@@ -242,14 +242,8 @@ func NewServer(listeners []config.WebAPIListener, logger *slog.Logger, handler H
 			if shuttingDown(shutdownCtx) {
 				return
 			}
-			if instance.Session().Invisible() {
-				if err := handler.BuddyBroadcaster.BroadcastBuddyDeparted(shutdownCtx, instance.IdentScreenName()); err != nil {
-					logger.ErrorContext(shutdownCtx, "error sending buddy departure notifications", "err", err.Error())
-				}
-			} else {
-				if err := handler.BuddyBroadcaster.BroadcastBuddyArrived(shutdownCtx, instance.IdentScreenName(), instance.Session().TLVUserInfo()); err != nil {
-					logger.ErrorContext(shutdownCtx, "error sending buddy arrival notifications", "err", err.Error())
-				}
+			if err := handler.BuddyBroadcaster.BroadcastPresence(shutdownCtx, instance.Session(), nil); err != nil {
+				logger.ErrorContext(shutdownCtx, "error sending buddy presence notifications", "err", err.Error())
 			}
 		}
 	}

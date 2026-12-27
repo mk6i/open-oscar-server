@@ -357,7 +357,7 @@ func (h *PresenceHandler) getUserPresence(ctx context.Context, instance *state.S
 
 	presence.State, presence.IdleTime = buddyWebState(info.TLVUserInfo, instance.IdentScreenName().UIN() == 0)
 
-	// An offline user publishes nothing; locate still answers for an invisible one.
+	// An offline user publishes nothing.
 	if presence.State == "offline" {
 		return presence
 	}

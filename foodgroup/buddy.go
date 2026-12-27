@@ -3,6 +3,7 @@ package foodgroup
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
@@ -172,6 +173,12 @@ func (s BuddyService) BroadcastBuddyDeparted(ctx context.Context, screenName sta
 	return s.buddyBroadcaster.BroadcastBuddyDeparted(ctx, screenName)
 }
 
+// BroadcastPresence tells adjacent users about a change of the user's status or
+// visibility lists.
+func (s BuddyService) BroadcastPresence(ctx context.Context, you *state.Session, viewers []state.IdentScreenName) error {
+	return s.buddyBroadcaster.BroadcastPresence(ctx, you, viewers)
+}
+
 func (s BuddyService) BroadcastVisibility(ctx context.Context, you *state.SessionInstance, filter []state.IdentScreenName, doSendDepartures bool) error {
 	return s.buddyBroadcaster.BroadcastVisibility(ctx, you, filter, doSendDepartures)
 }
@@ -199,57 +206,126 @@ type buddyNotifier struct {
 	sessionRetriever    SessionRetriever
 }
 
-// BroadcastBuddyArrived sends the latest user info to the user's adjacent users.
+// BroadcastBuddyArrived sends the latest user info to the adjacent users who may
+// see the user (state.Session.VisibleTo).
 // While updates are sent via the wire.BuddyArrived SNAC, the message is not
 // only used to indicate the user coming online. It can also notify changes to
-// buddy icons, warning levels, invisibility status, etc.
+// buddy icons, warning levels, etc.
 func (s buddyNotifier) BroadcastBuddyArrived(ctx context.Context, screenName state.IdentScreenName, userInfo wire.TLVUserInfo) error {
-	if userInfo.IsInvisible() {
+	sess := s.sessionRetriever.RetrieveSession(screenName)
+	if sess == nil && userInfo.IsInvisible() {
 		return nil
 	}
-
-	users, err := s.relationshipFetcher.AllRelationships(ctx, screenName, nil)
+	watchers, err := s.watchers(ctx, screenName, nil)
 	if err != nil {
 		return err
 	}
-
-	var recipients []state.IdentScreenName
-	for _, user := range users {
-		if user.YouBlock || user.BlocksYou || !user.IsOnTheirList {
-			continue
-		}
-		recipients = append(recipients, user.User)
+	if sess != nil {
+		watchers, _ = splitByVisibility(sess, watchers)
 	}
+	s.messageRelayer.RelayToScreenNames(ctx, watchers, buddyArrivedMsg(userInfo))
+	return nil
+}
 
-	s.messageRelayer.RelayToScreenNames(ctx, recipients, wire.SNACMessage{
+// BroadcastBuddyDeparted tells the adjacent users that the user signed off. While
+// the session of the user is still open, users who could not see the user are
+// left out.
+func (s buddyNotifier) BroadcastBuddyDeparted(ctx context.Context, screenName state.IdentScreenName) error {
+	watchers, err := s.watchers(ctx, screenName, nil)
+	if err != nil {
+		return err
+	}
+	if sess := s.sessionRetriever.RetrieveSession(screenName); sess != nil {
+		watchers, _ = splitByVisibility(sess, watchers)
+	}
+	s.messageRelayer.RelayToScreenNames(ctx, watchers, buddyDepartedMsg(screenName))
+	return nil
+}
+
+// BroadcastPresence tells adjacent users about a change of the user's status or
+// visibility lists: an arrival to those who may see the user, a departure to the
+// others. If viewers is empty, it goes to all adjacent users, but those on the
+// user's hiddenFrom list learn nothing, because a departure would reveal that the
+// user is online.
+func (s buddyNotifier) BroadcastPresence(ctx context.Context, you *state.Session, viewers []state.IdentScreenName) error {
+	watchers, err := s.watchers(ctx, you.IdentScreenName(), viewers)
+	if err != nil {
+		return err
+	}
+	visible, hidden := splitByVisibility(you, watchers)
+	if len(visible) > 0 {
+		s.messageRelayer.RelayToScreenNames(ctx, visible, buddyArrivedMsg(you.TLVUserInfo()))
+	}
+	if len(viewers) == 0 {
+		hidden = slices.DeleteFunc(hidden, you.HiddenFrom)
+	}
+	if len(hidden) > 0 {
+		s.messageRelayer.RelayToScreenNames(ctx, hidden, buddyDepartedMsg(you.IdentScreenName()))
+	}
+	return nil
+}
+
+// watchers returns the users who have the user on their buddy list, without
+// those who block or are blocked. A filter that is not empty limits the result.
+func (s buddyNotifier) watchers(ctx context.Context, screenName state.IdentScreenName, filter []state.IdentScreenName) ([]state.IdentScreenName, error) {
+	users, err := s.relationshipFetcher.AllRelationships(ctx, screenName, filter)
+	if err != nil {
+		return nil, fmt.Errorf("retrieving relationships: %w", err)
+	}
+	var watchers []state.IdentScreenName
+	for _, user := range users {
+		if !user.YouBlock && !user.BlocksYou && user.IsOnTheirList {
+			watchers = append(watchers, user.User)
+		}
+	}
+	return watchers, nil
+}
+
+// splitByVisibility separates the viewers who may see the owner of a session from
+// those who may not.
+func splitByVisibility(sess *state.Session, viewers []state.IdentScreenName) (visible, hidden []state.IdentScreenName) {
+	for _, viewer := range viewers {
+		if sess.VisibleTo(viewer) {
+			visible = append(visible, viewer)
+		} else {
+			hidden = append(hidden, viewer)
+		}
+	}
+	return visible, hidden
+}
+
+// userInfoForViewer returns user info without the invisible flag. Clients show a
+// user with that flag as offline or invisible, even to viewers who may see the
+// user.
+func userInfoForViewer(userInfo wire.TLVUserInfo) wire.TLVUserInfo {
+	if !userInfo.IsInvisible() {
+		return userInfo
+	}
+	status, _ := userInfo.Uint32BE(wire.OServiceUserInfoStatus)
+	userInfo.TLVList = slices.Clone(userInfo.TLVList)
+	for i, tlv := range userInfo.TLVList {
+		if tlv.Tag == wire.OServiceUserInfoStatus {
+			userInfo.TLVList[i] = wire.NewTLVBE(wire.OServiceUserInfoStatus, status&^wire.OServiceUserStatusInvisible)
+		}
+	}
+	return userInfo
+}
+
+func buddyArrivedMsg(userInfo wire.TLVUserInfo) wire.SNACMessage {
+	return wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Buddy,
 			SubGroup:  wire.BuddyArrived,
 			RequestID: wire.ReqIDFromServer,
 		},
 		Body: wire.SNAC_0x03_0x0B_BuddyArrived{
-			TLVUserInfo: userInfo,
+			TLVUserInfo: userInfoForViewer(userInfo),
 		},
-	})
-
-	return nil
+	}
 }
 
-func (s buddyNotifier) BroadcastBuddyDeparted(ctx context.Context, screenName state.IdentScreenName) error {
-	users, err := s.relationshipFetcher.AllRelationships(ctx, screenName, nil)
-	if err != nil {
-		return err
-	}
-
-	var recipients []state.IdentScreenName
-	for _, user := range users {
-		if user.YouBlock || user.BlocksYou || !user.IsOnTheirList {
-			continue
-		}
-		recipients = append(recipients, user.User)
-	}
-
-	s.messageRelayer.RelayToScreenNames(ctx, recipients, wire.SNACMessage{
+func buddyDepartedMsg(screenName state.IdentScreenName) wire.SNACMessage {
+	return wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Buddy,
 			SubGroup:  wire.BuddyDeparted,
@@ -270,9 +346,7 @@ func (s buddyNotifier) BroadcastBuddyDeparted(ctx context.Context, screenName st
 				},
 			},
 		},
-	})
-
-	return nil
+	}
 }
 
 // BroadcastVisibility sends you and related users arrival/departure
@@ -288,6 +362,8 @@ func (s buddyNotifier) BroadcastBuddyDeparted(ctx context.Context, screenName st
 //   - Sends departure notifications to users that you block who have you on
 //     their buddy lists (if doSendDepartures is true).
 //   - Don't send notifications for any user that blocks you.
+//   - Don't send arrival notifications about a user to someone who may not see
+//     that user (state.Session.VisibleTo).
 //
 // This method is called when your visibility settings change, ensuring that
 // all relevant users are notified of your arrival or departure status.
@@ -316,11 +392,11 @@ func (s buddyNotifier) BroadcastVisibility(
 		}
 
 		if !relationship.YouBlock {
-			if relationship.IsOnTheirList {
+			if relationship.IsOnTheirList && you.Session().VisibleTo(relationship.User) {
 				// tell them you're online
 				s.unicastBuddyArrived(ctx, yourTLVInfo, theirSess.IdentScreenName())
 			}
-			if relationship.IsOnYourList {
+			if relationship.IsOnYourList && theirSess.VisibleTo(you.IdentScreenName()) {
 				theirInfo := theirSess.TLVUserInfo()
 				// tell you they're online
 				s.unicastBuddyArrived(ctx, theirInfo, you.IdentScreenName())
@@ -361,19 +437,7 @@ func (s buddyNotifier) unicastBuddyDeparted(ctx context.Context, from *state.Ses
 // unicastBuddyArrived sends the latest user info to a particular user.
 // While updates are sent via the wire.BuddyArrived SNAC, the message is not
 // only used to indicate the user coming online. It can also notify changes to
-// buddy icons, warning levels, invisibility status, etc.
+// buddy icons, warning levels, etc.
 func (s buddyNotifier) unicastBuddyArrived(ctx context.Context, userInfo wire.TLVUserInfo, to state.IdentScreenName) {
-	if userInfo.IsInvisible() {
-		return
-	}
-	s.messageRelayer.RelayToScreenName(ctx, to, wire.SNACMessage{
-		Frame: wire.SNACFrame{
-			FoodGroup: wire.Buddy,
-			SubGroup:  wire.BuddyArrived,
-			RequestID: wire.ReqIDFromServer,
-		},
-		Body: wire.SNAC_0x03_0x0B_BuddyArrived{
-			TLVUserInfo: userInfo,
-		},
-	})
+	s.messageRelayer.RelayToScreenName(ctx, to, buddyArrivedMsg(userInfo))
 }
