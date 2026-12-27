@@ -359,10 +359,10 @@ const (
 	OServiceTLVTagsSSLState       uint16 = 0x8E
 	OserviceTLVTagsSSLUseSSL      uint16 = 0x8C
 	OServiceTLVTagsMOTDMessage    uint16 = 0x0B
-	OServiceTLVTagsMOTDAdBox      uint16 = 0x05
+	OServiceTLVTagsMOTDNoAIMToday uint16 = 0x01 // turns off AIM Today in AIM 5.9 (MOTD type 5)
+	OServiceTLVTagsMOTDAdBox      uint16 = 0x05 // selects the box at the top of the Buddy List (MOTD type 5)
 
-	OServiceMOTDTypeClientSettings uint16 = 0x05 // TLVs that change client features
-	OServiceMOTDAdBoxImage         uint32 = 0x04 // show an image file instead of a web page
+	OServiceMOTDAdBoxImage uint32 = 0x04 // show an image file instead of a web page
 
 	OServiceDiscErrNewLogin   uint8 = 0x01
 	OServiceDiscErrAccDeleted uint8 = 0x02
