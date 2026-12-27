@@ -43,6 +43,10 @@ var (
 		Name:   "OSCAR_ADVERTISED_LISTENERS_SSL",
 		Format: "NAME://HOST:PORT (e.g., LOCAL://127.0.0.1:5193)",
 	}
+	arsAdvertisedVar = listenerVar{
+		Name:   "ARS_ADVERTISED_IPS",
+		Format: "NAME://IPv4 (e.g., LOCAL://192.168.1.10)",
+	}
 	kerberosListenersVar = listenerVar{
 		Name:   "KERBEROS_LISTENERS",
 		Format: "NAME://HOST:PORT[?client_addr=x_forwarded_for] (e.g., LOCAL://0.0.0.0:1088)",
@@ -132,6 +136,10 @@ type ListenerGroup struct {
 	BOSListenProxyProtocol    bool
 	BOSListenProxyProtocolSSL bool
 	KerberosForwardedFor      bool
+	// ARSAdvertisedIP is the IPv4 address the server tells AOL proxy server
+	// (ARS) clients to join at. Every group has one when ARS is enabled; it is
+	// the zero Addr otherwise.
+	ARSAdvertisedIP netip.Addr
 }
 
 // HasSSL reports whether clients can reach this group over SSL. Config
@@ -193,16 +201,20 @@ func (e Endpoint) AdvertisedHost() string {
 //go:generate go run ../cmd/config_generator unix settings.env basic
 //go:generate go run ../cmd/config_generator unix ssl/settings.env ssl
 type Config struct {
-	BOSListeners            []string `envconfig:"OSCAR_LISTENERS" required:"true" basic:"LOCAL://0.0.0.0:5190" ssl:"LOCAL://0.0.0.0:5192?client_addr=proxy_protocol" description:"Network listeners for core OSCAR services. For multi-homed servers, allows users to connect from multiple networks. For example, you can allow both LAN and Internet clients to connect to the same server using different connection settings.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- Listener names and ports must be unique\n\t- Listener names are user-defined\n\t- Each listener needs a listener in OSCAR_ADVERTISED_LISTENERS_PLAIN\n\t- Append ?client_addr=proxy_protocol if nginx sends PROXY protocol headers to this listener (proxy_protocol on). The server needs it to see the client's IP address.\n\nExamples:\n\t// Listen on all interfaces\n\tLAN://0.0.0.0:5190\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:5190,LAN://192.168.1.10:5191\n\t// Behind a proxy that sends PROXY protocol headers\n\tLAN://0.0.0.0:5190?client_addr=proxy_protocol"`
-	BOSAdvertisedHostsPlain []string `envconfig:"OSCAR_ADVERTISED_LISTENERS_PLAIN" required:"true" basic:"LOCAL://127.0.0.1:5190" ssl:"LOCAL://ras.dev:5190" description:"Hostnames published by the server that clients connect to for accessing various OSCAR services. These hostnames are NOT the bind addresses. For multi-homed use servers, allows clients to connect using separate hostnames per network.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- Each listener config must correspond to a config in OSCAR_LISTENERS\n\t- Clients MUST be able to connect to these hostnames\n\nExamples:\n\t// Local LAN config, server behind NAT\n\tLAN://192.168.1.10:5190\n\t// Separate Internet and LAN config\n\tWAN://aim.example.com:5190,LAN://192.168.1.10:5191"`
-	BOSListenersSSL         []string `envconfig:"OSCAR_LISTENERS_SSL" required:"false" basic:"" ssl:"LOCAL://0.0.0.0:5191?client_addr=proxy_protocol" description:"Network listeners for core OSCAR services that receive decrypted traffic from an SSL terminator such as nginx. Clients that connect through these listeners are redirected to the hostnames in OSCAR_ADVERTISED_LISTENERS_SSL, keeping them on the SSL path for the rest of the session.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- Listener names and ports must be unique\n\t- Each listener needs a listener in OSCAR_LISTENERS and OSCAR_ADVERTISED_LISTENERS_SSL\n\t- A listener without a matching OSCAR_ADVERTISED_LISTENERS_SSL entry is not started\n\t- Supports ?client_addr=proxy_protocol, as described in OSCAR_LISTENERS. The bundled nginx config sends PROXY protocol headers, so its listeners need it\n\nExamples:\n\t// Behind the bundled nginx config, on all interfaces\n\tLAN://0.0.0.0:5191?client_addr=proxy_protocol\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:5191?client_addr=proxy_protocol,LAN://192.168.1.10:5192?client_addr=proxy_protocol"`
-	BOSAdvertisedHostsSSL   []string `envconfig:"OSCAR_ADVERTISED_LISTENERS_SSL" required:"false" basic:"" ssl:"LOCAL://ras.dev:5193" description:"Same as OSCAR_ADVERTISED_LISTENERS_PLAIN, except the hostname is for the server that terminates SSL. Each listener defined here must have a matching listener in OSCAR_LISTENERS_SSL for the terminator to forward decrypted traffic to."`
-	KerberosListeners       []string `envconfig:"KERBEROS_LISTENERS" required:"false" basic:"" ssl:"LOCAL://0.0.0.0:1088?client_addr=x_forwarded_for" description:"Network listeners for Kerberos authentication.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- A listener starts only if its name matches a listener in OSCAR_LISTENERS_SSL\n\nAppend ?client_addr=x_forwarded_for if nginx proxies Kerberos requests to this listener. The server needs it to see the client's IP address.\n\nExamples:\n\t// Listen on all interfaces\n\tLAN://0.0.0.0:1088\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:1088,LAN://192.168.1.10:1087"`
-	TOCListeners            []string `envconfig:"TOC_LISTENERS" required:"true" basic:"0.0.0.0:9898" ssl:"0.0.0.0:9898" description:"Network listeners for TOC protocol service.\n\nFormat: Comma-separated list of hostname:port pairs.\n\nExamples:\n\t// All interfaces\n\t0.0.0.0:9898\n\t// Multiple listeners\n\t0.0.0.0:9898,192.168.1.10:9899"`
-	APIListener             string   `envconfig:"API_LISTENER" required:"true" basic:"127.0.0.1:8080" ssl:"127.0.0.1:8080" description:"Network listener for management API binds to. Only 1 listener can be specified. (Default 127.0.0.1 restricts to same machine only)."`
-	WebAPIEnabled           bool     `envconfig:"WEBAPI_ENABLED" required:"false" default:"true" basic:"true" ssl:"true" description:"Enable the WebAPI, which serves web-based AIM clients such as AIM Express. When enabled, the server listens on WEBAPI_LISTENERS."`
-	WebAPIListeners         []string `envconfig:"WEBAPI_LISTENERS" required:"false" basic:"0.0.0.0:8081" ssl:"0.0.0.0:8081?client_addr=x_forwarded_for" description:"Network listeners for WebAPI.\n\nFormat: Comma-separated list of hostname:port pairs. Append ?client_addr=x_forwarded_for if nginx proxies Web API requests to this listener. The server needs it to see the client's IP address and whether the client connected over HTTPS.\n\nExamples:\n\t// All interfaces\n\t0.0.0.0:8081\n\t// Multiple listeners\n\t0.0.0.0:8081,192.168.1.10:8082"`
-	WebAPIAllowedOrigins    []string `envconfig:"WEBAPI_ALLOWED_ORIGINS" required:"false" basic:"http://localhost:*" ssl:"http://localhost:*" description:"Origins allowed to call the WebAPI from a browser (CORS). A browser blocks a cross-origin response whose origin is not listed here, so the client serving the web app must appear in this list.\n\nFormat:\n\t- Comma-separated list of [SCHEME]://[HOSTNAME]:[PORT]\n\t- An origin is the scheme, host and port together: a client served from another port needs its own entry\n\t- Omit the port when it is the scheme default, the way a browser writes it: https://aim.example.com, not https://aim.example.com:443\n\t- No trailing slash, path, query or fragment\n\t- An entry may contain one wildcard (*) standing in for 0 or more characters, in the host or the port: https://*.example.com, http://localhost:* . Only one wildcard per entry, the scheme cannot be wildcarded, and matching one costs a little more per request\n\t- A lone * allows any origin, which is also what an unset or empty value means\n\nExamples:\n\t// Single origin\n\thttps://ras.dev\n\t// Web app on a separate port, plus the API host itself\n\thttp://localhost:8000,https://ras.dev\n\t// Any origin (development only)\n\t*"`
+	BOSListeners            []string      `envconfig:"OSCAR_LISTENERS" required:"true" basic:"LOCAL://0.0.0.0:5190" ssl:"LOCAL://0.0.0.0:5192?client_addr=proxy_protocol" description:"Network listeners for core OSCAR services. For multi-homed servers, allows users to connect from multiple networks. For example, you can allow both LAN and Internet clients to connect to the same server using different connection settings.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- Listener names and ports must be unique\n\t- Listener names are user-defined\n\t- Each listener needs a listener in OSCAR_ADVERTISED_LISTENERS_PLAIN\n\t- Append ?client_addr=proxy_protocol if nginx sends PROXY protocol headers to this listener (proxy_protocol on). The server needs it to see the client's IP address.\n\nExamples:\n\t// Listen on all interfaces\n\tLAN://0.0.0.0:5190\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:5190,LAN://192.168.1.10:5191\n\t// Behind a proxy that sends PROXY protocol headers\n\tLAN://0.0.0.0:5190?client_addr=proxy_protocol"`
+	BOSAdvertisedHostsPlain []string      `envconfig:"OSCAR_ADVERTISED_LISTENERS_PLAIN" required:"true" basic:"LOCAL://127.0.0.1:5190" ssl:"LOCAL://ras.dev:5190" description:"Hostnames published by the server that clients connect to for accessing various OSCAR services. These hostnames are NOT the bind addresses. For multi-homed use servers, allows clients to connect using separate hostnames per network.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- Each listener config must correspond to a config in OSCAR_LISTENERS\n\t- Clients MUST be able to connect to these hostnames\n\nExamples:\n\t// Local LAN config, server behind NAT\n\tLAN://192.168.1.10:5190\n\t// Separate Internet and LAN config\n\tWAN://aim.example.com:5190,LAN://192.168.1.10:5191"`
+	BOSListenersSSL         []string      `envconfig:"OSCAR_LISTENERS_SSL" required:"false" basic:"" ssl:"LOCAL://0.0.0.0:5191?client_addr=proxy_protocol" description:"Network listeners for core OSCAR services that receive decrypted traffic from an SSL terminator such as nginx. Clients that connect through these listeners are redirected to the hostnames in OSCAR_ADVERTISED_LISTENERS_SSL, keeping them on the SSL path for the rest of the session.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- Listener names and ports must be unique\n\t- Each listener needs a listener in OSCAR_LISTENERS and OSCAR_ADVERTISED_LISTENERS_SSL\n\t- A listener without a matching OSCAR_ADVERTISED_LISTENERS_SSL entry is not started\n\t- Supports ?client_addr=proxy_protocol, as described in OSCAR_LISTENERS. The bundled nginx config sends PROXY protocol headers, so its listeners need it\n\nExamples:\n\t// Behind the bundled nginx config, on all interfaces\n\tLAN://0.0.0.0:5191?client_addr=proxy_protocol\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:5191?client_addr=proxy_protocol,LAN://192.168.1.10:5192?client_addr=proxy_protocol"`
+	BOSAdvertisedHostsSSL   []string      `envconfig:"OSCAR_ADVERTISED_LISTENERS_SSL" required:"false" basic:"" ssl:"LOCAL://ras.dev:5193" description:"Same as OSCAR_ADVERTISED_LISTENERS_PLAIN, except the hostname is for the server that terminates SSL. Each listener defined here must have a matching listener in OSCAR_LISTENERS_SSL for the terminator to forward decrypted traffic to."`
+	ARSEnabled              bool          `envconfig:"ARS_ENABLED" required:"false" default:"false" basic:"false" ssl:"false" description:"Enable the AOL proxy server (ARS), which carries Direct IM and file transfers for AIM and Pidgin clients that can't connect to each other directly or are set to always use it. Clients connect to it on the OSCAR listener's port 5190. The rendezvous relay (RELAY_ENABLED) works for most uses; enable ARS only out of historical curiosity. Enabling it slows logins slightly, because the OSCAR listener waits up to ARS_DETECT_TIMEOUT for each new connection's first bytes."`
+	ARSAdvertisedIPs        []string      `envconfig:"ARS_ADVERTISED_IPS" required:"false" basic:"LOCAL://127.0.0.1" ssl:"LOCAL://127.0.0.1" description:"IPv4 addresses, one per listener, that clients using the AOL proxy server (ARS) for Direct IM and file transfers are sent to. The client the proxy session is for connects to this address on port 5190, so it must reach the listener in OSCAR_LISTENERS there. Every listener in OSCAR_LISTENERS needs an entry when ARS_ENABLED is true.\n\nFormat:\n\t- Comma-separated list of [NAME]://[IPv4]\n\t- Each name must match a listener in OSCAR_LISTENERS\n\t- No port: clients always connect on 5190\n\nExamples:\n\t// Server on a LAN\n\tLAN://192.168.1.10\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206,LAN://192.168.1.10"`
+	ARSDetectTimeout        time.Duration `envconfig:"ARS_DETECT_TIMEOUT" required:"false" default:"500ms" basic:"500ms" ssl:"500ms" description:"How long the OSCAR listener waits for a new connection's first bytes, to tell a client using the AOL proxy server (ARS), which speaks first, from an OSCAR client. An OSCAR client that waits for the server to speak first, including the connections TOC and the WebAPI open, starts its session this much later. Too short, and an ARS client on a slow link is taken for an OSCAR client and its proxy session fails.\n\nUsed only when ARS_ENABLED is true.\n\nFormat: a positive duration such as 500ms or 1s."`
+	ARSDailyLimitMB         int           `envconfig:"ARS_DAILY_LIMIT_MB" required:"false" default:"1024" basic:"1024" ssl:"1024" description:"The most megabytes a screen name can send through the AOL proxy server (ARS) in a day, over all of its Direct IM and file transfer sessions. What it receives doesn't count, and neither do the first 8 KB it sends in a session, which cover the acknowledgements a file's receiver sends. A screen name that reaches the limit can't send more until the next day, but can still receive. Days start at midnight UTC, and the counts start over when the server restarts. 0 means no limit.\n\nUsed only when ARS_ENABLED is true."`
+	KerberosListeners       []string      `envconfig:"KERBEROS_LISTENERS" required:"false" basic:"" ssl:"LOCAL://0.0.0.0:1088?client_addr=x_forwarded_for" description:"Network listeners for Kerberos authentication.\n\nFormat:\n\t- Comma-separated list of [NAME]://[HOSTNAME]:[PORT]\n\t- A listener starts only if its name matches a listener in OSCAR_LISTENERS_SSL\n\nAppend ?client_addr=x_forwarded_for if nginx proxies Kerberos requests to this listener. The server needs it to see the client's IP address.\n\nExamples:\n\t// Listen on all interfaces\n\tLAN://0.0.0.0:1088\n\t// Separate Internet and LAN config\n\tWAN://142.250.176.206:1088,LAN://192.168.1.10:1087"`
+	TOCListeners            []string      `envconfig:"TOC_LISTENERS" required:"true" basic:"0.0.0.0:9898" ssl:"0.0.0.0:9898" description:"Network listeners for TOC protocol service.\n\nFormat: Comma-separated list of hostname:port pairs.\n\nExamples:\n\t// All interfaces\n\t0.0.0.0:9898\n\t// Multiple listeners\n\t0.0.0.0:9898,192.168.1.10:9899"`
+	APIListener             string        `envconfig:"API_LISTENER" required:"true" basic:"127.0.0.1:8080" ssl:"127.0.0.1:8080" description:"Network listener for management API binds to. Only 1 listener can be specified. (Default 127.0.0.1 restricts to same machine only)."`
+	WebAPIEnabled           bool          `envconfig:"WEBAPI_ENABLED" required:"false" default:"true" basic:"true" ssl:"true" description:"Enable the WebAPI, which serves web-based AIM clients such as AIM Express. When enabled, the server listens on WEBAPI_LISTENERS."`
+	WebAPIListeners         []string      `envconfig:"WEBAPI_LISTENERS" required:"false" basic:"0.0.0.0:8081" ssl:"0.0.0.0:8081?client_addr=x_forwarded_for" description:"Network listeners for WebAPI.\n\nFormat: Comma-separated list of hostname:port pairs. Append ?client_addr=x_forwarded_for if nginx proxies Web API requests to this listener. The server needs it to see the client's IP address and whether the client connected over HTTPS.\n\nExamples:\n\t// All interfaces\n\t0.0.0.0:8081\n\t// Multiple listeners\n\t0.0.0.0:8081,192.168.1.10:8082"`
+	WebAPIAllowedOrigins    []string      `envconfig:"WEBAPI_ALLOWED_ORIGINS" required:"false" basic:"http://localhost:*" ssl:"http://localhost:*" description:"Origins allowed to call the WebAPI from a browser (CORS). A browser blocks a cross-origin response whose origin is not listed here, so the client serving the web app must appear in this list.\n\nFormat:\n\t- Comma-separated list of [SCHEME]://[HOSTNAME]:[PORT]\n\t- An origin is the scheme, host and port together: a client served from another port needs its own entry\n\t- Omit the port when it is the scheme default, the way a browser writes it: https://aim.example.com, not https://aim.example.com:443\n\t- No trailing slash, path, query or fragment\n\t- An entry may contain one wildcard (*) standing in for 0 or more characters, in the host or the port: https://*.example.com, http://localhost:* . Only one wildcard per entry, the scheme cannot be wildcarded, and matching one costs a little more per request\n\t- A lone * allows any origin, which is also what an unset or empty value means\n\nExamples:\n\t// Single origin\n\thttps://ras.dev\n\t// Web app on a separate port, plus the API host itself\n\thttp://localhost:8000,https://ras.dev\n\t// Any origin (development only)\n\t*"`
 
 	DBPath                 string `envconfig:"DB_PATH" required:"true" basic:"oscar.sqlite" ssl:"oscar.sqlite" description:"The path to the SQLite database file. The file and DB schema are auto-created if they doesn't exist."`
 	DisableAuth            bool   `envconfig:"DISABLE_AUTH" required:"true" basic:"true" ssl:"true" description:"Disable password check and auto-create new users at login time. Useful for quickly creating new accounts during development without having to register new users via the management API."`
@@ -347,6 +359,14 @@ func clientAddrParam(rawQuery string, source string) (bool, error) {
 		return false, fmt.Errorf("client_addr must be %q on this listener, got %q", source, values[0])
 	}
 	return true, nil
+}
+
+// arsAdvertisedIPs returns ARS_ADVERTISED_IPS, or nothing when ARS is off.
+func (c *Config) arsAdvertisedIPs() []string {
+	if !c.ARSEnabled {
+		return nil
+	}
+	return c.ARSAdvertisedIPs
 }
 
 func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
@@ -505,6 +525,41 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 		m[u.Scheme].KerberosForwardedFor = forwardedFor
 	}
 
+	// Parse ARS advertised IPs, which name listeners defined above
+	for _, uriStr := range c.arsAdvertisedIPs() {
+		uriStr = strings.TrimSpace(uriStr)
+		if uriStr == "" {
+			continue
+		}
+		formatErr := func(err error) error {
+			return uriFormatError{Var: arsAdvertisedVar, URI: uriStr, Err: err}
+		}
+		u, err := url.Parse(uriStr)
+		if err != nil {
+			return nil, formatErr(err)
+		}
+		switch {
+		case u.Scheme == "":
+			return nil, formatErr(errors.New("missing scheme"))
+		case u.Port() != "":
+			return nil, formatErr(errors.New("unexpected port; clients always connect on 5190"))
+		case u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || strings.Contains(uriStr, "#"):
+			return nil, formatErr(errors.New("only a name and an IPv4 address are allowed"))
+		}
+		ip, err := netip.ParseAddr(u.Hostname())
+		if err != nil || !ip.Is4() {
+			return nil, formatErr(errors.New("host must be an IPv4 address"))
+		}
+		g, ok := m[u.Scheme]
+		if !ok {
+			return nil, fmt.Errorf("ARS_ADVERTISED_IPS names listener `%s://`, which OSCAR_LISTENERS doesn't define", u.Scheme)
+		}
+		if g.ARSAdvertisedIP.IsValid() {
+			return nil, errDuplicateListener
+		}
+		g.ARSAdvertisedIP = ip
+	}
+
 	ret := make([]ListenerGroup, 0, len(m))
 
 	for k, v := range m {
@@ -515,6 +570,8 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 			return nil, fmt.Errorf("missing BOS listen address for listener `%s://`", k)
 		case v.HasSSL() && v.BOSListenAddressSSL == "":
 			return nil, fmt.Errorf("missing SSL BOS listen address for listener `%s://`. OSCAR_ADVERTISED_LISTENERS_SSL defines this listener, so OSCAR_LISTENERS_SSL needs a matching entry for the SSL terminator (e.g. OSCAR_LISTENERS_SSL=%s://0.0.0.0:5191?client_addr=proxy_protocol)", k, strings.ToUpper(k))
+		case c.ARSEnabled && !v.ARSAdvertisedIP.IsValid():
+			return nil, fmt.Errorf("missing ARS_ADVERTISED_IPS entry for listener `%s://`: an IPv4 address is required for each listener when ARS_ENABLED is true (e.g. ARS_ADVERTISED_IPS=%s://192.168.1.10)", k, strings.ToUpper(k))
 		}
 		v.Name = k
 		ret = append(ret, *v)
@@ -580,6 +637,12 @@ func (c *Config) ParseICBMLegacyCharset() (encoding.Encoding, error) {
 }
 
 func (c *Config) Validate() error {
+	if c.ARSEnabled && c.ARSDetectTimeout <= 0 {
+		return fmt.Errorf("invalid ARS_DETECT_TIMEOUT %s: a positive duration such as 500ms is required when ARS_ENABLED is true", c.ARSDetectTimeout)
+	}
+	if c.ARSEnabled && c.ARSDailyLimitMB < 0 {
+		return fmt.Errorf("invalid ARS_DAILY_LIMIT_MB %d: a number of megabytes, or 0 for no limit, is required when ARS_ENABLED is true", c.ARSDailyLimitMB)
+	}
 	if c.RelayEnabled {
 		if len(c.RelayListeners) == 0 {
 			return errors.New("RELAY_ENABLED needs RELAY_LISTENERS")

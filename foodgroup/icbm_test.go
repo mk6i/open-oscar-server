@@ -3527,7 +3527,7 @@ func TestICBMService_EvilRequest(t *testing.T) {
 }
 
 func TestICBMService_ParameterQuery(t *testing.T) {
-	svc := NewICBMService(nil, nil, nil, nil, nil, nil, nil, nil, wire.DefaultSNACRateLimits(), charmap.Windows1251, slog.Default())
+	svc := NewICBMService(nil, nil, nil, nil, nil, nil, nil, nil, nil, wire.DefaultSNACRateLimits(), charmap.Windows1251, slog.Default())
 
 	have := svc.ParameterQuery(context.TODO(), wire.SNACFrame{RequestID: 1234})
 	want := wire.SNACMessage{
@@ -3678,7 +3678,7 @@ func TestICBMService_ClientErr(t *testing.T) {
 				messageRelayer.EXPECT().RelayToScreenName(matchContext(), params.screenName, params.message)
 			}
 
-			svc := NewICBMService(nil, messageRelayer, nil, relationshipFetcher, nil, nil, nil, nil, wire.DefaultSNACRateLimits(), charmap.Windows1251, slog.Default())
+			svc := NewICBMService(nil, messageRelayer, nil, relationshipFetcher, nil, nil, nil, nil, nil, wire.DefaultSNACRateLimits(), charmap.Windows1251, slog.Default())
 
 			err := svc.ClientErr(context.Background(), sender, wire.SNACFrame{RequestID: 1234}, tt.inBody)
 			assert.ErrorIs(t, err, tt.wantErr)
@@ -3716,7 +3716,7 @@ func TestICBMService_ClientErr_rendezvousBroker(t *testing.T) {
 			if tt.wantRefusal {
 				rendezvousBroker.EXPECT().RefuseRendezvous(uint64(1234))
 			}
-			svc := NewICBMService(nil, messageRelayer, nil, relationshipFetcher, nil, nil, nil, nil, wire.DefaultSNACRateLimits(), charmap.Windows1251, slog.Default())
+			svc := NewICBMService(nil, messageRelayer, nil, relationshipFetcher, nil, nil, nil, nil, nil, wire.DefaultSNACRateLimits(), charmap.Windows1251, slog.Default())
 			svc.SetRendezvousBroker(rendezvousBroker)
 
 			err := svc.ClientErr(context.Background(), newTestInstance("recipient"), wire.SNACFrame{}, wire.SNAC_0x04_0x0B_ICBMClientErr{
@@ -4869,4 +4869,74 @@ func TestICBMService_rendezvousTLV(t *testing.T) {
 			assert.Equal(t, tt.wantVerified, got.HasTag(wire.ICBMRdvTLVTagsVerifiedIP))
 		})
 	}
+}
+
+func TestICBMService_rendezvousTLV_ARS(t *testing.T) {
+	remote := netip.MustParseAddrPort("203.0.113.9:4000")
+	sess := state.NewSession()
+	instance := sess.AddInstance()
+	instance.SetRemoteAddr(&remote)
+	them := state.NewIdentScreenName("them")
+
+	// an ARS proposal: the proxy's IP and the session PIN, as Pidgin sends it
+	frag := wire.ICBMCh2Fragment{
+		Type:       wire.ICBMRdvMessagePropose,
+		Cookie:     [8]byte{1, 2, 3, 4, 5, 6, 7, 8},
+		Capability: [16]byte(wire.CapFileTransfer),
+	}
+	frag.Append(wire.NewTLVBE(wire.ICBMRdvTLVTagsRdvIP, []byte{192, 0, 2, 7}))
+	frag.Append(wire.NewTLVBE(wire.ICBMRdvTLVTagsRequesterIP, []byte{192, 0, 2, 7}))
+	frag.Append(wire.NewTLVBE(wire.ICBMRdvTLVTagsPort, uint16(4321)))
+	frag.Append(wire.NewTLVBE(wire.ICBMRdvTLVTagsSeqNum, uint16(3)))
+	frag.Append(wire.NewTLVBE(wire.ICBMRdvTLVTagsUseARS, []byte{}))
+	in := wire.NewTLVBE(wire.ICBMTLVData, frag)
+	// the proposal as the service decodes it
+	decoded := wire.ICBMCh2Fragment{}
+	assert.NoError(t, wire.UnmarshalBE(&decoded, bytes.NewReader(in.Value)))
+
+	tests := []struct {
+		name       string
+		withBroker bool
+		// linked is the ARS recipient linker's answer
+		linked bool
+		// wantRefuse is whether the broker is told to end its session
+		wantRefuse bool
+		wantErr    error
+	}{
+		{name: "proposal with a linked recipient passes through", linked: true},
+		{name: "proposal with a linked recipient ends the broker's session", withBroker: true, linked: true, wantRefuse: true},
+		{name: "refused proposal goes no further", wantErr: errRendezvousHeld},
+		{name: "refused proposal goes no further and leaves the broker's session", withBroker: true, wantErr: errRendezvousHeld},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			arsRecipientLinker := newMockARSRecipientLinker(t)
+			arsRecipientLinker.EXPECT().LinkARSRecipient(instance, them, decoded).Return(tt.linked)
+			svc := &ICBMService{arsRecipientLinker: arsRecipientLinker}
+			if tt.withBroker {
+				rendezvousBroker := newMockRendezvousBroker(t)
+				if tt.wantRefuse {
+					rendezvousBroker.EXPECT().RefuseRendezvous(uint64(0x0102030405060708))
+				}
+				svc.SetRendezvousBroker(rendezvousBroker)
+			}
+
+			out, err := svc.rendezvousTLV(instance, them, in)
+			assert.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, in, out)
+		})
+	}
+
+	accept := frag
+	accept.Type = wire.ICBMRdvMessageAccept
+	acceptIn := wire.NewTLVBE(wire.ICBMTLVData, accept)
+
+	t.Run("a message that isn't a proposal passes through, and neither the linker nor the broker is asked", func(t *testing.T) {
+		svc := &ICBMService{arsRecipientLinker: newMockARSRecipientLinker(t)}
+		svc.SetRendezvousBroker(newMockRendezvousBroker(t))
+
+		out, err := svc.rendezvousTLV(instance, them, acceptIn)
+		assert.NoError(t, err)
+		assert.Equal(t, acceptIn, out)
+	})
 }
