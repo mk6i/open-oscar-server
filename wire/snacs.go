@@ -359,6 +359,7 @@ const (
 	OServiceTLVTagsSSLState       uint16 = 0x8E
 	OserviceTLVTagsSSLUseSSL      uint16 = 0x8C
 	OServiceTLVTagsMOTDMessage    uint16 = 0x0B
+	OServiceTLVTagsMOTDNoAIMToday uint16 = 0x01 // turns off AIM Today in AIM 5.9 (MOTD type 5)
 
 	OServiceDiscErrNewLogin   uint8 = 0x01
 	OServiceDiscErrAccDeleted uint8 = 0x02
