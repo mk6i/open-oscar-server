@@ -2,9 +2,13 @@ package icq_legacy
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +17,7 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/time/rate"
 )
 
@@ -96,18 +101,19 @@ func TestICQLegacyService_loginRateLimit(t *testing.T) {
 				newMockAccountManager(t),
 				nil, // createAccount
 				newMockSessionRetriever(t),
-				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
 				newMockOfflineMessageManager(t),
 				newMockICQUserFinder(t),
 				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
 				newMockBuddyListRegistry(t),
 				newMockBuddyService(t),
 				newMockICBMService(t),
+				newMockContactPreAuthorizer(t),
+				newMockRelationshipFetcher(t),
+				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				NewIPRateLimiter(rate.Every(time.Hour), 1),
+				true,
 				slog.Default(),
 			)
 
@@ -268,18 +274,19 @@ func TestICQLegacyService_AuthenticateUser(t *testing.T) {
 				newMockAccountManager(t),
 				nil, // createAccount
 				newMockSessionRetriever(t),
-				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
 				newMockOfflineMessageManager(t),
 				newMockICQUserFinder(t),
 				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
 				newMockBuddyListRegistry(t),
 				newMockBuddyService(t),
 				newMockICBMService(t),
+				newMockContactPreAuthorizer(t),
+				newMockRelationshipFetcher(t),
+				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
+				true,
 				slog.Default(),
 			)
 
@@ -301,208 +308,81 @@ func TestICQLegacyService_AuthenticateUser(t *testing.T) {
 }
 
 func TestICQLegacyService_ProcessMessage(t *testing.T) {
-	tests := []struct {
-		name       string
-		sess       *LegacySession
-		mockParams mockParams
-		req        MessageRequest
-		wantResult *MessageResult
-		wantErr    error
-		legacyMgr  *LegacySessionManager
-	}{
-		{
-			name: "target online - legacy session exists",
-			req: MessageRequest{
-				FromUIN: 11111,
-				ToUIN:   22222,
-				MsgType: ICQLegacyMsgText,
-				Message: "hello",
-			},
-			legacyMgr: &LegacySessionManager{
-				sessions: map[uint32]*LegacySession{
-					22222: newTestLegacySession(22222),
-				},
-			},
-			wantResult: &MessageResult{
-				Delivered:     true,
-				StoredOffline: false,
-				TargetOnline:  true,
-				TargetVersion: ICQLegacyVersionV5,
-			},
-		},
-		{
-			name: "target online - OSCAR session",
-			sess: newTestLegacySession(11111, legacySessionOptOSCARSess),
-			req: MessageRequest{
-				FromUIN: 11111,
-				ToUIN:   22222,
-				MsgType: ICQLegacyMsgText,
-				Message: "hello from legacy",
-			},
-			mockParams: mockParams{
-				icbmFoodgroupParams: icbmFoodgroupParams{
-					channelMsgToHostParams: channelMsgToHostParams{
-						{
-							screenName: state.NewIdentScreenName("11111"),
-							inFrame: wire.SNACFrame{
-								FoodGroup: wire.ICBM,
-								SubGroup:  wire.ICBMChannelMsgToHost,
-							},
-							inBody: wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{
-								ChannelID:  wire.ICBMChannelICQ,
-								ScreenName: "22222",
-								TLVRestBlock: wire.TLVRestBlock{
-									TLVList: wire.TLVList{
-										wire.NewTLVLE(wire.ICBMTLVData, wire.ICBMCh4Message{
-											UIN:         11111,
-											MessageType: wire.ICBMMsgTypePlain,
-											Message:     "hello from legacy",
-										}),
-										wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-			wantResult: &MessageResult{
-				Delivered:     true,
-				StoredOffline: false,
-				TargetOnline:  true,
-				TargetVersion: 0,
-			},
-			legacyMgr: &LegacySessionManager{sessions: map[uint32]*LegacySession{}},
-		},
-		{
-			name: "target offline - stored",
-			sess: newTestLegacySession(11111, legacySessionOptOSCARSess),
-			req: MessageRequest{
-				FromUIN: 11111,
-				ToUIN:   22222,
-				MsgType: ICQLegacyMsgText,
-				Message: "offline msg",
-			},
-			mockParams: mockParams{
-				icbmFoodgroupParams: icbmFoodgroupParams{
-					channelMsgToHostParams: channelMsgToHostParams{
-						{
-							screenName: state.NewIdentScreenName("11111"),
-							inFrame: wire.SNACFrame{
-								FoodGroup: wire.ICBM,
-								SubGroup:  wire.ICBMChannelMsgToHost,
-							},
-							inBody: wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{
-								ChannelID:  wire.ICBMChannelICQ,
-								ScreenName: "22222",
-								TLVRestBlock: wire.TLVRestBlock{
-									TLVList: wire.TLVList{
-										wire.NewTLVLE(wire.ICBMTLVData, wire.ICBMCh4Message{
-											UIN:         11111,
-											MessageType: wire.ICBMMsgTypePlain,
-											Message:     "offline msg",
-										}),
-										wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
-									},
-								},
-							},
-							result: &wire.SNACMessage{
-								Frame: wire.SNACFrame{
-									FoodGroup: wire.ICBM,
-									SubGroup:  wire.ICBMErr,
-								},
-								Body: wire.SNACError{
-									Code: wire.ErrorCodeNotLoggedOn,
-								},
-							},
-						},
-					},
-				},
-			},
-			wantResult: &MessageResult{
-				Delivered:     false,
-				StoredOffline: true,
-				TargetOnline:  false,
-				TargetVersion: 0,
-			},
-			legacyMgr: &LegacySessionManager{sessions: map[uint32]*LegacySession{}},
-		},
-		{
-			name: "invalid sender UIN (0)",
-			req: MessageRequest{
-				FromUIN: 0,
-				ToUIN:   22222,
-				MsgType: ICQLegacyMsgText,
-				Message: "hello",
-			},
-			wantResult: &MessageResult{
-				Delivered:     false,
-				StoredOffline: false,
-				TargetOnline:  false,
-			},
-			legacyMgr: &LegacySessionManager{sessions: map[uint32]*LegacySession{}},
-		},
-		{
-			name: "invalid target UIN (0)",
-			req: MessageRequest{
-				FromUIN: 11111,
-				ToUIN:   0,
-				MsgType: ICQLegacyMsgText,
-				Message: "hello",
-			},
-			wantResult: &MessageResult{
-				Delivered:     false,
-				StoredOffline: false,
-				TargetOnline:  false,
-			},
-			legacyMgr: &LegacySessionManager{sessions: map[uint32]*LegacySession{}},
-		},
-	}
+	const from, to = uint32(11111), uint32(22222)
+	card := "\x00" + strings.Join([]string{"plugin", "data"}, "\x00")
+	errStore := errors.New("store")
 
+	tests := []struct {
+		name      string
+		legacy    bool
+		oscar     bool
+		msgType   uint16
+		text      string
+		wantType  uint8
+		wantFlags uint8
+		wantText  string
+		reply     *wire.SNACMessage
+		err       error
+	}{
+		{name: "legacy recipient", legacy: true, msgType: ICQLegacyMsgText, text: "hello", wantType: 1, wantText: "hello"},
+		{name: "several recipients", legacy: true, msgType: ICQLegacyMsgURL | multiRecipientFlag, text: "a\xfeb", wantType: 4, wantFlags: 0x80, wantText: "a\xfeb"},
+		{name: "plugin message to a legacy recipient", legacy: true, msgType: ICQLegacyMsgPlugin, text: card, wantType: 26, wantText: card},
+		{name: "plugin message to an OSCAR recipient", oscar: true, msgType: ICQLegacyMsgPlugin, text: card, wantType: 1, wantText: pluginText(card)},
+		{name: "plugin message that is stored", msgType: ICQLegacyMsgPlugin, text: card, wantType: 26, wantText: card},
+		{name: "blocked", legacy: true, msgType: ICQLegacyMsgText, text: "hello", wantType: 1, wantText: "hello",
+			reply: &wire.SNACMessage{Body: wire.SNACError{Code: wire.ErrorCodeInLocalPermitDeny}}},
+		{name: "error", msgType: ICQLegacyMsgText, text: "hello", wantType: 1, wantText: "hello", err: errStore},
+	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-
-			icbmSvc := newMockICBMService(t)
-			for _, msg := range tc.mockParams.channelMsgToHostParams {
-				icbmSvc.EXPECT().
-					ChannelMsgToHost(matchContext(), matchSession(msg.screenName), msg.inFrame, msg.inBody).
-					Return(msg.result, msg.err)
+			sender := newTestLegacySession(from, legacySessionOptOSCARSess)
+			sessions := map[uint32]*LegacySession{from: sender}
+			if tc.legacy {
+				sessions[to] = newTestLegacySession(to)
 			}
-
-			svc := NewICQLegacyService(
-				newMockAuthService(t),
-				newMockUserManager(t),
-				newMockAccountManager(t),
-				nil, // createAccount
-				newMockSessionRetriever(t),
-				newMockMessageRelayer(t),
-				newMockBuddyBroadcaster(t),
-				newMockOfflineMessageManager(t),
-				newMockICQUserFinder(t),
-				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
-				newMockBuddyListRegistry(t),
-				newMockBuddyService(t),
-				icbmSvc,
-				tc.legacyMgr,
-				newUnlimitedLoginLimiter(),
-				slog.Default(),
-			)
-
-			got, err := svc.ProcessMessage(context.Background(), tc.sess, tc.req)
-
-			if tc.wantErr != nil {
-				assert.ErrorIs(t, err, tc.wantErr)
-				return
+			var oscarSession *state.Session
+			if tc.oscar {
+				oscarSession = newTestOSCARInstance("22222").Session()
 			}
-			assert.NoError(t, err)
-			assert.Equal(t, tc.wantResult.Delivered, got.Delivered)
-			assert.Equal(t, tc.wantResult.StoredOffline, got.StoredOffline)
-			assert.Equal(t, tc.wantResult.TargetOnline, got.TargetOnline)
-			assert.Equal(t, tc.wantResult.TargetVersion, got.TargetVersion)
+			retriever := newMockSessionRetriever(t)
+			retriever.EXPECT().RetrieveSession(uinScreenName(to)).Return(oscarSession).Maybe()
+			icbm := newMockICBMService(t)
+			icbm.EXPECT().ChannelMsgToHost(mock.Anything, sender.Instance, wire.SNACFrame{
+				FoodGroup: wire.ICBM,
+				SubGroup:  wire.ICBMChannelMsgToHost,
+			}, wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{
+				ChannelID:  wire.ICBMChannelICQ,
+				ScreenName: "22222",
+				TLVRestBlock: wire.TLVRestBlock{TLVList: wire.TLVList{
+					wire.NewTLVLE(wire.ICBMTLVData, wire.ICBMCh4Message{
+						UIN: from, MessageType: tc.wantType, Flags: tc.wantFlags, Message: tc.wantText,
+					}),
+					wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
+				}},
+			}).Return(tc.reply, tc.err).Once()
+
+			svc := &ICQLegacyService{
+				icbmService:          icbm,
+				sessionRetriever:     retriever,
+				legacySessionManager: &LegacySessionManager{sessions: sessions},
+				logger:               slog.Default(),
+			}
+			err := svc.ProcessMessage(context.Background(), sender, MessageRequest{
+				FromUIN: from, ToUIN: to, MsgType: tc.msgType, Message: tc.text,
+			})
+			assert.ErrorIs(t, err, tc.err)
 		})
 	}
+
+	t.Run("login not complete", func(t *testing.T) {
+		svc := &ICQLegacyService{logger: slog.Default()}
+		assert.Error(t, svc.ProcessMessage(context.Background(), &LegacySession{UIN: from}, MessageRequest{FromUIN: from, ToUIN: to}))
+	})
+	t.Run("no number", func(t *testing.T) {
+		svc := &ICQLegacyService{logger: slog.Default()}
+		assert.NoError(t, svc.ProcessMessage(context.Background(), nil, MessageRequest{FromUIN: from}))
+		assert.NoError(t, svc.ProcessMessage(context.Background(), nil, MessageRequest{ToUIN: to}))
+	})
 }
 
 func TestICQLegacyService_ProcessContactList(t *testing.T) {
@@ -528,7 +408,7 @@ func TestICQLegacyService_ProcessContactList(t *testing.T) {
 						},
 						{
 							screenName: state.NewIdentScreenName("33333"),
-							result:     &state.Session{}, // online via OSCAR
+							result:     newTestOSCARInstance("33333").Session(), // online via OSCAR
 						},
 					},
 				},
@@ -566,15 +446,23 @@ func TestICQLegacyService_ProcessContactList(t *testing.T) {
 			}
 
 			buddySvc := newMockBuddyService(t)
-			userFinder := newMockICQUserFinder(t)
-			// ProcessContactList adds both forward and reverse buddy entries
-			buddySvc.EXPECT().
-				AddBuddies(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-				Return(nil, nil).
-				Maybe()
-			userFinder.EXPECT().
-				FindByUIN(mock.Anything, mock.Anything).
-				Return(state.User{}, nil).
+			if len(tc.req.Contacts) > 0 {
+				buddySvc.EXPECT().
+					AddBuddies(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+					Return(nil, nil).
+					Once()
+			}
+			preAuthorizer := newMockContactPreAuthorizer(t)
+			for _, uin := range tc.req.Contacts {
+				preAuthorizer.EXPECT().
+					RecordPreAuth(mock.Anything, uinScreenName(uin), state.NewIdentScreenName("11111")).
+					Return(nil).
+					Once()
+			}
+			relationships := newMockRelationshipFetcher(t)
+			relationships.EXPECT().
+				Relationship(mock.Anything, state.NewIdentScreenName("11111"), mock.Anything).
+				Return(state.Relationship{}, nil).
 				Maybe()
 
 			svc := NewICQLegacyService(
@@ -583,18 +471,19 @@ func TestICQLegacyService_ProcessContactList(t *testing.T) {
 				newMockAccountManager(t),
 				nil, // createAccount
 				sessionRetriever,
-				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
 				newMockOfflineMessageManager(t),
-				userFinder,
+				newMockICQUserFinder(t),
 				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
 				newMockBuddyListRegistry(t),
 				buddySvc,
 				newMockICBMService(t),
+				preAuthorizer,
+				relationships,
+				charmap.Windows1251,
 				tc.legacyMgr,
 				newUnlimitedLoginLimiter(),
+				true,
 				slog.Default(),
 			)
 
@@ -616,6 +505,117 @@ func TestICQLegacyService_ProcessContactList(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestICQLegacyService_authorizationMissing(t *testing.T) {
+	rejection := &wire.SNACMessage{Body: wire.SNAC_0x03_0x0A_BuddyRejectNotification{
+		Buddies: []struct {
+			ScreenName string `oscar:"len_prefix=uint8"`
+		}{{ScreenName: "22222"}},
+	}}
+	newService := func(t *testing.T, accepted ...uint32) (*ICQLegacyService, *LegacySession) {
+		viewer := newTestLegacySession(11111)
+		viewer.SetContactList([]uint32{22222, 33333})
+		preAuthorizer := newMockContactPreAuthorizer(t)
+		for _, uin := range accepted {
+			preAuthorizer.EXPECT().RecordPreAuth(mock.Anything, uinScreenName(uin), uinScreenName(11111)).Return(nil).Once()
+		}
+		buddies := newMockBuddyService(t)
+		buddies.EXPECT().AddBuddies(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(rejection, nil).Once()
+		return &ICQLegacyService{
+			buddyService:         buddies,
+			contactPreAuthorizer: preAuthorizer,
+			legacySessionManager: &LegacySessionManager{sessions: map[uint32]*LegacySession{
+				11111: viewer, 22222: newTestLegacySession(22222), 33333: newTestLegacySession(33333),
+			}},
+			logger: slog.Default(),
+		}, viewer
+	}
+
+	t.Run("contact list", func(t *testing.T) {
+		svc, viewer := newService(t, 33333)
+		got, err := svc.ProcessContactList(context.Background(), viewer.Instance, ContactListRequest{UIN: 11111, Contacts: []uint32{22222, 33333}})
+		assert.NoError(t, err)
+		assert.Equal(t, []ContactStatus{{UIN: 22222, AuthRequired: true}, {UIN: 33333, Online: true}}, got.OnlineContacts)
+		assert.Equal(t, []uint32{33333}, viewer.GetContactList())
+		assert.Empty(t, svc.legacySessionManager.VisibleWatchers(svc.legacySessionManager.GetSession(22222)))
+	})
+	t.Run("added contact", func(t *testing.T) {
+		svc, viewer := newService(t)
+		got, err := svc.ProcessUserAdd(context.Background(), viewer.Instance, UserAddRequest{FromUIN: 11111, TargetUIN: 22222})
+		assert.NoError(t, err)
+		assert.Equal(t, &UserAddResult{AuthRequired: true}, got)
+		assert.False(t, viewer.IsContact(22222))
+	})
+}
+
+func TestICQLegacyService_oscarUserVisibleTo(t *testing.T) {
+	owner, viewer := state.NewIdentScreenName("22222"), state.NewIdentScreenName("11111")
+	online := newTestOSCARInstance("22222").Session()
+	invisible := newTestOSCARInstance("22222")
+	invisible.SetUserStatusBitmask(wire.OServiceUserStatusInvisible)
+
+	tests := []struct {
+		name         string
+		session      *state.Session
+		blocksViewer bool
+		want         bool
+	}{
+		{name: "online", session: online, want: true},
+		{name: "offline"},
+		{name: "invisible", session: invisible.Session()},
+		{name: "viewer blocked", session: online, blocksViewer: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			relationships := newMockRelationshipFetcher(t)
+			relationships.EXPECT().Relationship(mock.Anything, viewer, owner).
+				Return(state.Relationship{BlocksYou: tc.blocksViewer}, nil).Maybe()
+
+			svc := &ICQLegacyService{relationshipFetcher: relationships, logger: slog.Default()}
+			assert.Equal(t, tc.want, svc.oscarUserVisibleTo(context.Background(), tc.session, 22222, 11111))
+		})
+	}
+}
+
+func TestICQLegacyService_ProcessMessage_recordsGrant(t *testing.T) {
+	for _, msgType := range []uint16{ICQLegacyMsgAuthGrant, ICQLegacyMsgAuthGrant | multiRecipientFlag} {
+		preAuthorizer := newMockContactPreAuthorizer(t)
+		preAuthorizer.EXPECT().
+			RecordPreAuth(mock.Anything, state.NewIdentScreenName("11111"), state.NewIdentScreenName("22222")).
+			Return(nil).
+			Once()
+		icbm := newMockICBMService(t)
+		icbm.EXPECT().ChannelMsgToHost(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Once()
+		svc := &ICQLegacyService{
+			icbmService:          icbm,
+			contactPreAuthorizer: preAuthorizer,
+			legacySessionManager: &LegacySessionManager{sessions: map[uint32]*LegacySession{22222: newTestLegacySession(22222)}},
+			logger:               slog.Default(),
+		}
+		err := svc.ProcessMessage(context.Background(), newTestLegacySession(11111, legacySessionOptOSCARSess), MessageRequest{
+			FromUIN: 11111, ToUIN: 22222, MsgType: msgType,
+		})
+		assert.NoError(t, err)
+	}
+}
+
+func TestICQLegacyService_GetOfflineMessages_unicode(t *testing.T) {
+	frags, err := wire.ICBMFragmentListUnicode("Привіт")
+	assert.NoError(t, err)
+	messages := newMockOfflineMessageManager(t)
+	messages.EXPECT().RetrieveMessages(mock.Anything, state.NewIdentScreenName("12345")).Return([]state.OfflineMessage{{
+		Sender: state.NewIdentScreenName("99999"),
+		Message: wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{
+			ChannelID:    wire.ICBMChannelIM,
+			TLVRestBlock: wire.TLVRestBlock{TLVList: wire.TLVList{wire.NewTLVBE(wire.ICBMTLVAOLIMData, frags)}},
+		},
+	}}, nil)
+
+	svc := &ICQLegacyService{offlineMessageManager: messages, charset: charmap.Windows1251, logger: slog.Default()}
+	got, err := svc.GetOfflineMessages(context.Background(), 12345)
+	assert.NoError(t, err)
+	assert.Equal(t, "\xcf\xf0\xe8\xe2\xb3\xf2", got[0].Message)
 }
 
 func TestICQLegacyService_ProcessStatusChange(t *testing.T) {
@@ -661,18 +661,19 @@ func TestICQLegacyService_ProcessStatusChange(t *testing.T) {
 				newMockAccountManager(t),
 				nil, // createAccount
 				newMockSessionRetriever(t),
-				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
 				newMockOfflineMessageManager(t),
 				newMockICQUserFinder(t),
 				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
 				newMockBuddyListRegistry(t),
 				newMockBuddyService(t),
 				newMockICBMService(t),
+				newMockContactPreAuthorizer(t),
+				newMockRelationshipFetcher(t),
+				charmap.Windows1251,
 				tc.legacyMgr,
 				newUnlimitedLoginLimiter(),
+				true,
 				slog.Default(),
 			)
 
@@ -680,160 +681,6 @@ func TestICQLegacyService_ProcessStatusChange(t *testing.T) {
 
 			assert.NoError(t, err)
 			assert.Len(t, got.NotifyTargets, tc.wantTargets)
-		})
-	}
-}
-
-func TestICQLegacyService_SearchByUIN(t *testing.T) {
-	foundUser := func(publishEmail bool) state.User {
-		return state.User{
-			IdentScreenName: state.NewIdentScreenName("12345"),
-			ICQInfo: state.ICQInfo{
-				Basic: state.ICQBasicInfo{
-					Nickname:     "CoolUser",
-					FirstName:    "John",
-					LastName:     "Doe",
-					EmailAddress: "john@example.com",
-					PublishEmail: publishEmail,
-				},
-			},
-		}
-	}
-	foundParams := func(publishEmail bool) mockParams {
-		return mockParams{
-			icqUserFinderParams: icqUserFinderParams{
-				findByUINParams: findByUINParams{
-					{
-						UIN:    12345,
-						result: foundUser(publishEmail),
-					},
-				},
-			},
-			sessionRetrieverParams: sessionRetrieverParams{
-				retrieveSessionParams: retrieveSessionParams{
-					{
-						screenName: state.NewIdentScreenName("12345"),
-						result:     nil,
-					},
-				},
-			},
-		}
-	}
-
-	tests := []struct {
-		name       string
-		mockParams mockParams
-		viewerUIN  uint32
-		uin        uint32
-		wantResult *LegacyUserSearchResult
-		wantErr    bool
-	}{
-		{
-			name:       "found, published email shown to another user",
-			viewerUIN:  11111,
-			uin:        12345,
-			mockParams: foundParams(true),
-			wantResult: &LegacyUserSearchResult{
-				UIN:       12345,
-				Nickname:  "CoolUser",
-				FirstName: "John",
-				LastName:  "Doe",
-				Email:     "john@example.com",
-			},
-		},
-		{
-			name:       "found, unpublished email hidden from another user",
-			viewerUIN:  11111,
-			uin:        12345,
-			mockParams: foundParams(false),
-			wantResult: &LegacyUserSearchResult{
-				UIN:       12345,
-				Nickname:  "CoolUser",
-				FirstName: "John",
-				LastName:  "Doe",
-				Email:     "",
-			},
-		},
-		{
-			name:       "found, unpublished email shown to its owner",
-			viewerUIN:  12345,
-			uin:        12345,
-			mockParams: foundParams(false),
-			wantResult: &LegacyUserSearchResult{
-				UIN:       12345,
-				Nickname:  "CoolUser",
-				FirstName: "John",
-				LastName:  "Doe",
-				Email:     "john@example.com",
-			},
-		},
-		{
-			name:      "not found",
-			viewerUIN: 11111,
-			uin:       99999,
-			mockParams: mockParams{
-				icqUserFinderParams: icqUserFinderParams{
-					findByUINParams: findByUINParams{
-						{
-							UIN: 99999,
-							err: state.ErrNoUser,
-						},
-					},
-				},
-			},
-			wantErr: true,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			userFinder := newMockICQUserFinder(t)
-			for _, p := range tc.mockParams.findByUINParams {
-				userFinder.EXPECT().
-					FindByUIN(matchContext(), p.UIN).
-					Return(p.result, p.err)
-			}
-
-			sessionRetriever := newMockSessionRetriever(t)
-			for _, p := range tc.mockParams.retrieveSessionParams {
-				sessionRetriever.EXPECT().
-					RetrieveSession(p.screenName).
-					Return(p.result)
-			}
-
-			svc := NewICQLegacyService(
-				newMockAuthService(t),
-				newMockUserManager(t),
-				newMockAccountManager(t),
-				nil, // createAccount
-				sessionRetriever,
-				newMockMessageRelayer(t),
-				newMockBuddyBroadcaster(t),
-				newMockOfflineMessageManager(t),
-				userFinder,
-				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
-				newMockBuddyListRegistry(t),
-				newMockBuddyService(t),
-				newMockICBMService(t),
-				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
-				newUnlimitedLoginLimiter(),
-				slog.Default(),
-			)
-
-			got, err := svc.SearchByUIN(context.Background(), tc.viewerUIN, tc.uin)
-
-			if tc.wantErr {
-				assert.Error(t, err)
-				return
-			}
-			assert.NoError(t, err)
-			assert.Equal(t, tc.wantResult.UIN, got.UIN)
-			assert.Equal(t, tc.wantResult.Nickname, got.Nickname)
-			assert.Equal(t, tc.wantResult.FirstName, got.FirstName)
-			assert.Equal(t, tc.wantResult.LastName, got.LastName)
-			assert.Equal(t, tc.wantResult.Email, got.Email)
 		})
 	}
 }
@@ -896,18 +743,19 @@ func TestICQLegacyService_GetFullUserInfo(t *testing.T) {
 				newMockAccountManager(t),
 				nil, // createAccount
 				newMockSessionRetriever(t),
-				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
 				newMockOfflineMessageManager(t),
 				newMockICQUserFinder(t),
 				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
 				newMockBuddyListRegistry(t),
 				newMockBuddyService(t),
 				newMockICBMService(t),
+				newMockContactPreAuthorizer(t),
+				newMockRelationshipFetcher(t),
+				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
+				true,
 				slog.Default(),
 			)
 
@@ -918,81 +766,6 @@ func TestICQLegacyService_GetFullUserInfo(t *testing.T) {
 				return
 			}
 			assert.Equal(t, tc.wantEmail, got.ICQInfo.Basic.EmailAddress)
-		})
-	}
-}
-
-func TestICQLegacyService_GetUserInfoForProtocol(t *testing.T) {
-	tests := []struct {
-		name         string
-		viewerUIN    uint32
-		publishEmail bool
-		wantEmail    string
-	}{
-		{
-			name:         "published email shown to another user",
-			viewerUIN:    11111,
-			publishEmail: true,
-			wantEmail:    "john@example.com",
-		},
-		{
-			name:         "unpublished email hidden from another user",
-			viewerUIN:    11111,
-			publishEmail: false,
-			wantEmail:    "",
-		},
-		{
-			name:         "unpublished email shown to its owner",
-			viewerUIN:    12345,
-			publishEmail: false,
-			wantEmail:    "john@example.com",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			userManager := newMockUserManager(t)
-			userManager.EXPECT().
-				User(matchContext(), state.NewIdentScreenName("12345")).
-				Return(&state.User{
-					IdentScreenName: state.NewIdentScreenName("12345"),
-					ICQInfo: state.ICQInfo{
-						Basic: state.ICQBasicInfo{
-							EmailAddress: "john@example.com",
-							PublishEmail: tc.publishEmail,
-						},
-					},
-				}, nil)
-
-			sessionRetriever := newMockSessionRetriever(t)
-			sessionRetriever.EXPECT().
-				RetrieveSession(state.NewIdentScreenName("12345")).
-				Return(nil)
-
-			svc := NewICQLegacyService(
-				newMockAuthService(t),
-				userManager,
-				newMockAccountManager(t),
-				nil, // createAccount
-				sessionRetriever,
-				newMockMessageRelayer(t),
-				newMockBuddyBroadcaster(t),
-				newMockOfflineMessageManager(t),
-				newMockICQUserFinder(t),
-				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
-				newMockBuddyListRegistry(t),
-				newMockBuddyService(t),
-				newMockICBMService(t),
-				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
-				newUnlimitedLoginLimiter(),
-				slog.Default(),
-			)
-
-			got, err := svc.GetUserInfoForProtocol(context.Background(), tc.viewerUIN, 12345)
-			assert.NoError(t, err)
-			assert.Equal(t, tc.wantEmail, got.Email)
 		})
 	}
 }
@@ -1104,18 +877,19 @@ func TestICQLegacyService_SearchByName(t *testing.T) {
 				newMockAccountManager(t),
 				nil, // createAccount
 				sessionRetriever,
-				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
 				newMockOfflineMessageManager(t),
 				userFinder,
 				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
 				newMockBuddyListRegistry(t),
 				newMockBuddyService(t),
 				newMockICBMService(t),
+				newMockContactPreAuthorizer(t),
+				newMockRelationshipFetcher(t),
+				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
+				true,
 				slog.Default(),
 			)
 
@@ -1200,18 +974,19 @@ func TestICQLegacyService_GetOfflineMessages(t *testing.T) {
 				newMockAccountManager(t),
 				nil, // createAccount
 				newMockSessionRetriever(t),
-				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
 				offlineMsgMgr,
 				newMockICQUserFinder(t),
 				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
 				newMockBuddyListRegistry(t),
 				newMockBuddyService(t),
 				newMockICBMService(t),
+				newMockContactPreAuthorizer(t),
+				newMockRelationshipFetcher(t),
+				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
+				true,
 				slog.Default(),
 			)
 
@@ -1267,18 +1042,19 @@ func TestICQLegacyService_RegisterNewUser(t *testing.T) {
 				newMockAccountManager(t),
 				createAccount,
 				newMockSessionRetriever(t),
-				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
 				newMockOfflineMessageManager(t),
 				newMockICQUserFinder(t),
 				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
 				newMockBuddyListRegistry(t),
 				newMockBuddyService(t),
 				newMockICBMService(t),
+				newMockContactPreAuthorizer(t),
+				newMockRelationshipFetcher(t),
+				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
+				true,
 				slog.Default(),
 			)
 
@@ -1290,7 +1066,55 @@ func TestICQLegacyService_RegisterNewUser(t *testing.T) {
 	}
 }
 
-func TestICQLegacyService_DeleteUser(t *testing.T) {
+func TestICQLegacyService_RegisterNewUser_simultaneous(t *testing.T) {
+	var mu sync.Mutex
+	taken := map[string]bool{"100000": true}
+	users := newMockUserManager(t)
+	users.EXPECT().User(mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, name state.IdentScreenName) (*state.User, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if taken[name.String()] && name.String() != "100002" {
+				return &state.User{}, nil
+			}
+			return nil, state.ErrNoUser
+		})
+	taken["100002"] = true // created by somebody else after the check
+	svc := &ICQLegacyService{userManager: users, logger: slog.Default(), registrationEnabled: true}
+	svc.createAccount = func(_ context.Context, name state.DisplayScreenName, _ string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if taken[string(name)] {
+			return fmt.Errorf("insert: %w", state.ErrDupUser)
+		}
+		taken[string(name)] = true
+		return nil
+	}
+
+	uins := make([]uint32, 4)
+	var wg sync.WaitGroup
+	for i := range uins {
+		wg.Go(func() {
+			var err error
+			uins[i], err = svc.RegisterNewUser(context.Background(), "", "", "", "", "secret12")
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+	assert.ElementsMatch(t, []uint32{100001, 100003, 100004, 100005}, uins)
+}
+
+func TestICQLegacyService_GetFullUserInfo_deletedAccount(t *testing.T) {
+	users := newMockUserManager(t)
+	users.EXPECT().User(mock.Anything, state.NewIdentScreenName("12345")).
+		Return(&state.User{SuspendedStatus: wire.LoginErrDeletedAccount}, nil)
+	svc := &ICQLegacyService{userManager: users, logger: slog.Default()}
+
+	_, err := svc.GetFullUserInfo(context.Background(), 11111, 12345)
+	assert.ErrorIs(t, err, state.ErrNoUser)
+}
+
+func TestICQLegacyService_Unregister(t *testing.T) {
 	authKey := "test-auth-key"
 	password := "secret123"
 	passHash := wire.StrongMD5PasswordHash(password, authKey)
@@ -1315,11 +1139,6 @@ func TestICQLegacyService_DeleteUser(t *testing.T) {
 								AuthKey:       authKey,
 								StrongMD5Pass: passHash,
 							},
-						},
-					},
-					deleteUserParams: deleteUserParams{
-						{
-							screenName: state.NewIdentScreenName("12345"),
 						},
 					},
 				},
@@ -1362,34 +1181,36 @@ func TestICQLegacyService_DeleteUser(t *testing.T) {
 			}
 
 			userManager := newMockUserManager(t)
-			for _, p := range tc.mockParams.deleteUserParams {
-				userManager.EXPECT().
-					DeleteUser(matchContext(), p.screenName).
-					Return(p.err)
+			accountManager := newMockAccountManager(t)
+			if !tc.wantErr {
+				accountManager.EXPECT().
+					UpdateSuspendedStatus(matchContext(), wire.LoginErrDeletedAccount, state.NewIdentScreenName("12345")).
+					Return(nil)
 			}
 
 			svc := NewICQLegacyService(
 				authSvc,
 				userManager,
-				newMockAccountManager(t),
+				accountManager,
 				nil, // createAccount
 				newMockSessionRetriever(t),
-				newMockMessageRelayer(t),
 				newMockBuddyBroadcaster(t),
 				newMockOfflineMessageManager(t),
 				newMockICQUserFinder(t),
 				newMockICQUserUpdater(t),
-				newMockFeedbagManager(t),
-				newMockRelationshipFetcher(t),
 				newMockBuddyListRegistry(t),
 				newMockBuddyService(t),
 				newMockICBMService(t),
+				newMockContactPreAuthorizer(t),
+				newMockRelationshipFetcher(t),
+				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
+				true,
 				slog.Default(),
 			)
 
-			err := svc.DeleteUser(context.Background(), tc.uin, tc.password)
+			err := svc.Unregister(context.Background(), tc.uin, tc.password)
 
 			if tc.wantErr {
 				assert.Error(t, err)
@@ -1398,5 +1219,103 @@ func TestICQLegacyService_DeleteUser(t *testing.T) {
 			}
 			assert.NoError(t, err)
 		})
+	}
+}
+
+func TestICQLegacyService_ProcessVisibilityLists(t *testing.T) {
+	const listed, hidden = uint32(22222), uint32(33333)
+	setup := func(t *testing.T, status uint32) (*ICQLegacyService, *LegacySession, func(...uint32), func() []bool) {
+		session := newTestLegacySession(11111, legacySessionOptOSCARSess)
+		session.Instance.SetUserStatusBitmask(status)
+		broadcaster := newMockBuddyBroadcaster(t)
+		expect := func(viewers ...uint32) {
+			broadcaster.EXPECT().BroadcastPresence(mock.Anything, session.Instance.Session(), uinScreenNames(viewers)).
+				Return(nil).Once()
+		}
+		visibleTo := func() []bool {
+			oscarSession := session.Instance.Session()
+			return []bool{oscarSession.VisibleTo(uinScreenName(listed)), oscarSession.VisibleTo(uinScreenName(hidden))}
+		}
+		return &ICQLegacyService{buddyBroadcaster: broadcaster, logger: slog.Default()}, session, expect, visibleTo
+	}
+
+	t.Run("invisible list", func(t *testing.T) {
+		svc, session, expect, visibleTo := setup(t, wire.OServiceUserStatusAvailable)
+		session.SetVisibleList([]uint32{listed})
+		session.SetInvisibleList([]uint32{hidden})
+		expect(hidden)
+		assert.NoError(t, svc.ProcessVisibilityLists(context.Background(), session))
+		assert.Equal(t, []bool{true, false}, visibleTo())
+		assert.NoError(t, svc.ProcessVisibilityLists(context.Background(), session))
+
+		session.SetInvisibleList(nil)
+		expect(hidden)
+		assert.NoError(t, svc.ProcessVisibilityLists(context.Background(), session))
+		assert.Equal(t, []bool{true, true}, visibleTo())
+	})
+	t.Run("visible list of an invisible user", func(t *testing.T) {
+		svc, session, expect, visibleTo := setup(t, wire.OServiceUserStatusInvisible)
+		session.SetInvisibleList([]uint32{hidden})
+		session.SetVisibleList([]uint32{listed})
+		expect(listed)
+		assert.NoError(t, svc.ProcessVisibilityLists(context.Background(), session))
+		assert.Equal(t, []bool{true, false}, visibleTo())
+
+		session.SetVisibleList(nil)
+		expect(listed)
+		assert.NoError(t, svc.ProcessVisibilityLists(context.Background(), session))
+		assert.Equal(t, []bool{false, false}, visibleTo())
+	})
+	t.Run("held presence", func(t *testing.T) {
+		svc, session, _, visibleTo := setup(t, wire.OServiceUserStatusInvisible)
+		session.presenceHeld = true
+		session.SetVisibleList([]uint32{listed})
+		session.SetInvisibleList([]uint32{hidden})
+		assert.NoError(t, svc.ProcessVisibilityLists(context.Background(), session))
+		assert.Equal(t, []bool{false, false}, visibleTo())
+	})
+}
+
+func TestICQLegacyService_ProcessStatusChange_OSCARUsers(t *testing.T) {
+	const both = uint32(22222)
+	manager := newTestLegacySessionManager()
+	session := newTestLegacySession(11111, legacySessionOptOSCARSess)
+	session.SetVisibleList([]uint32{both})
+	session.SetInvisibleList([]uint32{both, 33333})
+	manager.sessions[session.UIN] = session
+	broadcaster := newMockBuddyBroadcaster(t)
+	svc := &ICQLegacyService{legacySessionManager: manager, buddyBroadcaster: broadcaster, logger: slog.Default()}
+	oscarSession := session.Instance.Session()
+	expect := func(viewers []state.IdentScreenName) {
+		broadcaster.EXPECT().BroadcastPresence(mock.Anything, oscarSession, viewers).Return(nil).Once()
+	}
+
+	expect(nil)
+	_, err := svc.ProcessStatusChange(context.Background(), StatusChangeRequest{UIN: 11111, NewStatus: ICQLegacyStatusInvisible})
+	assert.NoError(t, err)
+	assert.True(t, oscarSession.Invisible())
+
+	expect(nil)
+	expect([]state.IdentScreenName{uinScreenName(both)})
+	_, err = svc.ProcessStatusChange(context.Background(), StatusChangeRequest{UIN: 11111, NewStatus: ICQLegacyStatusOnline})
+	assert.NoError(t, err)
+	assert.False(t, oscarSession.Invisible())
+}
+
+func TestSetOSCARStatus(t *testing.T) {
+	session := newTestLegacySession(11111, legacySessionOptOSCARSess)
+	for _, tc := range []struct {
+		status uint32
+		away   bool
+	}{
+		{ICQLegacyStatusOnline, false},
+		{ICQLegacyStatusAway, true},
+		{ICQLegacyStatusOnline | ICQLegacyStatusFlagWebAware, false},
+		{ICQLegacyStatusOnline | ICQLegacyStatusInvisible, false},
+		{ICQLegacyStatusDND | ICQLegacyStatusInvisible, true},
+		{ICQLegacyStatusFFC, false},
+	} {
+		setOSCARStatus(session.Instance, mapLegacyStatusToOSCAR(tc.status))
+		assert.Equal(t, tc.away, session.Instance.Session().Away(), "%#x", tc.status)
 	}
 }

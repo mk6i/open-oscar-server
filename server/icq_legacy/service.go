@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,7 +16,11 @@ import (
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
 	"github.com/patrickmn/go-cache"
+	"golang.org/x/text/encoding"
 )
+
+// firstUIN is the lowest number that a new user gets.
+const firstUIN uint32 = 100000
 
 // ICQLegacyService provides the service layer for legacy ICQ protocols (v2-v5).
 // It bridges legacy protocol handlers with the existing infrastructure, implementing
@@ -35,21 +40,26 @@ type ICQLegacyService struct {
 	accountManager        AccountManager
 	createAccount         state.CreateAccountFunc
 	sessionRetriever      SessionRetriever
-	messageRelayer        MessageRelayer
 	buddyBroadcaster      BuddyBroadcaster
 	offlineMessageManager OfflineMessageManager
 	icbmService           ICBMService
 	userFinder            ICQUserFinder
 	userUpdater           ICQUserUpdater
-	feedbagManager        FeedbagManager
-	relationshipFetcher   RelationshipFetcher
 	buddyListRegistry     BuddyListRegistry
 	buddyService          BuddyService
+	contactPreAuthorizer  ContactPreAuthorizer
+	relationshipFetcher   RelationshipFetcher
+	charset               encoding.Encoding // code page of the legacy clients
 	// legacySessionManager tracks legacy ICQ UDP sessions for presence, messaging,
 	// and contact notifications (shared with protocol handlers).
 	legacySessionManager *LegacySessionManager
 	// loginLimiter limits password checks per client IP
-	loginLimiter *IPRateLimiter
+	loginLimiter        *IPRateLimiter
+	registrationEnabled bool
+	// registration is held while an account is created, so that each new user
+	// gets a different UIN.
+	registration sync.Mutex
+	lastUIN      uint32 // UIN of the last created account
 	// passedChecks holds the client addresses and UINs that just passed a
 	// password check, so the login that follows doesn't count as another
 	// attempt.
@@ -65,18 +75,19 @@ func NewICQLegacyService(
 	accountManager AccountManager,
 	createAccount state.CreateAccountFunc,
 	sessionRetriever SessionRetriever,
-	messageRelayer MessageRelayer,
 	buddyBroadcaster BuddyBroadcaster,
 	offlineMessageManager OfflineMessageManager,
 	userFinder ICQUserFinder,
 	userUpdater ICQUserUpdater,
-	feedbagManager FeedbagManager,
-	relationshipFetcher RelationshipFetcher,
 	buddyListRegistry BuddyListRegistry,
 	buddyService BuddyService,
 	icbmSvc ICBMService,
+	contactPreAuthorizer ContactPreAuthorizer,
+	relationshipFetcher RelationshipFetcher,
+	charset encoding.Encoding,
 	legacySessionManager *LegacySessionManager,
 	loginLimiter *IPRateLimiter,
+	registrationEnabled bool,
 	logger *slog.Logger,
 ) *ICQLegacyService {
 	return &ICQLegacyService{
@@ -85,18 +96,19 @@ func NewICQLegacyService(
 		accountManager:        accountManager,
 		createAccount:         createAccount,
 		sessionRetriever:      sessionRetriever,
-		messageRelayer:        messageRelayer,
 		buddyBroadcaster:      buddyBroadcaster,
 		offlineMessageManager: offlineMessageManager,
 		userFinder:            userFinder,
 		userUpdater:           userUpdater,
-		feedbagManager:        feedbagManager,
-		relationshipFetcher:   relationshipFetcher,
 		buddyListRegistry:     buddyListRegistry,
 		buddyService:          buddyService,
 		icbmService:           icbmSvc,
+		contactPreAuthorizer:  contactPreAuthorizer,
+		relationshipFetcher:   relationshipFetcher,
+		charset:               charset,
 		legacySessionManager:  legacySessionManager,
 		loginLimiter:          loginLimiter,
+		registrationEnabled:   registrationEnabled,
 		passedChecks:          cache.New(time.Minute, time.Minute),
 		logger:                logger,
 		timeNow:               time.Now,
@@ -210,8 +222,11 @@ func (s *ICQLegacyService) AuthenticateUser(ctx context.Context, addr *net.UDPAd
 			"uin", req.UIN,
 			"error_code", fmt.Sprintf("0x%04X", errCode),
 		)
-		if errCode == wire.LoginErrICQUserErr {
+		if errCode == wire.LoginErrICQUserErr || errCode == wire.LoginErrDeletedAccount {
 			result.ErrorCode = 0x0002 // User not found
+		}
+		if errCode == wire.LoginErrSuspendedAccount || errCode == wire.LoginErrSuspendedAccountAge {
+			result.ErrorCode = authErrorSuspended
 		}
 		return result, nil
 	}
@@ -228,7 +243,7 @@ func (s *ICQLegacyService) AuthenticateUser(ctx context.Context, addr *net.UDPAd
 
 	instance, err := s.authService.RegisterBOSSession(ctx, serverCookie, func(sess *state.Session) {
 		sess.OnSessionClose(func() {
-			s.legacySessionManager.RemoveSession(req.UIN)
+			s.legacySessionManager.Kick(req.UIN)
 		})
 	})
 	if err != nil {
@@ -238,6 +253,9 @@ func (s *ICQLegacyService) AuthenticateUser(ctx context.Context, addr *net.UDPAd
 		s.logger.Debug("authentication failed - missing OSCAR session", "uin", req.UIN)
 		return result, nil
 	}
+
+	// Nobody may see the user until NotifyUserOnline sets the status.
+	instance.SetUserStatusBitmask(wire.OServiceUserStatusInvisible)
 
 	// Authentication successful
 	result.Success = true
@@ -291,49 +309,9 @@ func (s *ICQLegacyService) ProcessContactList(ctx context.Context, instance *sta
 	// Sync legacy contact list to clientSideBuddyList so the OSCAR
 	// relationship query (AllRelationships) can discover this legacy user's
 	// contacts. Legacy clients use client-side buddy lists, not feedbag.
-	// Write both directions: forward (me has them) and reverse (them has me)
-	// so that OSCAR clients using feedbag can also discover the legacy user
-	// via the relationship query's clientSideBuddyList path.
-	ownerScreenName := state.NewIdentScreenName(strconv.FormatUint(uint64(req.UIN), 10))
-	for _, contactUIN := range req.Contacts {
-		contactName := state.NewIdentScreenName(strconv.FormatUint(uint64(contactUIN), 10))
-		// Forward: owner has contact on their list.
-		snac := wire.SNAC_0x03_0x04_BuddyAddBuddies{}
-		snac.Buddies = append(snac.Buddies, struct {
-			ScreenName string `oscar:"len_prefix=uint8"`
-		}{ScreenName: contactName.String()})
-		if _, err := s.buddyService.AddBuddies(ctx, instance, wire.SNACFrame{}, snac); err != nil {
-			s.logger.Error("ProcessContactList: failed to add buddy via BuddyService",
-				"owner_uin", req.UIN,
-				"contact_uin", contactUIN,
-				"err", err,
-			)
-		}
-
-		// Reverse: contact has owner on their list (so OSCAR clients see the legacy user).
-		// Only add if the contact does NOT require authorization — otherwise the
-		// legacy user must go through the auth request flow first.
-		contactUser, userErr := s.userFinder.FindByUIN(ctx, contactUIN)
-		if userErr == nil && contactUser.ICQInfo.Permissions.AuthRequired {
-			continue
-		}
-		contactSession := state.NewSession()
-		contactSession.SetUIN(contactUIN)
-		contactSession.SetDisplayScreenName(state.DisplayScreenName(contactName.String()))
-		contactSession.SetIdentScreenName(contactName)
-		contactInstance := contactSession.AddInstance()
-
-		snac = wire.SNAC_0x03_0x04_BuddyAddBuddies{}
-		snac.Buddies = append(snac.Buddies, struct {
-			ScreenName string `oscar:"len_prefix=uint8"`
-		}{ScreenName: ownerScreenName.String()})
-		if _, err := s.buddyService.AddBuddies(ctx, contactInstance, wire.SNACFrame{}, snac); err != nil {
-			s.logger.Error("ProcessContactList: failed to add reverse buddy entry via BuddyService",
-				"owner_uin", req.UIN,
-				"contact_uin", contactUIN,
-				"err", err,
-			)
-		}
+	refused, err := s.addBuddies(ctx, instance, req.UIN, req.Contacts)
+	if err != nil {
+		return nil, err
 	}
 
 	// Check online status for each contact
@@ -345,17 +323,19 @@ func (s *ICQLegacyService) ProcessContactList(ctx context.Context, instance *sta
 			Version: 0,
 		}
 
+		if slices.Contains(refused, contactUIN) {
+			status.AuthRequired = true
+			result.OnlineContacts = append(result.OnlineContacts, status)
+			continue
+		}
+
 		// Check if contact is online via legacy session manager
 		legacySession := s.legacySessionManager.GetSession(contactUIN)
 		if legacySession != nil {
 			// Check visibility — invisible users should not appear online
 			// unless the viewer is on their visible list
 			contactStatus := legacySession.GetStatus()
-			visible := true
-			if contactStatus&ICQLegacyStatusInvisible != 0 {
-				visible = legacySession.IsOnVisibleList(req.UIN)
-			}
-			if visible {
+			if s.legacySessionManager.isVisibleTo(legacySession, req.UIN) {
 				status.Online = true
 				status.Status = contactStatus
 				s.logger.Debug("ProcessContactList: contact online (legacy)",
@@ -366,15 +346,12 @@ func (s *ICQLegacyService) ProcessContactList(ctx context.Context, instance *sta
 		}
 
 		// If not found in legacy sessions, check OSCAR sessions
-		if !status.Online {
+		if legacySession == nil {
 			contactScreenName := state.NewIdentScreenName(strconv.FormatUint(uint64(contactUIN), 10))
 			oscarSession := s.sessionRetriever.RetrieveSession(contactScreenName)
-			if oscarSession != nil {
+			if s.oscarUserVisibleTo(ctx, oscarSession, contactUIN, req.UIN) {
 				status.Online = true
-				// Read actual OSCAR status and map to legacy
-				userInfo := oscarSession.TLVUserInfo()
-				oscarStatusVal, _ := userInfo.Uint32BE(wire.OServiceUserInfoStatus)
-				status.Status = mapOSCARStatusToLegacy(oscarStatusVal)
+				status.Status = oscarSessionStatus(oscarSession)
 				status.Version = 0 // OSCAR client, not legacy
 				s.logger.Debug("ProcessContactList: contact online (OSCAR)",
 					"contact_uin", contactUIN,
@@ -393,6 +370,97 @@ func (s *ICQLegacyService) ProcessContactList(ctx context.Context, instance *sta
 	)
 
 	return result, nil
+}
+
+// uinScreenName returns the screen name of a UIN.
+func uinScreenName(uin uint32) state.IdentScreenName {
+	return state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
+}
+
+// uinScreenNames returns the screen names of UINs.
+func uinScreenNames(uins []uint32) []state.IdentScreenName {
+	names := make([]state.IdentScreenName, 0, len(uins))
+	for _, uin := range uins {
+		names = append(names, uinScreenName(uin))
+	}
+	return names
+}
+
+// addBuddies adds contacts to the buddy list of a legacy user. It returns the
+// contacts that the buddy service refuses because they require an authorization
+// that the user does not have. These, and all of them after an error, are removed
+// from the contact list of the session, so that the user gets no presence of them.
+func (s *ICQLegacyService) addBuddies(ctx context.Context, instance *state.SessionInstance, ownerUIN uint32, contacts []uint32) ([]uint32, error) {
+	if len(contacts) == 0 {
+		return nil, nil
+	}
+	session := s.legacySessionManager.GetSession(ownerUIN)
+
+	snac := wire.SNAC_0x03_0x04_BuddyAddBuddies{}
+	for _, uin := range contacts {
+		snac.Buddies = append(snac.Buddies, struct {
+			ScreenName string `oscar:"len_prefix=uint8"`
+		}{ScreenName: uinScreenName(uin).String()})
+	}
+	reply, err := s.buddyService.AddBuddies(ctx, instance, wire.SNACFrame{}, snac)
+	if err != nil {
+		if session != nil {
+			session.RemoveContacts(contacts)
+		}
+		return nil, fmt.Errorf("BuddyService.AddBuddies: %w", err)
+	}
+	var refused []uint32
+	if reply != nil {
+		if rejection, ok := reply.Body.(wire.SNAC_0x03_0x0A_BuddyRejectNotification); ok {
+			for _, buddy := range rejection.Buddies {
+				refused = append(refused, state.NewIdentScreenName(buddy.ScreenName).UIN())
+			}
+		}
+	}
+	if session != nil && len(refused) > 0 {
+		session.RemoveContacts(refused)
+	}
+
+	// A legacy client sends its whole contact list at every login. The recorded
+	// permission keeps an accepted contact when that user requires authorization later.
+	for _, uin := range contacts {
+		if slices.Contains(refused, uin) {
+			continue
+		}
+		if err := s.contactPreAuthorizer.RecordPreAuth(ctx, uinScreenName(uin), uinScreenName(ownerUIN)); err != nil {
+			s.logger.Error("failed to record accepted contact", "from", uin, "to", ownerUIN, "err", err)
+		}
+	}
+	return refused, nil
+}
+
+// oscarUserVisibleTo reports whether a legacy user may see that the owner of an
+// OSCAR session is online. The session is nil when the owner is offline.
+func (s *ICQLegacyService) oscarUserVisibleTo(ctx context.Context, session *state.Session, ownerUIN, viewerUIN uint32) bool {
+	if session == nil || !session.VisibleTo(uinScreenName(viewerUIN)) {
+		return false
+	}
+	rel, err := s.relationshipFetcher.Relationship(ctx, uinScreenName(viewerUIN), uinScreenName(ownerUIN))
+	if err != nil {
+		s.logger.Error("failed to check privacy settings", "owner", ownerUIN, "viewer", viewerUIN, "err", err)
+		return false
+	}
+	return !rel.BlocksYou && !rel.YouBlock
+}
+
+// IsOnlineFor reports whether a user is online and may be seen by the viewer.
+func (s *ICQLegacyService) IsOnlineFor(ctx context.Context, viewerUIN uint32, uin uint32) bool {
+	if session := s.legacySessionManager.GetSession(uin); session != nil {
+		return viewerUIN == uin || s.legacySessionManager.isVisibleTo(session, viewerUIN)
+	}
+	return s.oscarUserVisibleTo(ctx, s.sessionRetriever.RetrieveSession(uinScreenName(uin)), uin, viewerUIN)
+}
+
+// oscarSessionStatus returns the status of an OSCAR session as a legacy status.
+func oscarSessionStatus(session *state.Session) uint32 {
+	userInfo := session.TLVUserInfo()
+	status, _ := userInfo.Uint32BE(wire.OServiceUserInfoStatus)
+	return mapOSCARStatusToLegacy(status)
 }
 
 // countOnlineContacts counts the number of online contacts in a ContactStatus slice.
@@ -416,10 +484,6 @@ func countOnlineContacts(contacts []ContactStatus) int {
 // - Parsing protocol-specific user add packets into UserAddRequest
 // - Using the returned UserAddResult to send online notifications if target is online
 // - Building protocol-specific "you were added" notifications if SendYouWereAdded is true
-//
-// From iserverd v3_process_useradd() and v5_process_useradd() - when a user adds
-// someone to their contact list, the server checks if the target is online and
-// optionally sends a "you were added" notification to the target.
 func (s *ICQLegacyService) ProcessUserAdd(ctx context.Context, instance *state.SessionInstance, req UserAddRequest) (*UserAddResult, error) {
 	result := &UserAddResult{
 		TargetOnline:     false,
@@ -445,23 +509,19 @@ func (s *ICQLegacyService) ProcessUserAdd(ctx context.Context, instance *state.S
 
 	// Sync to clientSideBuddyList so OSCAR's BuddyArrived/Departed
 	// notifications reach this legacy user for the newly added contact.
-	contactName := state.NewIdentScreenName(strconv.FormatUint(uint64(req.TargetUIN), 10))
-	snac := wire.SNAC_0x03_0x04_BuddyAddBuddies{}
-	snac.Buddies = append(snac.Buddies, struct {
-		ScreenName string `oscar:"len_prefix=uint8"`
-	}{ScreenName: contactName.String()})
-	if _, err := s.buddyService.AddBuddies(ctx, instance, wire.SNACFrame{}, snac); err != nil {
-		s.logger.Error("ProcessUserAdd: failed to add buddy via BuddyService",
-			"from_uin", req.FromUIN,
-			"target_uin", req.TargetUIN,
-			"err", err,
-		)
+	refused, err := s.addBuddies(ctx, instance, req.FromUIN, []uint32{req.TargetUIN})
+	if err != nil {
+		return nil, err
+	}
+	if len(refused) > 0 {
+		result.AuthRequired = true
+		return result, nil
 	}
 
 	// Check if target user is online via legacy session manager
 	legacySession := s.legacySessionManager.GetSession(req.TargetUIN)
 	if legacySession != nil {
-		result.TargetOnline = true
+		result.TargetOnline = s.legacySessionManager.isVisibleTo(legacySession, req.FromUIN)
 		result.TargetStatus = legacySession.GetStatus()
 		// SendYouWereAdded is true for legacy clients so they know someone added them
 		result.SendYouWereAdded = true
@@ -476,9 +536,9 @@ func (s *ICQLegacyService) ProcessUserAdd(ctx context.Context, instance *state.S
 	// Check if target user is online via OSCAR session
 	targetScreenName := state.NewIdentScreenName(strconv.FormatUint(uint64(req.TargetUIN), 10))
 	oscarSession := s.sessionRetriever.RetrieveSession(targetScreenName)
-	if oscarSession != nil {
+	if s.oscarUserVisibleTo(ctx, oscarSession, req.TargetUIN, req.FromUIN) {
 		result.TargetOnline = true
-		result.TargetStatus = ICQLegacyStatusOnline
+		result.TargetStatus = oscarSessionStatus(oscarSession)
 		result.TargetVersion = 0 // OSCAR client, not legacy
 		// For OSCAR clients, we don't send "you were added" via legacy protocol
 		// OSCAR has its own buddy notification mechanism
@@ -498,71 +558,28 @@ func (s *ICQLegacyService) ProcessUserAdd(ctx context.Context, instance *state.S
 	return result, nil
 }
 
-// ProcessMessage handles message routing and offline storage.
-// This is the service layer method for messaging that handlers call after
-// parsing message packets. It determines if the target user is online and
-// returns routing information, or stores the message for offline delivery.
-//
-// The method does NOT contain any protocol-specific packet building logic.
-// Handlers are responsible for:
-// - Parsing protocol-specific message packets into MessageRequest
-// - Using the returned MessageResult to route messages or confirm storage
-// - Building protocol-specific responses
-func (s *ICQLegacyService) ProcessMessage(ctx context.Context, session *LegacySession, req MessageRequest) (*MessageResult, error) {
-	result := &MessageResult{
-		Delivered:     false,
-		StoredOffline: false,
-		TargetOnline:  false,
-		TargetVersion: 0,
+// ProcessMessage passes a message to the ICBM service, which applies the block
+// lists, relays the message to the session of the recipient or stores it. The
+// message bridge delivers it to a recipient with a legacy client.
+func (s *ICQLegacyService) ProcessMessage(ctx context.Context, session *LegacySession, req MessageRequest) error {
+	if req.FromUIN == 0 || req.ToUIN == 0 {
+		return nil
+	}
+	if session.Instance == nil {
+		return fmt.Errorf("login of UIN %d is not complete", req.FromUIN)
+	}
+	from, to := uinScreenName(req.FromUIN), uinScreenName(req.ToUIN)
+
+	if req.MsgType&^multiRecipientFlag == ICQLegacyMsgAuthGrant {
+		if err := s.contactPreAuthorizer.RecordPreAuth(ctx, from, to); err != nil {
+			s.logger.Error("failed to record authorization", "from", req.FromUIN, "to", req.ToUIN, "err", err)
+		}
 	}
 
-	// Validate request
-	if req.FromUIN == 0 {
-		s.logger.Debug("ProcessMessage: invalid sender UIN")
-		return result, nil
+	if req.MsgType&^multiRecipientFlag == ICQLegacyMsgPlugin &&
+		s.legacySessionManager.GetSession(req.ToUIN) == nil && s.sessionRetriever.RetrieveSession(to) != nil {
+		req.MsgType, req.Message = ICQLegacyMsgText, pluginText(req.Message)
 	}
-	if req.ToUIN == 0 {
-		s.logger.Debug("ProcessMessage: invalid target UIN")
-		return result, nil
-	}
-
-	s.logger.Debug("ProcessMessage: processing message",
-		"from", req.FromUIN,
-		"to", req.ToUIN,
-		"type", fmt.Sprintf("0x%04X", req.MsgType),
-		"msg_len", len(req.Message),
-	)
-
-	// Check if target user is online via legacy session manager
-	legacySession := s.legacySessionManager.GetSession(req.ToUIN)
-	if legacySession != nil {
-		// Target is online via legacy protocol
-		result.TargetOnline = true
-		result.Delivered = true
-		// Get the protocol version from the session
-		// The handler will use this to route to the correct protocol handler
-		result.TargetVersion = ICQLegacyVersionV5 // Default, actual version determined by session
-
-		s.logger.Debug("ProcessMessage: target online (legacy)",
-			"to", req.ToUIN,
-			"status", fmt.Sprintf("0x%08X", legacySession.GetStatus()),
-		)
-		return result, nil
-	}
-
-	// Check if target user is online via OSCAR session
-	toScreenName := state.NewIdentScreenName(strconv.FormatUint(uint64(req.ToUIN), 10))
-	// Target is online via OSCAR protocol
-	result.TargetOnline = true
-	result.Delivered = true
-	result.TargetVersion = 0 // OSCAR client, not legacy
-
-	s.logger.Debug("ProcessMessage: target online (OSCAR)",
-		"to", req.ToUIN,
-	)
-
-	// Send message to OSCAR client
-	fromScreenName := state.NewIdentScreenName(strconv.FormatUint(uint64(req.FromUIN), 10))
 
 	frame := wire.SNACFrame{
 		FoodGroup: wire.ICBM,
@@ -570,62 +587,62 @@ func (s *ICQLegacyService) ProcessMessage(ctx context.Context, session *LegacySe
 	}
 	snac := wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{
 		ChannelID:  wire.ICBMChannelICQ,
-		ScreenName: toScreenName.String(),
+		ScreenName: to.String(),
 		TLVRestBlock: wire.TLVRestBlock{
 			TLVList: wire.TLVList{
 				wire.NewTLVLE(wire.ICBMTLVData, wire.ICBMCh4Message{
-					UIN:         fromScreenName.UIN(),
+					UIN:         req.FromUIN,
 					MessageType: uint8(req.MsgType),
+					Flags:       icqMessageFlags(req.MsgType),
 					Message:     req.Message,
 				}),
 				wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
 			},
 		},
 	}
-	resp, err := s.icbmService.ChannelMsgToHost(ctx, session.Instance, frame, snac)
+	reply, err := s.icbmService.ChannelMsgToHost(ctx, session.Instance, frame, snac)
 	if err != nil {
-		s.logger.Error("ProcessMessage: failed to send to OSCAR client",
-			"to", req.ToUIN,
-			"err", err,
-		)
-		// Still mark as delivered since we attempted
+		return fmt.Errorf("ICBMService.ChannelMsgToHost: %w", err)
 	}
-
-	if resp != nil && resp.Frame.FoodGroup == wire.ICBM && resp.Frame.SubGroup == wire.ICBMErr {
-		if snErr, ok := resp.Body.(wire.SNACError); ok {
-			if snErr.Code == wire.ErrorCodeNotLoggedOn {
-				result.Delivered = false
-				result.StoredOffline = true
-				result.TargetOnline = false
-				s.logger.Info("ProcessMessage: message stored for offline delivery",
-					"from", req.FromUIN,
-					"to", req.ToUIN,
-					"type", fmt.Sprintf("0x%04X", req.MsgType),
-				)
-			}
+	if reply != nil {
+		if refusal, ok := reply.Body.(wire.SNACError); ok {
+			s.logger.Debug("message not delivered", "from", req.FromUIN, "to", req.ToUIN, "code", refusal.Code)
 		}
 	}
-
-	return result, nil
+	return nil
 }
+
+// errRegistrationDisabled is returned when legacy clients may not create accounts.
+var errRegistrationDisabled = errors.New("registration from legacy clients is disabled")
 
 // RegisterNewUser creates a new user account for legacy ICQ registration.
 // It generates a new unique UIN and creates the account with the password.
 // The profile fields are not stored.
 // Returns the newly assigned UIN on success.
 func (s *ICQLegacyService) RegisterNewUser(ctx context.Context, nickname, firstName, lastName, email, password string) (uint32, error) {
-	// Generate a new UIN
-	// For now, we'll use a simple approach: find the highest existing UIN and add 1
-	// In production, this should be more robust (e.g., use a sequence in the database)
-	newUIN, err := s.generateNewUIN(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("generating new UIN: %w", err)
+	if !s.registrationEnabled {
+		return 0, errRegistrationDisabled
 	}
 
-	screenName := state.DisplayScreenName(strconv.FormatUint(uint64(newUIN), 10))
-	if err := s.createAccount(ctx, screenName, password); err != nil {
-		return 0, fmt.Errorf("creating account: %w", err)
+	s.registration.Lock()
+	defer s.registration.Unlock()
+	newUIN := s.lastUIN
+	for {
+		var err error
+		if newUIN, err = s.nextFreeUIN(ctx, newUIN); err != nil {
+			return 0, fmt.Errorf("generating new UIN: %w", err)
+		}
+		screenName := state.DisplayScreenName(strconv.FormatUint(uint64(newUIN), 10))
+		err = s.createAccount(ctx, screenName, password)
+		if errors.Is(err, state.ErrDupUser) {
+			continue
+		}
+		if err != nil {
+			return 0, fmt.Errorf("creating account: %w", err)
+		}
+		break
 	}
+	s.lastUIN = newUIN
 
 	s.logger.Info("registered new legacy ICQ user",
 		"uin", newUIN,
@@ -636,28 +653,17 @@ func (s *ICQLegacyService) RegisterNewUser(ctx context.Context, nickname, firstN
 	return newUIN, nil
 }
 
-// generateNewUIN generates a new unique UIN for registration
-func (s *ICQLegacyService) generateNewUIN(ctx context.Context) (uint32, error) {
-	// Start from a base UIN (e.g., 100000) and find the next available
-	// This is a simple implementation - in production, use database sequences
-	baseUIN := uint32(100000)
-
-	for uin := baseUIN; uin < 999999999; uin++ {
-		screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
-		user, err := s.userManager.User(ctx, screenName)
-		if err != nil {
-			if errors.Is(err, state.ErrNoUser) {
-				// This UIN is available
-				return uin, nil
-			}
+// nextFreeUIN returns the lowest number above the given one that no user has.
+func (s *ICQLegacyService) nextFreeUIN(ctx context.Context, after uint32) (uint32, error) {
+	for uin := max(after+1, firstUIN); uin < 999999999; uin++ {
+		user, err := s.userManager.User(ctx, uinScreenName(uin))
+		if err != nil && !errors.Is(err, state.ErrNoUser) {
 			return 0, fmt.Errorf("checking UIN availability: %w", err)
 		}
 		if user == nil {
-			// This UIN is available
 			return uin, nil
 		}
 	}
-
 	return 0, errors.New("no available UINs")
 }
 
@@ -684,8 +690,15 @@ func (s *ICQLegacyService) GetOfflineMessages(ctx context.Context, uin uint32) (
 		if payload, hasIM := msg.Message.Bytes(wire.ICBMTLVAOLIMData); hasIM {
 			msgText, err := wire.UnmarshalICBMMessageText(payload)
 			if err == nil {
-				legacyMsg.Message = msgText
+				legacyMsg.Message = encodeLegacyText(s.charset, msgText)
 				legacyMsg.MsgType = ICQLegacyMsgText
+			}
+		}
+
+		// ICQ messages between legacy clients are stored with their type.
+		if payload, hasICQ := msg.Message.Bytes(wire.ICBMTLVData); hasICQ && msg.Message.ChannelID == wire.ICBMChannelICQ {
+			if msgType, text, err := parseICQMessage(payload); err == nil {
+				legacyMsg.MsgType, legacyMsg.Message = msgType, text
 			}
 		}
 
@@ -703,6 +716,37 @@ func (s *ICQLegacyService) GetOfflineMessages(ctx context.Context, uin uint32) (
 	return result, nil
 }
 
+// StoreUndelivered stores messages whose recipient did not acknowledge them, for
+// delivery at the next login.
+func (s *ICQLegacyService) StoreUndelivered(ctx context.Context, messages []LegacyOfflineMessage) {
+	for _, msg := range messages {
+		recipient := state.NewIdentScreenName(strconv.FormatUint(uint64(msg.ToUIN), 10))
+		_, err := s.offlineMessageManager.SaveMessage(ctx, state.OfflineMessage{
+			Sender:    state.NewIdentScreenName(strconv.FormatUint(uint64(msg.FromUIN), 10)),
+			Recipient: recipient,
+			Sent:      msg.Timestamp.UTC(),
+			Message: wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{
+				ChannelID:  wire.ICBMChannelICQ,
+				ScreenName: recipient.String(),
+				TLVRestBlock: wire.TLVRestBlock{
+					TLVList: wire.TLVList{
+						wire.NewTLVLE(wire.ICBMTLVData, wire.ICBMCh4Message{
+							UIN:         msg.FromUIN,
+							MessageType: uint8(msg.MsgType),
+							Flags:       icqMessageFlags(msg.MsgType),
+							Message:     msg.Message,
+						}),
+						wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
+					},
+				},
+			},
+		})
+		if err != nil {
+			s.logger.Error("failed to store undelivered message", "from", msg.FromUIN, "to", msg.ToUIN, "err", err)
+		}
+	}
+}
+
 // AckOfflineMessages acknowledges and deletes offline messages for the given UIN.
 // Called after a client has received all offline messages to clear them from storage.
 func (s *ICQLegacyService) AckOfflineMessages(ctx context.Context, uin uint32) error {
@@ -710,49 +754,26 @@ func (s *ICQLegacyService) AckOfflineMessages(ctx context.Context, uin uint32) e
 	return s.offlineMessageManager.DeleteMessages(ctx, screenName)
 }
 
-// GetUserInfo retrieves basic user information as a LegacyUserSearchResult.
-// It first attempts to find the user via ICQUserFinder, falling back to a
-// basic user lookup if that fails. Returns minimal info if the user is not found.
-func (s *ICQLegacyService) GetUserInfo(ctx context.Context, viewerUIN uint32, uin uint32) (*LegacyUserSearchResult, error) {
-	user, err := s.userFinder.FindByUIN(ctx, uin)
-	if err != nil {
-		s.logger.Debug("FindByUIN failed, trying basic lookup", "uin", uin, "err", err)
-		// Try basic user lookup as fallback
-		screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
-		basicUser, basicErr := s.userManager.User(ctx, screenName)
-		if basicErr != nil {
-			s.logger.Debug("basic user lookup also failed", "uin", uin, "err", basicErr)
-			// Return minimal info
-			return &LegacyUserSearchResult{
-				UIN:      uin,
-				Nickname: strconv.FormatUint(uint64(uin), 10),
-			}, nil
-		}
-		if basicUser != nil {
-			return &LegacyUserSearchResult{
-				UIN:       uin,
-				Nickname:  basicUser.ICQInfo.Basic.Nickname,
-				FirstName: basicUser.ICQInfo.Basic.FirstName,
-				LastName:  basicUser.ICQInfo.Basic.LastName,
-				Email:     basicUser.ICQEmailFor(state.NewIdentScreenName(strconv.FormatUint(uint64(viewerUIN), 10))),
-			}, nil
-		}
-		// Return minimal info
-		return &LegacyUserSearchResult{
-			UIN:      uin,
-			Nickname: strconv.FormatUint(uint64(uin), 10),
-		}, nil
-	}
+// AckOfflineMessagesUntil deletes the offline messages that were sent in or
+// before the second of the given time.
+func (s *ICQLegacyService) AckOfflineMessagesUntil(ctx context.Context, uin uint32, until time.Time) error {
+	return s.offlineMessageManager.DeleteMessagesUntil(ctx, uinScreenName(uin), until)
+}
 
-	return s.userToSearchResult(user, viewerUIN), nil
+// activeUser returns a user, or state.ErrNoUser for a deleted account.
+func (s *ICQLegacyService) activeUser(ctx context.Context, screenName state.IdentScreenName) (*state.User, error) {
+	user, err := s.userManager.User(ctx, screenName)
+	if err == nil && user != nil && user.SuspendedStatus == wire.LoginErrDeletedAccount {
+		return nil, state.ErrNoUser
+	}
+	return user, err
 }
 
 // GetFullUserInfo retrieves the complete user record including all ICQ info fields.
 // This is used by V3 info packets that need home, work, and more info fields.
-// From iserverd v3_send_home_info(), v3_send_work_info(), etc.
 func (s *ICQLegacyService) GetFullUserInfo(ctx context.Context, viewerUIN uint32, uin uint32) (*state.User, error) {
 	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
-	user, err := s.userManager.User(ctx, screenName)
+	user, err := s.activeUser(ctx, screenName)
 	if err != nil {
 		s.logger.Debug("GetFullUserInfo failed", "uin", uin, "err", err)
 		return nil, err
@@ -764,124 +785,18 @@ func (s *ICQLegacyService) GetFullUserInfo(ctx context.Context, viewerUIN uint32
 	return user, nil
 }
 
-// GetUserInfoForProtocol retrieves user info and returns it as a typed UserInfoResult.
-// This is the service layer method for user info retrieval that handlers call after
-// parsing info request packets. It consolidates user info retrieval from the database
-// and returns a typed result struct containing all user profile fields.
-//
-// The method does NOT contain any protocol-specific packet building logic.
-// Handlers are responsible for:
-// - Parsing protocol-specific info request packets
-// - Using the returned UserInfoResult to build protocol-specific response packets
-func (s *ICQLegacyService) GetUserInfoForProtocol(ctx context.Context, viewerUIN uint32, targetUIN uint32) (*UserInfoResult, error) {
-	if targetUIN == 0 {
-		s.logger.Debug("GetUserInfoForProtocol: invalid target UIN")
-		return nil, nil
-	}
-
-	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(targetUIN), 10))
-	user, err := s.userManager.User(ctx, screenName)
+// SearchDirectory returns the UINs of the users for whom all criteria of at
+// least one alternative hold.
+func (s *ICQLegacyService) SearchDirectory(ctx context.Context, alternatives [][]state.ICQDirectoryCriterion, limit int) ([]uint32, error) {
+	users, err := s.userFinder.SearchICQDirectory(ctx, alternatives, limit)
 	if err != nil {
-		if errors.Is(err, state.ErrNoUser) {
-			s.logger.Debug("GetUserInfoForProtocol: user not found", "uin", targetUIN)
-			// Return minimal info for non-existent user
-			return &UserInfoResult{
-				UIN:      targetUIN,
-				Nickname: strconv.FormatUint(uint64(targetUIN), 10),
-			}, nil
-		}
-		s.logger.Debug("GetUserInfoForProtocol: failed to retrieve user", "uin", targetUIN, "err", err)
-		return nil, fmt.Errorf("retrieving user info: %w", err)
+		return nil, fmt.Errorf("searching directory: %w", err)
 	}
-
-	if user == nil {
-		s.logger.Debug("GetUserInfoForProtocol: user not found", "uin", targetUIN)
-		// Return minimal info for non-existent user
-		return &UserInfoResult{
-			UIN:      targetUIN,
-			Nickname: strconv.FormatUint(uint64(targetUIN), 10),
-		}, nil
+	uins := make([]uint32, 0, len(users))
+	for _, user := range users {
+		uins = append(uins, user.IdentScreenName.UIN())
 	}
-
-	// Build the result from user data
-	result := &UserInfoResult{
-		// Basic fields
-		UIN:       targetUIN,
-		Nickname:  user.ICQInfo.Basic.Nickname,
-		FirstName: user.ICQInfo.Basic.FirstName,
-		LastName:  user.ICQInfo.Basic.LastName,
-		Email:     user.ICQEmailFor(state.NewIdentScreenName(strconv.FormatUint(uint64(viewerUIN), 10))),
-		Gender:    uint8(user.ICQInfo.More.Gender),
-		Age:       uint8(user.Age(s.timeNow)),
-
-		// Extended fields - location
-		City:    user.ICQInfo.Basic.City,
-		State:   user.ICQInfo.Basic.State,
-		Country: user.ICQInfo.Basic.CountryCode,
-		Phone:   user.ICQInfo.Basic.Phone,
-
-		// Extended fields - more info
-		Homepage: user.ICQInfo.More.HomePageAddr,
-		About:    user.ICQInfo.Notes.Notes,
-
-		// Work info
-		Company:    user.ICQInfo.Work.Company,
-		Department: user.ICQInfo.Work.Department,
-		Position:   user.ICQInfo.Work.Position,
-
-		// Auth required
-		AuthRequired: 1,
-	}
-
-	// Use UIN as fallback nickname if not set
-	if result.Nickname == "" {
-		result.Nickname = strconv.FormatUint(uint64(targetUIN), 10)
-	}
-
-	// Set auth required flag
-	if user.ICQInfo.Permissions.AuthRequired {
-		result.AuthRequired = 0
-	}
-
-	// Check if user is online
-	// First check legacy sessions
-	legacySession := s.legacySessionManager.GetSession(targetUIN)
-	if legacySession != nil {
-		result.Online = true
-		result.Status = legacySession.GetStatus()
-		s.logger.Debug("GetUserInfoForProtocol: user online (legacy)",
-			"uin", targetUIN,
-			"status", fmt.Sprintf("0x%08X", result.Status),
-		)
-		return result, nil
-	}
-
-	// Check OSCAR sessions
-	oscarSession := s.sessionRetriever.RetrieveSession(screenName)
-	if oscarSession != nil {
-		result.Online = true
-		result.Status = ICQLegacyStatusOnline
-		s.logger.Debug("GetUserInfoForProtocol: user online (OSCAR)", "uin", targetUIN)
-	}
-
-	s.logger.Debug("GetUserInfoForProtocol: retrieved user info",
-		"uin", targetUIN,
-		"nickname", result.Nickname,
-		"online", result.Online,
-	)
-
-	return result, nil
-}
-
-// SearchByUIN searches for a user by their UIN and returns their profile info.
-// Returns nil and an error if the user is not found.
-func (s *ICQLegacyService) SearchByUIN(ctx context.Context, viewerUIN uint32, uin uint32) (*LegacyUserSearchResult, error) {
-	user, err := s.userFinder.FindByUIN(ctx, uin)
-	if err != nil {
-		return nil, err
-	}
-
-	return s.userToSearchResult(user, viewerUIN), nil
+	return uins, nil
 }
 
 // SearchByName searches for users by nickname, first name, last name, or email.
@@ -910,231 +825,6 @@ func (s *ICQLegacyService) SearchByName(ctx context.Context, viewerUIN uint32, n
 	}
 
 	return results, nil
-}
-
-// WhitePagesSearch performs a comprehensive search across multiple user profile fields.
-// This is used by the V5 META_SEARCH_WHITE (0x0532) and META_SEARCH_WHITE2 (0x0533) commands.
-// From iserverd v5_search_by_white() and v5_search_by_white2() in search.cpp
-//
-// The search supports multiple criteria including:
-// - Personal info: first name, last name, nickname, email
-// - Demographics: age range, gender, language
-// - Location: city, state, country
-// - Work: company, department, position, occupation code
-// - Interests and affiliations with keywords
-// - Homepage category (White2 only)
-// - Online-only filter
-//
-// Results are limited to 40 users maximum, matching iserverd behavior.
-func (s *ICQLegacyService) WhitePagesSearch(ctx context.Context, viewerUIN uint32, criteria WhitePagesSearchCriteria) ([]LegacyUserSearchResult, error) {
-	var allResults []state.User
-
-	// Start with basic name/email search if those criteria are provided
-	// This is the primary search method available in the current infrastructure
-	hasBasicCriteria := criteria.Nickname != "" || criteria.FirstName != "" ||
-		criteria.LastName != "" || criteria.Email != ""
-
-	if hasBasicCriteria {
-		if criteria.Email != "" {
-			// Search by email first
-			user, findErr := s.userFinder.FindByICQEmail(ctx, criteria.Email)
-			if findErr == nil {
-				allResults = []state.User{user}
-			}
-		}
-
-		// If no email results or no email provided, search by name
-		if len(allResults) == 0 && (criteria.Nickname != "" || criteria.FirstName != "" || criteria.LastName != "") {
-			users, findErr := s.userFinder.FindByICQName(ctx, criteria.FirstName, criteria.LastName, criteria.Nickname)
-			if findErr == nil {
-				allResults = users
-			}
-		}
-	}
-
-	// Search by interests if interest criteria provided
-	if criteria.InterestIndex > 0 && criteria.InterestIndex < 60000 {
-		var keywords []string
-		if criteria.InterestKeywords != "" {
-			keywords = []string{criteria.InterestKeywords}
-		}
-		users, findErr := s.userFinder.FindByICQInterests(ctx, criteria.InterestIndex, keywords)
-		if findErr == nil {
-			allResults = s.mergeUserResults(allResults, users)
-		}
-	}
-
-	// Search by keyword if interest keywords provided without index
-	if criteria.InterestKeywords != "" && criteria.InterestIndex == 0 {
-		users, findErr := s.userFinder.FindByICQKeyword(ctx, criteria.InterestKeywords)
-		if findErr == nil {
-			allResults = s.mergeUserResults(allResults, users)
-		}
-	}
-
-	// Filter results based on additional criteria
-	filteredResults := s.filterWhitePagesResults(allResults, criteria)
-
-	// Convert to search results
-	results := make([]LegacyUserSearchResult, 0, len(filteredResults))
-	for _, user := range filteredResults {
-		result := s.userToSearchResult(user, viewerUIN)
-
-		// Apply online-only filter if requested
-		if criteria.OnlineOnly && !result.Online {
-			continue
-		}
-
-		results = append(results, *result)
-
-		// Limit to 40 results as per iserverd behavior
-		if len(results) >= 40 {
-			break
-		}
-	}
-
-	s.logger.Debug("white pages search completed",
-		"criteria_nickname", criteria.Nickname,
-		"criteria_firstname", criteria.FirstName,
-		"criteria_lastname", criteria.LastName,
-		"criteria_email", criteria.Email,
-		"criteria_online_only", criteria.OnlineOnly,
-		"total_found", len(allResults),
-		"filtered_results", len(results),
-	)
-
-	return results, nil
-}
-
-// mergeUserResults merges two user slices, removing duplicates by UIN
-func (s *ICQLegacyService) mergeUserResults(existing, new []state.User) []state.User {
-	seen := make(map[string]bool)
-	for _, u := range existing {
-		seen[u.IdentScreenName.String()] = true
-	}
-
-	result := make([]state.User, len(existing))
-	copy(result, existing)
-
-	for _, u := range new {
-		if !seen[u.IdentScreenName.String()] {
-			result = append(result, u)
-			seen[u.IdentScreenName.String()] = true
-		}
-	}
-
-	return result
-}
-
-// filterWhitePagesResults filters users based on white pages search criteria
-func (s *ICQLegacyService) filterWhitePagesResults(users []state.User, criteria WhitePagesSearchCriteria) []state.User {
-	if len(users) == 0 {
-		return users
-	}
-
-	result := make([]state.User, 0, len(users))
-
-	for _, user := range users {
-		// Filter by age range
-		if criteria.MinAge > 0 && criteria.MaxAge > 0 {
-			age := uint16(user.Age(s.timeNow))
-			if age < criteria.MinAge || age > criteria.MaxAge {
-				continue
-			}
-		}
-
-		// Filter by gender (1=female, 2=male)
-		if criteria.Gender > 0 && criteria.Gender < 16 {
-			if uint8(user.ICQInfo.More.Gender) != criteria.Gender {
-				continue
-			}
-		}
-
-		// Filter by language
-		if criteria.Language > 0 && criteria.Language < 127 {
-			langMatch := false
-			if user.ICQInfo.More.Lang1 == criteria.Language ||
-				user.ICQInfo.More.Lang2 == criteria.Language ||
-				user.ICQInfo.More.Lang3 == criteria.Language {
-				langMatch = true
-			}
-			if !langMatch {
-				continue
-			}
-		}
-
-		// Filter by country (home country is in ICQBasicInfo)
-		if criteria.Country > 0 && criteria.Country < 20000 {
-			if user.ICQInfo.Basic.CountryCode != criteria.Country {
-				continue
-			}
-		}
-
-		// Filter by city (case-insensitive partial match, home city is in ICQBasicInfo)
-		if criteria.City != "" {
-			if !containsIgnoreCase(user.ICQInfo.Basic.City, criteria.City) {
-				continue
-			}
-		}
-
-		// Filter by state (case-insensitive partial match, home state is in ICQBasicInfo)
-		if criteria.State != "" {
-			if !containsIgnoreCase(user.ICQInfo.Basic.State, criteria.State) {
-				continue
-			}
-		}
-
-		// Filter by company (case-insensitive partial match)
-		if criteria.Company != "" {
-			if !containsIgnoreCase(user.ICQInfo.Work.Company, criteria.Company) {
-				continue
-			}
-		}
-
-		// Filter by position (case-insensitive partial match)
-		if criteria.Position != "" {
-			if !containsIgnoreCase(user.ICQInfo.Work.Position, criteria.Position) {
-				continue
-			}
-		}
-
-		// Filter by work code/occupation
-		if criteria.WorkCode > 0 && criteria.WorkCode < 127 {
-			if uint8(user.ICQInfo.Work.OccupationCode) != criteria.WorkCode {
-				continue
-			}
-		}
-
-		result = append(result, user)
-	}
-
-	return result
-}
-
-// containsIgnoreCase checks if s contains substr (case-insensitive).
-func containsIgnoreCase(s, substr string) bool {
-	if substr == "" {
-		return true
-	}
-	if s == "" {
-		return false
-	}
-	// Simple case-insensitive contains using lowercase comparison
-	sLower := strings.ToLower(s)
-	substrLower := strings.ToLower(substr)
-	return strings.Contains(sLower, substrLower)
-}
-
-// ChangeStatus updates a user's status in the service layer.
-// The actual session status is managed by the session object; this method
-// provides a hook for logging and any future business logic.
-func (s *ICQLegacyService) ChangeStatus(ctx context.Context, uin uint32, status uint32) error {
-	// Status is managed by the session, this is just for logging
-	s.logger.Debug("status changed",
-		"uin", uin,
-		"status", fmt.Sprintf("0x%08X", status),
-	)
-	return nil
 }
 
 // ProcessStatusChange processes a status change and returns notification targets.
@@ -1180,31 +870,20 @@ func (s *ICQLegacyService) ProcessStatusChange(ctx context.Context, req StatusCh
 		}
 	}
 
-	// Also notify OSCAR clients who have this user as a buddy
-	// by broadcasting through the buddy broadcaster
-	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(req.UIN), 10))
-
-	// Update the legacy session's OSCAR instance status and broadcast
-	// using session.TLVUserInfo() — exactly like OSCAR's SetUserInfoFields does.
+	// Update the legacy session's OSCAR instance status and broadcast it.
 	statusSession := s.legacySessionManager.GetSession(req.UIN)
 	if statusSession != nil && statusSession.Instance != nil {
 		oscarStatus := mapLegacyStatusToOSCAR(req.NewStatus)
-		statusSession.Instance.SetUserStatusBitmask(oscarStatus)
-		if oscarStatus != wire.OServiceUserStatusAvailable {
-			statusSession.Instance.SetUserInfoFlag(wire.OServiceUserFlagUnavailable)
-		} else {
-			statusSession.Instance.ClearUserInfoFlag(wire.OServiceUserFlagUnavailable)
-		}
+		setOSCARStatus(statusSession.Instance, oscarStatus)
 
-		// Mirror OSCAR's SetUserInfoFields: if invisible, send departure;
-		// otherwise send arrival with updated TLVUserInfo.
-		if statusSession.Instance.Session().Invisible() {
-			if err := s.buddyBroadcaster.BroadcastBuddyDeparted(ctx, screenName); err != nil {
-				s.logger.Debug("ProcessStatusChange: failed to broadcast departure", "err", err)
-			}
-		} else {
-			if err := s.buddyBroadcaster.BroadcastBuddyArrived(ctx, screenName, statusSession.Instance.Session().TLVUserInfo()); err != nil {
-				s.logger.Debug("ProcessStatusChange: failed to broadcast to OSCAR clients", "err", err)
+		oscarSession := statusSession.Instance.Session()
+		if err := s.buddyBroadcaster.BroadcastPresence(ctx, oscarSession, nil); err != nil {
+			s.logger.Error("failed to broadcast status", "uin", req.UIN, "err", err)
+		}
+		// Users on both lists see the user only while the status is invisible.
+		if both := statusSession.usersOnBothLists(); len(both) > 0 && !oscarSession.Invisible() {
+			if err := s.buddyBroadcaster.BroadcastPresence(ctx, oscarSession, both); err != nil {
+				s.logger.Error("failed to broadcast status", "uin", req.UIN, "err", err)
 			}
 		}
 	}
@@ -1215,71 +894,6 @@ func (s *ICQLegacyService) ProcessStatusChange(ctx context.Context, req StatusCh
 	)
 
 	return result, nil
-}
-
-// NotifyStatusChange broadcasts a status change to OSCAR clients who have
-// this user as a buddy. Legacy clients are notified separately by the handler
-// using ProcessStatusChange results.
-func (s *ICQLegacyService) NotifyStatusChange(ctx context.Context, uin uint32, status uint32) error {
-	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
-
-	oscarStatus := mapLegacyStatusToOSCAR(status)
-
-	// Update the OSCAR instance so session.TLVUserInfo() is correct
-	notifySession := s.legacySessionManager.GetSession(uin)
-	if notifySession != nil && notifySession.Instance != nil {
-		notifySession.Instance.SetUserStatusBitmask(oscarStatus)
-		if oscarStatus != wire.OServiceUserStatusAvailable {
-			notifySession.Instance.SetUserInfoFlag(wire.OServiceUserFlagUnavailable)
-		} else {
-			notifySession.Instance.ClearUserInfoFlag(wire.OServiceUserFlagUnavailable)
-		}
-
-		// Invisible: send departure so OSCAR clients see user as offline
-		if status&ICQLegacyStatusInvisible != 0 {
-			if err := s.buddyBroadcaster.BroadcastBuddyDeparted(ctx, screenName); err != nil {
-				s.logger.Debug("NotifyStatusChange: failed to broadcast departure", "err", err)
-			}
-			return nil
-		}
-
-		userInfo := notifySession.Instance.Session().TLVUserInfo()
-		if err := s.buddyBroadcaster.BroadcastBuddyArrived(ctx, screenName, userInfo); err != nil {
-			s.logger.Debug("NotifyStatusChange: failed to broadcast arrival", "err", err)
-		}
-		return nil
-	}
-
-	// Fallback if no session/instance — invisible should not broadcast arrival
-	if status&ICQLegacyStatusInvisible != 0 {
-		if err := s.buddyBroadcaster.BroadcastBuddyDeparted(ctx, screenName); err != nil {
-			s.logger.Debug("NotifyStatusChange: failed to broadcast departure", "err", err)
-		}
-		return nil
-	}
-
-	// Build minimal user info for OSCAR clients
-	userFlags := uint16(wire.OServiceUserFlagICQ | wire.OServiceUserFlagOSCARFree)
-	if oscarStatus != wire.OServiceUserStatusAvailable {
-		userFlags |= wire.OServiceUserFlagUnavailable
-	}
-	userInfo := wire.TLVUserInfo{
-		ScreenName: screenName.String(),
-		TLVBlock: wire.TLVBlock{
-			TLVList: wire.TLVList{
-				wire.NewTLVBE(wire.OServiceUserInfoUserFlags, userFlags),
-				wire.NewTLVBE(wire.OServiceUserInfoStatus, oscarStatus),
-				wire.NewTLVBE(wire.OServiceUserInfoSignonTOD, uint32(s.timeNow().Unix())),
-				wire.NewTLVBE(wire.OServiceUserInfoICQDC, wire.ICQDCInfo{}),
-			},
-		},
-	}
-
-	if err := s.buddyBroadcaster.BroadcastBuddyArrived(ctx, screenName, userInfo); err != nil {
-		s.logger.Debug("NotifyStatusChange: failed to broadcast arrival", "err", err)
-	}
-
-	return nil
 }
 
 // NotifyUserOnline broadcasts a user arrival to OSCAR clients who have
@@ -1298,17 +912,9 @@ func (s *ICQLegacyService) NotifyUserOnline(ctx context.Context, uin uint32, sta
 	oscarStatus := mapLegacyStatusToOSCAR(status)
 	onlineSession := s.legacySessionManager.GetSession(uin)
 	if onlineSession != nil && onlineSession.Instance != nil {
-		onlineSession.Instance.SetUserStatusBitmask(oscarStatus)
-		if oscarStatus != wire.OServiceUserStatusAvailable {
-			onlineSession.Instance.SetUserInfoFlag(wire.OServiceUserFlagUnavailable)
-		} else {
-			onlineSession.Instance.ClearUserInfoFlag(wire.OServiceUserFlagUnavailable)
-		}
+		setOSCARStatus(onlineSession.Instance, oscarStatus)
 
-		// Invisible: don't broadcast arrival — user should appear offline
-		if status&ICQLegacyStatusInvisible != 0 {
-			return nil
-		}
+		onlineSession.applyVisibilityLists()
 
 		// Use the session's TLVUserInfo — same as OSCAR's SetUserInfoFields
 		userInfo := onlineSession.Instance.Session().TLVUserInfo()
@@ -1318,6 +924,22 @@ func (s *ICQLegacyService) NotifyUserOnline(ctx context.Context, uin uint32, sta
 		}
 	}
 
+	return nil
+}
+
+// ProcessVisibilityLists applies the visible and the invisible list of a user to
+// OSCAR users and tells those who see the user from now on or no longer.
+func (s *ICQLegacyService) ProcessVisibilityLists(ctx context.Context, session *LegacySession) error {
+	if session.Instance == nil {
+		return nil
+	}
+	changed := session.applyVisibilityLists()
+	if len(changed) == 0 {
+		return nil
+	}
+	if err := s.buddyBroadcaster.BroadcastPresence(ctx, session.Instance.Session(), changed); err != nil {
+		return fmt.Errorf("BuddyBroadcaster.BroadcastPresence: %w", err)
+	}
 	return nil
 }
 
@@ -1360,45 +982,8 @@ func (s *ICQLegacyService) UpdateMoreInfo(ctx context.Context, uin uint32, info 
 	return s.userUpdater.SetMoreInfo(ctx, screenName, info)
 }
 
-// UpdateInterests updates a user's interests in the database.
-// Deprecated: Use SetInterests instead. This method is kept for backward compatibility.
-func (s *ICQLegacyService) UpdateInterests(ctx context.Context, uin uint32, info state.ICQInterests) error {
-	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
-	return s.userUpdater.SetInterests(ctx, screenName, info)
-}
-
-// GetInterests retrieves the user's interests from the database.
-// This is used by the V5 META_USER_FULLINFO response to return user interests.
-// From iserverd v5_send_meta_interestsinfo() - returns user's interests.
-//
-// Parameters:
-//   - uin: The UIN of the user whose interests to retrieve
-//
-// Returns the ICQInterests struct and nil on success, or empty struct and error on failure.
-func (s *ICQLegacyService) GetInterests(ctx context.Context, uin uint32) (*state.ICQInterests, error) {
-	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
-
-	user, err := s.userManager.User(ctx, screenName)
-	if err != nil {
-		s.logger.Debug("GetInterests: failed to get user", "uin", uin, "err", err)
-		return nil, fmt.Errorf("getting user: %w", err)
-	}
-	if user == nil {
-		s.logger.Debug("GetInterests: user not found", "uin", uin)
-		return &state.ICQInterests{}, nil
-	}
-
-	s.logger.Debug("GetInterests: retrieved interests",
-		"uin", uin,
-		"count", user.ICQInfo.Interests.Count,
-	)
-
-	return &user.ICQInfo.Interests, nil
-}
-
 // SetInterests saves the user's interests to the database.
 // This is used by the V5 META_SET_INTERESTS (0x0410) command.
-// From iserverd v5_set_interests_info() - updates user's interests.
 //
 // Parameters:
 //   - uin: The UIN of the user whose interests to update
@@ -1424,39 +1009,8 @@ func (s *ICQLegacyService) SetInterests(ctx context.Context, uin uint32, interes
 	return nil
 }
 
-// GetAffiliations retrieves the user's affiliations from the database.
-// This is used by the V5 META_USER_FULLINFO response to return user affiliations.
-// From iserverd v5_send_meta_affilationsinfo() - returns user's past and current affiliations.
-//
-// Parameters:
-//   - uin: The UIN of the user whose affiliations to retrieve
-//
-// Returns the ICQAffiliations struct and nil on success, or empty struct and error on failure.
-func (s *ICQLegacyService) GetAffiliations(ctx context.Context, uin uint32) (*state.ICQAffiliations, error) {
-	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
-
-	user, err := s.userManager.User(ctx, screenName)
-	if err != nil {
-		s.logger.Debug("GetAffiliations: failed to get user", "uin", uin, "err", err)
-		return nil, fmt.Errorf("getting user: %w", err)
-	}
-	if user == nil {
-		s.logger.Debug("GetAffiliations: user not found", "uin", uin)
-		return &state.ICQAffiliations{}, nil
-	}
-
-	s.logger.Debug("GetAffiliations: retrieved affiliations",
-		"uin", uin,
-		"past_count", user.ICQInfo.Affiliations.PastCount,
-		"current_count", user.ICQInfo.Affiliations.CurrentCount,
-	)
-
-	return &user.ICQInfo.Affiliations, nil
-}
-
 // SetAffiliations saves the user's affiliations to the database.
 // This is used by the V5 META_SET_AFFILIATIONS (0x041A) command.
-// From iserverd v5_set_affilations_info() - updates user's past and current affiliations.
 //
 // Parameters:
 //   - uin: The UIN of the user whose affiliations to update
@@ -1483,12 +1037,6 @@ func (s *ICQLegacyService) SetAffiliations(ctx context.Context, uin uint32, affi
 	return nil
 }
 
-// UpdateAffiliations updates a user's affiliations
-// Deprecated: Use SetAffiliations instead. This method is kept for backward compatibility.
-func (s *ICQLegacyService) UpdateAffiliations(ctx context.Context, uin uint32, info state.ICQAffiliations) error {
-	return s.SetAffiliations(ctx, uin, info)
-}
-
 // UpdatePermissions updates a user's permission settings (auth required, web aware, etc.).
 // This is used by V3/V5 handlers when processing permission-related commands.
 func (s *ICQLegacyService) UpdatePermissions(ctx context.Context, uin uint32, info state.ICQPermissions) error {
@@ -1496,14 +1044,10 @@ func (s *ICQLegacyService) UpdatePermissions(ctx context.Context, uin uint32, in
 	return s.userUpdater.SetPermissions(ctx, screenName, info)
 }
 
-// DeleteUser removes a user account from the system.
-// This is used by the V5 META_USER_UNREGISTER (0x04C4) command.
-// The password must match the user's current password for the deletion to succeed.
-// From iserverd v5_unregister_user() in meta_user.cpp
-func (s *ICQLegacyService) DeleteUser(ctx context.Context, uin uint32, password string) error {
-	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
-
-	// First validate the password
+// Unregister closes the account of a user whose password is given. The account
+// gets the status "deleted": it can't log in and is not found in searches, but
+// its data is kept and its UIN is not given to another user.
+func (s *ICQLegacyService) Unregister(ctx context.Context, uin uint32, password string) error {
 	valid, err := s.checkPassword(ctx, uin, password)
 	if err != nil {
 		return fmt.Errorf("validating credentials: %w", err)
@@ -1511,51 +1055,15 @@ func (s *ICQLegacyService) DeleteUser(ctx context.Context, uin uint32, password 
 	if !valid {
 		return errors.New("invalid password")
 	}
-
-	// Delete the user
-	if err := s.userManager.DeleteUser(ctx, screenName); err != nil {
-		return fmt.Errorf("deleting user: %w", err)
+	if err := s.accountManager.UpdateSuspendedStatus(ctx, wire.LoginErrDeletedAccount, uinScreenName(uin)); err != nil {
+		return fmt.Errorf("closing account: %w", err)
 	}
-
-	s.logger.Info("user account deleted (unregistered)",
-		"uin", uin,
-	)
-
+	s.logger.Info("account unregistered", "uin", uin)
 	return nil
-}
-
-// GetNotes retrieves the user's notes from the database.
-// This is used by the V3 GET_NOTES (0x05AA) command.
-// From iserverd v3_process_notes() - returns user's notes.
-//
-// Parameters:
-//   - uin: The UIN of the user whose notes to retrieve
-//
-// Returns the notes string and nil on success, or empty string and error on failure.
-func (s *ICQLegacyService) GetNotes(ctx context.Context, uin uint32) (string, error) {
-	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
-
-	user, err := s.userManager.User(ctx, screenName)
-	if err != nil {
-		s.logger.Debug("GetNotes: failed to get user", "uin", uin, "err", err)
-		return "", fmt.Errorf("getting user: %w", err)
-	}
-	if user == nil {
-		s.logger.Debug("GetNotes: user not found", "uin", uin)
-		return "", nil
-	}
-
-	s.logger.Debug("GetNotes: retrieved notes",
-		"uin", uin,
-		"notes_len", len(user.ICQInfo.Notes.Notes),
-	)
-
-	return user.ICQInfo.Notes.Notes, nil
 }
 
 // SetNotes saves the user's notes to the database.
 // This is used by the V3 SET_NOTES (0x0596) command.
-// From iserverd v3_process_setnotes() - updates user's notes.
 //
 // Parameters:
 //   - uin: The UIN of the user whose notes to update
@@ -1587,12 +1095,7 @@ func (s *ICQLegacyService) SetNotes(ctx context.Context, uin uint32, notes strin
 
 // SetPassword changes the user's password.
 // This is used by the V3 SET_PASSWORD (0x049C) command.
-// From iserverd v3_process_setpass() - updates user's password.
-//
-// The iserverd implementation doesn't validate the old password - it just
-// updates to the new password. However, for security, we optionally validate
-// the old password if provided. If oldPassword is empty, we skip validation
-// (matching iserverd behavior).
+// The old password is validated unless oldPassword is empty.
 //
 // Parameters:
 //   - uin: The UIN of the user whose password to change
@@ -1639,8 +1142,6 @@ func (s *ICQLegacyService) SetPassword(ctx context.Context, uin uint32, oldPassw
 
 // SetAuthMode sets whether authorization is required to add the user to a contact list.
 // This is used by the V3 SET_AUTH (0x0514) command.
-// From iserverd v3_process_setauth() - updates user's auth mode in the database
-// via db_users_setauthmode().
 //
 // When authRequired is true, other users must request authorization before adding
 // this user to their contact list. The auth mode is stored in the user's
@@ -1690,39 +1191,8 @@ func (s *ICQLegacyService) SetAuthMode(ctx context.Context, uin uint32, authRequ
 	return nil
 }
 
-// GetHomepageCategory retrieves the user's homepage category from the database.
-// This is used by the V5 META_USER_FULLINFO response to return user homepage category.
-// From iserverd v5_send_meta_hpage_cat() - returns user's homepage category.
-//
-// Parameters:
-//   - uin: The UIN of the user whose homepage category to retrieve
-//
-// Returns the ICQHomepageCategory struct and nil on success, or empty struct and error on failure.
-func (s *ICQLegacyService) GetHomepageCategory(ctx context.Context, uin uint32) (*state.ICQHomepageCategory, error) {
-	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
-
-	user, err := s.userManager.User(ctx, screenName)
-	if err != nil {
-		s.logger.Debug("GetHomepageCategory: failed to get user", "uin", uin, "err", err)
-		return nil, fmt.Errorf("getting user: %w", err)
-	}
-	if user == nil {
-		s.logger.Debug("GetHomepageCategory: user not found", "uin", uin)
-		return &state.ICQHomepageCategory{}, nil
-	}
-
-	s.logger.Debug("GetHomepageCategory: retrieved homepage category",
-		"uin", uin,
-		"enabled", user.ICQInfo.HomepageCategory.Enabled,
-		"index", user.ICQInfo.HomepageCategory.Index,
-	)
-
-	return &user.ICQInfo.HomepageCategory, nil
-}
-
 // SetHomepageCategory saves the user's homepage category to the database.
 // This is used by the V5 META_SET_HPCAT (0x0442) command.
-// From iserverd v5_set_hpcat_info() - updates user's homepage category.
 //
 // Parameters:
 //   - uin: The UIN of the user whose homepage category to update
@@ -1779,6 +1249,19 @@ func (s *ICQLegacyService) userToSearchResult(user state.User, viewerUIN uint32)
 	}
 
 	return result
+}
+
+// setOSCARStatus sets the status of an OSCAR session and marks the user as away
+// for AIM clients if the status is one of the away kinds.
+func setOSCARStatus(instance *state.SessionInstance, status uint32) {
+	const unavailable = wire.OServiceUserStatusAway | wire.OServiceUserStatusBusy |
+		wire.OServiceUserStatusDND | wire.OServiceUserStatusOut
+	instance.SetUserStatusBitmask(status)
+	if status&unavailable != 0 {
+		instance.SetUserInfoFlag(wire.OServiceUserFlagUnavailable)
+	} else {
+		instance.ClearUserInfoFlag(wire.OServiceUserFlagUnavailable)
+	}
 }
 
 // mapLegacyStatusToOSCAR converts a legacy ICQ status value to the equivalent

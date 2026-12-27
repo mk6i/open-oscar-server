@@ -111,12 +111,53 @@ func (s *LegacyServer) Start(ctx context.Context) error {
 		s.sessions.StartCleanupRoutine(s.config.SessionTimeout/2, s.stopChan)
 	})
 
+	// Start retransmission of unacknowledged packets
+	s.wg.Go(func() {
+		s.retransmitLoop()
+	})
+
 	// Start packet receive loop
 	s.wg.Go(func() {
 		s.receiveLoop(ctx)
 	})
 
 	return nil
+}
+
+// retransmitLoop checks every second for packets to send again.
+func (s *LegacyServer) retransmitLoop() {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stopChan:
+			return
+		case now := <-ticker.C:
+			s.retransmit(now)
+		}
+	}
+}
+
+// retransmit sends unacknowledged packets again and ends the sessions whose
+// client does not answer. A client that still runs then connects again.
+func (s *LegacyServer) retransmit(now time.Time) {
+	var dead []*LegacySession
+	for _, session := range s.sessions.GetAllSessions() {
+		due, alive := session.takeDue(now)
+		if !alive {
+			dead = append(dead, session)
+			continue
+		}
+		for _, packet := range due {
+			_ = s.SendPacket(session.Addr, packet)
+		}
+	}
+	if len(dead) > 0 {
+		s.sessions.expire(dead)
+	}
+	for _, session := range dead {
+		s.dispatcher.sendSessionEnded(session)
+	}
 }
 
 // Stop gracefully shuts down the server
@@ -146,6 +187,7 @@ func (s *LegacyServer) Stop() error {
 
 // receiveLoop handles incoming UDP packets
 func (s *LegacyServer) receiveLoop(ctx context.Context) {
+	queue := newPacketQueue(s.handlePacket)
 	buf := make([]byte, MaxPacketSize)
 
 	for {
@@ -187,8 +229,9 @@ func (s *LegacyServer) receiveLoop(ctx context.Context) {
 		packet := make([]byte, n)
 		copy(packet, buf[:n])
 
-		// Handle packet in goroutine to not block receive loop
-		go s.handlePacket(addr, packet)
+		if !queue.add(addr, packet) {
+			s.logger.Debug("too many packets waiting, dropping packet", "addr", addr)
+		}
 	}
 }
 
@@ -268,32 +311,8 @@ func (s *LegacyServer) SendToSession(session *LegacySession, packet []byte) erro
 	if session == nil || session.Addr == nil {
 		return errors.New("invalid session")
 	}
+	session.trackSent(packet, time.Now())
 	return s.SendPacket(session.Addr, packet)
-}
-
-// BroadcastToAll sends a packet to all connected sessions
-func (s *LegacyServer) BroadcastToAll(packet []byte) {
-	sessions := s.sessions.GetAllSessions()
-	for _, session := range sessions {
-		if err := s.SendToSession(session, packet); err != nil {
-			s.logger.Debug("broadcast send failed",
-				"uin", session.UIN,
-				"err", err,
-			)
-		}
-	}
-}
-
-// IsRunning returns whether the server is currently running
-func (s *LegacyServer) IsRunning() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.running
-}
-
-// SessionCount returns the number of active sessions
-func (s *LegacyServer) SessionCount() int {
-	return s.sessions.Count()
 }
 
 // ListenAndServe starts the server and blocks until it's stopped.

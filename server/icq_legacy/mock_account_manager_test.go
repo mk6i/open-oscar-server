@@ -109,3 +109,66 @@ func (_c *mockAccountManager_SetUserPassword_Call) RunAndReturn(run func(ctx con
 	_c.Call.Return(run)
 	return _c
 }
+
+// UpdateSuspendedStatus provides a mock function for the type mockAccountManager
+func (_mock *mockAccountManager) UpdateSuspendedStatus(ctx context.Context, suspendedStatus uint16, screenName state.IdentScreenName) error {
+	ret := _mock.Called(ctx, suspendedStatus, screenName)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateSuspendedStatus")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint16, state.IdentScreenName) error); ok {
+		r0 = returnFunc(ctx, suspendedStatus, screenName)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockAccountManager_UpdateSuspendedStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateSuspendedStatus'
+type mockAccountManager_UpdateSuspendedStatus_Call struct {
+	*mock.Call
+}
+
+// UpdateSuspendedStatus is a helper method to define mock.On call
+//   - ctx context.Context
+//   - suspendedStatus uint16
+//   - screenName state.IdentScreenName
+func (_e *mockAccountManager_Expecter) UpdateSuspendedStatus(ctx any, suspendedStatus any, screenName any) *mockAccountManager_UpdateSuspendedStatus_Call {
+	return &mockAccountManager_UpdateSuspendedStatus_Call{Call: _e.mock.On("UpdateSuspendedStatus", ctx, suspendedStatus, screenName)}
+}
+
+func (_c *mockAccountManager_UpdateSuspendedStatus_Call) Run(run func(ctx context.Context, suspendedStatus uint16, screenName state.IdentScreenName)) *mockAccountManager_UpdateSuspendedStatus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint16
+		if args[1] != nil {
+			arg1 = args[1].(uint16)
+		}
+		var arg2 state.IdentScreenName
+		if args[2] != nil {
+			arg2 = args[2].(state.IdentScreenName)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockAccountManager_UpdateSuspendedStatus_Call) Return(err error) *mockAccountManager_UpdateSuspendedStatus_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockAccountManager_UpdateSuspendedStatus_Call) RunAndReturn(run func(ctx context.Context, suspendedStatus uint16, screenName state.IdentScreenName) error) *mockAccountManager_UpdateSuspendedStatus_Call {
+	_c.Call.Return(run)
+	return _c
+}

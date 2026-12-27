@@ -1,11 +1,10 @@
 package icq_legacy
 
 // ICQ Legacy Protocol Command Constants
-// Ported from iserverd v3_defines.h and v5_defines.h
 
 // Protocol version identifiers
 const (
-	ICQLegacyVersionV1 uint16 = 0x0001 // Early ICQ clients (same wire format as V2)
+	ICQLegacyVersionV1 uint16 = 0x0001
 	ICQLegacyVersionV2 uint16 = 0x0002
 	ICQLegacyVersionV3 uint16 = 0x0003
 	ICQLegacyVersionV4 uint16 = 0x0004
@@ -17,7 +16,8 @@ const (
 	// Common commands (V2-V5)
 	ICQLegacyCmdAck            uint16 = 0x000A // Acknowledgment
 	ICQLegacyCmdThruServer     uint16 = 0x010E // Send message through server
-	ICQLegacyCmdReconnect      uint16 = 0x015E // Reconnect request
+	ICQLegacyCmdReconnect      uint16 = 0x015E // Ask another user to open a peer connection
+	ICQLegacyCmdReconnectFail  uint16 = 0x0168 // A requested peer connection failed
 	ICQLegacyCmdLogin          uint16 = 0x03E8 // Login request
 	ICQLegacyCmdGetDeps        uint16 = 0x03F2 // Pre-auth pseudo-login (historically "get departments list")
 	ICQLegacyCmdContactList    uint16 = 0x0406 // Send contact list
@@ -37,13 +37,23 @@ const (
 	ICQLegacyCmdLoginInfoReq   uint16 = 0x04CE // Login info request (V4)
 	ICQLegacyCmdSetStatus      uint16 = 0x04D8 // Change status
 	ICQLegacyCmdFirstLogin     uint16 = 0x04EC // Initial login setup
+	ICQLegacyCmdUnregister     uint16 = 0x0500 // Delete an account (V2)
 	ICQLegacyCmdSetBasicInfo   uint16 = 0x050A // Update basic profile (V4+)
 	ICQLegacyCmdSetAuth        uint16 = 0x0514 // Set authorization mode
 	ICQLegacyCmdKeepAlive2     uint16 = 0x051E // Alternate keep-alive
 	ICQLegacyCmdUserAdd        uint16 = 0x053C // Add user to contacts
+	ICQLegacyCmdRandomFind     uint16 = 0x056E // Search for a random chat partner (V3)
+	ICQLegacyCmdSetWork        uint16 = 0x0578 // Update work details (Groupware)
+	ICQLegacyCmdSetHome        uint16 = 0x0582 // Update home details (Groupware)
+	ICQLegacyCmdSetHomeWeb     uint16 = 0x058C // Update home web page (Groupware)
+	ICQLegacyCmdSetBoard       uint16 = 0x0596 // Update the own message board (Groupware)
+	ICQLegacyCmdGetBoard       uint16 = 0x05AA // Read a message board (Groupware)
+	ICQLegacyCmdSetWorkWeb     uint16 = 0x05BE // Update work web page (Groupware)
 	ICQLegacyCmdSearchStart    uint16 = 0x05C8 // Begin user search
+	ICQLegacyCmdFragment       uint16 = 0x05D2 // Part of a long request (Groupware)
 	ICQLegacyCmdGetDeps1       uint16 = 0x05F0 // Pre-auth pseudo-login (alternate)
 	ICQLegacyCmdUserGetInfo    uint16 = 0x05FA // Get user info
+	ICQLegacyCmdBroadcastsReq  uint16 = 0x0604 // Request stored broadcasts (Groupware)
 	ICQLegacyCmdBroadcastAll   uint16 = 0x060E // Broadcast to all users
 	ICQLegacyCmdBroadcastOnl   uint16 = 0x0618 // Broadcast to online users
 	ICQLegacyCmdWWPMsg         uint16 = 0x0622 // Web pager message
@@ -56,14 +66,20 @@ const (
 	// V5-specific commands
 	ICQLegacyCmdMetaUser      uint16 = 0x064A // Meta user commands
 	ICQLegacyCmdChangeVILists uint16 = 0x06B8 // Change visible/invisible lists
+	ICQLegacyCmdRandomSet     uint16 = 0x0564 // Available for random chat
+	ICQLegacyCmdPeerKey       uint16 = 0x06F4 // Request the authentication key for a peer
+	ICQLegacyCmdPeerCancel    uint16 = 0x0FAA // Withdraw a peer request (2000a Alpha)
 )
 
 // Server Responses (sent to client)
 const (
 	ICQLegacySrvAck               uint16 = 0x000A // Acknowledgment
 	ICQLegacySrvUserLMeta         uint16 = 0x001E // User last meta
+	ICQLegacySrvBounce            uint16 = 0x001E // Client request returned as failed (V1)
 	ICQLegacySrvSetOffline        uint16 = 0x0028 // Force offline
 	ICQLegacySrvUserDepsList      uint16 = 0x0032 // Pre-auth response (historically "departments list")
+	ICQLegacySrvPasswordWrong     uint16 = 0x003C // Password check failed
+	ICQLegacySrvRegistrationFail  uint16 = 0x0050 // Registration failed
 	ICQLegacySrvUserDepsList1     uint16 = 0x0082 // Pre-auth response (session) - from v3_send_depslist1()
 	ICQLegacySrvNewUIN            uint16 = 0x0046 // New UIN assigned
 	ICQLegacySrvHello             uint16 = 0x005A // Login successful
@@ -86,8 +102,35 @@ const (
 	ICQLegacySrvInfoReply         uint16 = 0x0118 // User info response (single)
 	ICQLegacySrvExtInfoReply      uint16 = 0x0122 // Extended info response
 	ICQLegacySrvInvalidUIN        uint16 = 0x012C // Invalid UIN
+	ICQLegacySrvNoExtInfo         uint16 = 0x0136 // No extended info for the user
+	ICQLegacySrvPasswordChanged   uint16 = 0x0140 // Password changed
+	ICQLegacySrvSetBasicFail      uint16 = 0x0154 // Basic info of a new user refused (V2)
+	ICQLegacySrvReconnect         uint16 = 0x015E // Request to open a peer connection
+	ICQLegacySrvReconnectFail     uint16 = 0x0168 // A requested peer connection failed
 	ICQLegacySrvUserStatus        uint16 = 0x01A4 // Status changed
+	ICQLegacySrvAuthNeeded        uint16 = 0x01B8 // No authorization for a contact (V1, V2)
+	ICQLegacySrvUnregistered      uint16 = 0x01CC // Account deleted (V2)
+	ICQLegacySrvUnregisterFail    uint16 = 0x01D6 // Account not deleted (V2)
+	ICQLegacySrvAuthSet           uint16 = 0x01F4 // Authorization mode changed
+	ICQLegacySrvAuthSetFail       uint16 = 0x01FE // Authorization mode not changed
+	ICQLegacySrvSysMsgDated       uint16 = 0x0208 // Message with a send time (V3)
 	ICQLegacySrvUserListDone      uint16 = 0x021C // Contact list processed
+	ICQLegacySrvRandomFound       uint16 = 0x024E // Random chat partner (V3)
+	ICQLegacySrvWorkWebSet        uint16 = 0x0258 // Work web page updated (Groupware)
+	ICQLegacySrvWorkWebFail       uint16 = 0x0262 // Work web page not updated (Groupware)
+	ICQLegacySrvWorkSet           uint16 = 0x026C // Work details updated (Groupware)
+	ICQLegacySrvWorkFail          uint16 = 0x0276 // Work details not updated (Groupware)
+	ICQLegacySrvHomeSet           uint16 = 0x0280 // Home details updated (Groupware)
+	ICQLegacySrvHomeFail          uint16 = 0x028A // Home details not updated (Groupware)
+	ICQLegacySrvHomeWebSet        uint16 = 0x0294 // Home web page updated (Groupware)
+	ICQLegacySrvHomeWebFail       uint16 = 0x029E // Home web page not updated (Groupware)
+	ICQLegacySrvBoardSet          uint16 = 0x02A8 // Message board updated (Groupware)
+	ICQLegacySrvBoardFail         uint16 = 0x02B2 // Message board not updated (Groupware)
+	ICQLegacySrvUserInfoNone      uint16 = 0x02EE // No such user (Groupware)
+	ICQLegacySrvBoard             uint16 = 0x0352 // Message board of a user (Groupware)
+	ICQLegacySrvBoardNone         uint16 = 0x035C // No such user for a message board (Groupware)
+	ICQLegacySrvMultipart         uint16 = 0x0366 // Part of a long reply (Groupware)
+	ICQLegacySrvBroadcastsDone    uint16 = 0x0398 // End of stored broadcasts (Groupware)
 	ICQLegacySrvUserInfoBasic     uint16 = 0x02E4 // Basic user info (nick, first, last, email, auth) - from v3_defines.h ICQ_CMDxSND_USERxINFO_BASIC
 	ICQLegacySrvUserInfoWork      uint16 = 0x02F8 // Work info - from v3_defines.h ICQ_CMDxSND_USERxINFO_WORK
 	ICQLegacySrvUserInfoWWeb      uint16 = 0x030C // Work web page - from v3_defines.h ICQ_CMDxSND_USERxINFO_WWEB
@@ -97,6 +140,7 @@ const (
 	ICQLegacySrvLoginErr          uint16 = 0x0370 // Login error
 	ICQLegacySrvRegistrationOK    uint16 = 0x0384 // Registration successful with new UIN
 	ICQLegacySrvMetaUser          uint16 = 0x03DE // Meta user response
+	ICQLegacySrvPeerKey           uint16 = 0x06F4 // Authentication key for a peer
 	ICQLegacySrvAckNewUIN         uint16 = 0x03FC // Registration successful
 )
 

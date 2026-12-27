@@ -2,6 +2,7 @@ package icq_legacy
 
 import (
 	"encoding/binary"
+	"fmt"
 	"log/slog"
 	"net"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/mk6i/open-oscar-server/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"golang.org/x/text/encoding/charmap"
 )
 
 // newTestDispatcher creates a ProtocolDispatcher wired with real version
@@ -29,17 +31,18 @@ func newTestDispatcher(t *testing.T, sender PacketSender) *ProtocolDispatcher {
 		addrIndex: make(map[string]*LegacySession),
 	}
 
-	v1 := NewV1Handler(sessions, svc, sender, logger)
-	v2 := NewV2Handler(sessions, svc, sender, NewV2PacketBuilder(), logger)
-	v3 := NewV3Handler(sessions, svc, sender, NewV3PacketBuilder(sessions, nil), logger)
-	v4 := NewV4Handler(sessions, svc, sender, NewV4PacketBuilder(sessions, nil), logger)
-	v5 := NewV5Handler(sessions, svc, sender, NewV5PacketBuilder(sessions, nil), logger)
+	v1 := NewV1Handler(sessions, svc, sender, charmap.Windows1251, logger)
+	v2 := NewV2Handler(sessions, svc, sender, charmap.Windows1251, logger)
+	v3 := NewV3Handler(sessions, svc, sender, charmap.Windows1251, logger)
+	groupware := NewGroupwareHandler(sessions, svc, sender, charmap.Windows1251, logger)
+	v4 := NewV4Handler(sessions, svc, sender, charmap.Windows1251, logger)
+	v5 := NewV5Handler(sessions, svc, sender, charmap.Windows1251, logger)
 
 	cfg := config.ICQLegacyConfig{
 		SupportedVersions: []int{3, 4, 5},
 	}
 
-	return NewProtocolDispatcher(v1, v2, v3, v4, v5, cfg, logger)
+	return NewProtocolDispatcher(v1, v2, v3, groupware, v4, v5, cfg, logger)
 }
 
 // ---------------------------------------------------------------------------
@@ -77,37 +80,71 @@ func TestProtocolDispatcher_SendUserOnline(t *testing.T) {
 func TestProtocolDispatcher_SendUserOnlineV2DirectConnection(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
-		enabled     bool
+		enabled     []int
 		peerVersion uint16
 		wantIP      []byte
-		wantPort    uint16
+		wantPort    uint32
 	}{
-		{"enabled", true, ICQLegacyVersionV2, []byte{192, 0, 2, 10}, 12345},
-		{"disabled", false, ICQLegacyVersionV2, []byte{0, 0, 0, 0}, 0},
-		{"different protocol", true, ICQLegacyVersionV5, []byte{0, 0, 0, 0}, 0},
+		{"same version", []int{2}, ICQLegacyVersionV2, []byte{192, 0, 2, 10}, 12345},
+		{"disabled", nil, ICQLegacyVersionV2, []byte{0, 0, 0, 0}, 0},
+		{"other version", []int{1, 2}, ICQLegacyVersionV1, []byte{192, 0, 2, 10}, 12345},
+		{"disabled for the other version", []int{2}, ICQLegacyVersionV1, []byte{0, 0, 0, 0}, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			sender := newMockPacketSender(t)
 			dispatcher := newTestDispatcher(t, sender)
-			if tt.enabled {
-				dispatcher.v2Handler.sessions.config.DirectConnections = []int{int(ICQLegacyVersionV2)}
-			}
+			dispatcher.v2Handler.sessions.config.DirectConnections = tt.enabled
 			recipient := newTestLegacySession(10001, legacySessionOptVersion(ICQLegacyVersionV2))
 			peer := &LegacySession{
 				UIN:     67890,
 				Version: tt.peerVersion,
 				Addr:    &net.UDPAddr{IP: net.IPv4(192, 0, 2, 10), Port: 4001},
 			}
-			peer.SetDirectConnectionInfo(12345, 0, 0, 0)
+			peer.SetDirectConnectionInfo(12345, 0, tt.peerVersion, 0)
 			registerSession(dispatcher.v2Handler.sessions, peer)
 
 			sender.EXPECT().SendToSession(recipient, mock.AnythingOfType("[]uint8")).
 				Run(func(_ *LegacySession, packet []byte) {
-					assert.Equal(t, ICQLegacySrvUserOnline, v2ServerCommand(packet))
+					assert.Equal(t, ICQLegacySrvUserOnline, binary.LittleEndian.Uint16(packet[2:4]))
 					assert.Equal(t, tt.wantIP, packet[10:14])
-					assert.Equal(t, tt.wantPort, binary.LittleEndian.Uint16(packet[14:16]))
+					assert.Equal(t, tt.wantPort, binary.LittleEndian.Uint32(packet[14:18]))
 				}).Return(nil).Once()
 			assert.NoError(t, dispatcher.SendUserOnline(recipient, peer.UIN, 0))
+		})
+	}
+}
+
+func TestProtocolDispatcher_SendPeerRequest(t *testing.T) {
+	request := PeerRequest{FromUIN: 0x0a, IP: 0x0100007f, Port: 5000, Mode: 4, TargetPort: 7, OwnPort: 8, Version: 2}
+	tests := []struct {
+		name    string
+		version uint16
+		build   uint32
+		want    []byte
+	}{
+		{"V1 gets no ports", ICQLegacyVersionV1, 0, []byte{
+			1, 0, 0x5e, 1, 0, 0, 0x14, 0, 0, 0, 0x0a, 0, 0, 0, 127, 0, 0, 1, 0x88, 0x13, 0, 0, 4,
+		}},
+		{"V2", ICQLegacyVersionV2, 0, []byte{
+			2, 0, 0x5e, 1, 0, 0, 0x14, 0, 0, 0, 0x0a, 0, 0, 0, 127, 0, 0, 1, 0x88, 0x13, 0, 0, 4,
+			7, 0, 0, 0, 8, 0, 0, 0, 2, 0,
+		}},
+		{"Macintosh client", ICQLegacyVersionV2, uint32(v2ClientTypeMac) << 16, nil},
+		{"unknown version", 9, 0, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sender := newMockPacketSender(t)
+			target := &LegacySession{UIN: 0x14, Version: tt.version, ClientBuild: tt.build}
+			if tt.want != nil {
+				sender.EXPECT().SendToSession(target, tt.want).Return(nil).Once()
+			}
+			err := newTestDispatcher(t, sender).SendPeerRequest(target, request)
+			if tt.want == nil {
+				assert.ErrorIs(t, err, errNoPeerRequests)
+			} else {
+				assert.NoError(t, err)
+			}
 		})
 	}
 }
@@ -354,5 +391,32 @@ func msgTypeName(t uint16) string {
 		return "email"
 	default:
 		return "other"
+	}
+}
+
+func TestBaseHandler_routeMessage(t *testing.T) {
+	tests := []struct {
+		msgType uint16
+		relayed bool
+	}{
+		{ICQLegacyMsgText, true},
+		{ICQLegacyMsgAutoFFC, true},
+		{ICQLegacyMsgText | multiRecipientFlag, true},
+		{ICQLegacyMsgChat, false},
+		{0x0101, false},
+		{1000, false},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("0x%04X", tt.msgType), func(t *testing.T) {
+			service := newMockLegacyService(t)
+			session := &LegacySession{UIN: 11111}
+			if tt.relayed {
+				service.EXPECT().ProcessMessage(mock.Anything, session, MessageRequest{
+					FromUIN: 11111, ToUIN: 22222, MsgType: tt.msgType, Message: "hello",
+				}).Return(nil).Once()
+			}
+			h := &BaseHandler{service: service, logger: slog.Default()}
+			h.routeMessage(session, 22222, tt.msgType, "hello")
+		})
 	}
 }

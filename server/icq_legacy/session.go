@@ -18,10 +18,37 @@ type LegacySessionManager struct {
 	sessionMgr       SessionRegistry              // Unified session manager
 	bridge           *LegacyMessageBridge         // OSCAR->legacy bridge for message pump
 	onSessionExpired func(session *LegacySession) // Called for expired or displaced sessions
+	onUndelivered    func(messages []LegacyOfflineMessage)
+	onKicked         func(session *LegacySession)
+	displaced        map[clientID]*displacement
 	config           config.ICQLegacyConfig
 	logger           *slog.Logger
 	mu               sync.RWMutex
 }
+
+// clientID identifies a running client program by its user and by the local
+// address and peer port in its login.
+type clientID struct {
+	uin     uint32
+	localIP uint32
+	port    uint32
+}
+
+// displacement counts the refused logins of a client that a newer login of the
+// same user has replaced.
+type displacement struct {
+	since    time.Time
+	refusals int
+}
+
+const (
+	// displacedLifetime is how long the logins of a replaced client are taken
+	// as automatic.
+	displacedLifetime = 2 * time.Minute
+	// maxDisplacedRefusals is the number of automatic logins that are refused.
+	// Clients stop after as many attempts.
+	maxDisplacedRefusals = 4
+)
 
 // SessionRegistry is the interface for the unified session manager
 type SessionRegistry interface {
@@ -53,8 +80,28 @@ func (m *LegacySessionManager) SetOnSessionExpired(fn func(session *LegacySessio
 	m.onSessionExpired = fn
 }
 
+// SetOnUndelivered sets a callback that receives the messages which a client
+// had not acknowledged when its session ended.
+func (m *LegacySessionManager) SetOnUndelivered(fn func(messages []LegacyOfflineMessage)) {
+	m.onUndelivered = fn
+}
+
+// SetOnKicked sets a callback that tells a client that the server has ended its
+// session.
+func (m *LegacySessionManager) SetOnKicked(fn func(session *LegacySession)) {
+	m.onKicked = fn
+}
+
 // CreateSession creates a new legacy session backed by an OSCAR session instance.
 func (m *LegacySessionManager) CreateSession(uin uint32, addr *net.UDPAddr, version uint16, instance *state.SessionInstance) (*LegacySession, error) {
+	return m.createSession(uin, addr, version, instance, func(*LegacySession) {})
+}
+
+// createSession is CreateSession with a function that prepares the session
+// before other users can see it.
+func (m *LegacySessionManager) createSession(
+	uin uint32, addr *net.UDPAddr, version uint16, instance *state.SessionInstance, prepare func(*LegacySession),
+) (*LegacySession, error) {
 	if instance == nil {
 		return nil, fmt.Errorf("missing OSCAR session instance for UIN %d", uin)
 	}
@@ -67,6 +114,7 @@ func (m *LegacySessionManager) CreateSession(uin uint32, addr *net.UDPAddr, vers
 	}
 
 	session := newLegacySession(uin, addr, version, instance)
+	prepare(session)
 	m.activateSessionLocked(session)
 
 	m.sessions[uin] = session
@@ -187,11 +235,11 @@ func newLegacySession(uin uint32, addr *net.UDPAddr, version uint16, instance *s
 		UIN:          uin,
 		Addr:         addr,
 		Version:      version,
-		SessionID:    GenerateSessionID(),
 		SeqNumServer: 0, // V2 spec: server starts counting at 0
 		Status:       ICQLegacyStatusOnline,
 		LastActivity: time.Now(),
 		Instance:     instance,
+		done:         make(chan struct{}),
 	}
 }
 
@@ -215,27 +263,42 @@ func (m *LegacySessionManager) GetSession(uin uint32) *LegacySession {
 	return m.sessions[uin]
 }
 
-// v2DirectConnection returns the peer's IPv4 address and TCP listening port.
-func (m *LegacySessionManager) v2DirectConnection(uin uint32) (net.IP, uint16) {
-	if !m.config.DirectConnectionEnabled(int(ICQLegacyVersionV2)) {
-		return nil, 0
+// directPeer returns the session of a user that a client of the given version
+// may connect to, or nil when there is none. Direct connections must be allowed
+// for the versions of both clients, and the login of the user must have
+// reported a version of the peer protocol. Groupware clients have a peer
+// protocol of their own and are never returned.
+func (m *LegacySessionManager) directPeer(uin uint32, version uint16) *LegacySession {
+	peer := m.reachablePeer(uin, version)
+	if peer == nil || peer.Groupware {
+		return nil
 	}
+	return peer
+}
 
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	peer := m.sessions[uin]
-	if peer == nil || peer.Version != ICQLegacyVersionV2 || peer.Addr == nil {
-		return nil, 0
+// groupwarePeer is directPeer for connections between two Groupware clients.
+func (m *LegacySessionManager) groupwarePeer(uin uint32) *LegacySession {
+	peer := m.reachablePeer(uin, ICQLegacyVersionV3)
+	if peer == nil || !peer.Groupware {
+		return nil
 	}
+	return peer
+}
 
-	ip := peer.Addr.IP.To4()
-	port := peer.GetTCPPort()
-	if ip == nil || port == 0 || port > 65535 {
-		return nil, 0
+// reachablePeer returns the session of a user that accepts peer connections and
+// whose version may connect to the given version.
+func (m *LegacySessionManager) reachablePeer(uin uint32, version uint16) *LegacySession {
+	peer := m.GetSession(uin)
+	if peer == nil || peer.Addr == nil || !m.config.DirectConnectionEnabled(int(version)) ||
+		!m.config.DirectConnectionEnabled(int(peer.Version)) {
+		return nil
 	}
-
-	return ip, uint16(port)
+	peer.mu.RLock()
+	defer peer.mu.RUnlock()
+	if peer.DCVersion == 0 {
+		return nil
+	}
+	return peer
 }
 
 // GetSessionByAddr retrieves a session by UDP address
@@ -255,6 +318,51 @@ func (m *LegacySessionManager) RemoveSession(uin uint32) {
 	}
 }
 
+// Kick ends the session of a user because of a newer login or an operator, and
+// tells the client and the contacts of the user.
+func (m *LegacySessionManager) Kick(uin uint32) {
+	session := m.GetSession(uin)
+	if session == nil {
+		return
+	}
+	m.expire([]*LegacySession{session})
+
+	m.mu.Lock()
+	now := time.Now()
+	for id, d := range m.displaced {
+		if now.Sub(d.since) > displacedLifetime {
+			delete(m.displaced, id)
+		}
+	}
+	if m.displaced == nil {
+		m.displaced = make(map[clientID]*displacement)
+	}
+	m.displaced[clientID{uin, session.GetInternalIP(), session.GetTCPPort()}] = &displacement{since: now}
+	m.mu.Unlock()
+
+	if m.onKicked != nil {
+		m.onKicked(session)
+	}
+}
+
+// refusesReturn reports whether a login is the automatic return of a client that
+// a newer login has replaced. Without a refusal two clients of one user would
+// replace each other without end.
+func (m *LegacySessionManager) refusesReturn(uin uint32, localIP uint32, port uint32) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current := m.sessions[uin]
+	if current == nil || (current.GetInternalIP() == localIP && current.GetTCPPort() == port) {
+		return false
+	}
+	d := m.displaced[clientID{uin, localIP, port}]
+	if d == nil || time.Since(d.since) > displacedLifetime || d.refusals >= maxDisplacedRefusals {
+		return false
+	}
+	d.refusals++
+	return true
+}
+
 // removeSessionLocked removes a session (must be called with lock held)
 func (m *LegacySessionManager) removeSessionLocked(session *LegacySession) {
 	// Remove from unified session manager
@@ -262,11 +370,19 @@ func (m *LegacySessionManager) removeSessionLocked(session *LegacySession) {
 		m.sessionMgr.RemoveSession(session.Instance.Session())
 	}
 
+	if session.done != nil && m.sessions[session.UIN] == session {
+		close(session.done)
+	}
+
 	// Remove from indexes, leaving entries that point to a newer session
 	if m.sessions[session.UIN] == session {
 		delete(m.sessions, session.UIN)
 	}
 	m.releaseAddrLocked(session)
+
+	if messages := session.takeUndelivered(); len(messages) > 0 && m.onUndelivered != nil {
+		go m.onUndelivered(messages)
+	}
 
 	m.logger.Info("removed legacy session",
 		"uin", session.UIN,
@@ -283,15 +399,25 @@ func (m *LegacySessionManager) CleanupExpired() int {
 	// Collect expired sessions while holding the lock
 	var expired []*LegacySession
 	for _, session := range m.sessions {
-		if now.Sub(session.GetLastActivity()) > timeout {
+		limit := timeout
+		if session.v5Client().family == v5FamilyPalm {
+			limit = max(limit, v5PalmIdleTimeout)
+		}
+		if now.Sub(session.GetLastActivity()) > limit {
 			expired = append(expired, session)
 		}
 	}
 	m.mu.Unlock()
 
+	return m.expire(expired)
+}
+
+// expire reports the sessions as offline and removes them. It returns the
+// number of sessions removed.
+func (m *LegacySessionManager) expire(expired []*LegacySession) int {
 	// Notify contacts outside the lock to avoid deadlock
 	for _, session := range expired {
-		m.logger.Info("cleaning up expired session",
+		m.logger.Info("ending legacy session",
 			"uin", session.UIN,
 			"last_activity", session.GetLastActivity(),
 		)
@@ -326,29 +452,11 @@ func (m *LegacySessionManager) GetAllSessions() []*LegacySession {
 	return sessions
 }
 
-// GetOnlineContacts returns the online contacts for a session
-func (m *LegacySessionManager) GetOnlineContacts(session *LegacySession) []*LegacySession {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	contacts := session.GetContactList()
-	online := make([]*LegacySession, 0)
-
-	for _, uin := range contacts {
-		if contactSession, ok := m.sessions[uin]; ok {
-			// Check visibility rules
-			if !m.isVisibleTo(contactSession, session.UIN) {
-				continue
-			}
-			online = append(online, contactSession)
-		}
-	}
-
-	return online
-}
-
 // isVisibleTo checks if a session is visible to a specific UIN
 func (m *LegacySessionManager) isVisibleTo(session *LegacySession, viewerUIN uint32) bool {
+	if session.isPresenceHeld() {
+		return false
+	}
 	status := session.GetStatus()
 
 	// If invisible, only visible to those on visible list
@@ -364,18 +472,19 @@ func (m *LegacySessionManager) isVisibleTo(session *LegacySession, viewerUIN uin
 	return true
 }
 
-// BroadcastToContacts sends a notification to all contacts of a session
-func (m *LegacySessionManager) BroadcastToContacts(session *LegacySession, fn func(*LegacySession)) {
+// VisibleWatchers returns the sessions of the users who have this user in their
+// contact list and may see the status of this user.
+func (m *LegacySessionManager) VisibleWatchers(session *LegacySession) []*LegacySession {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	contacts := session.GetContactList()
-
-	for _, uin := range contacts {
-		if contactSession, ok := m.sessions[uin]; ok {
-			fn(contactSession)
+	var watchers []*LegacySession
+	for uin, watcher := range m.sessions {
+		if uin != session.UIN && watcher.IsContact(session.UIN) && m.isVisibleTo(session, uin) {
+			watchers = append(watchers, watcher)
 		}
 	}
+	return watchers
 }
 
 // NotifyContactsOfStatus notifies contacts of a status change

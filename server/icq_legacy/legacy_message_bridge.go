@@ -1,17 +1,14 @@
 package icq_legacy
 
 import (
-	"bytes"
-	"context"
-	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"net"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
-	"github.com/mk6i/open-oscar-server/state"
+	"golang.org/x/text/encoding"
+
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
@@ -26,41 +23,19 @@ import (
 type LegacyMessageBridge struct {
 	sessions   *LegacySessionManager
 	dispatcher *ProtocolDispatcher
-	userFinder ICQUserFinder
+	charset    encoding.Encoding
 	logger     *slog.Logger
 }
 
 // NewLegacyMessageBridge creates a new bridge for OSCAR->legacy message delivery.
-func NewLegacyMessageBridge(sessions *LegacySessionManager, dispatcher *ProtocolDispatcher, userFinder ICQUserFinder, logger *slog.Logger) *LegacyMessageBridge {
+// The charset is the code page of the legacy clients.
+func NewLegacyMessageBridge(sessions *LegacySessionManager, dispatcher *ProtocolDispatcher, charset encoding.Encoding, logger *slog.Logger) *LegacyMessageBridge {
 	return &LegacyMessageBridge{
 		sessions:   sessions,
 		dispatcher: dispatcher,
-		userFinder: userFinder,
+		charset:    charset,
 		logger:     logger,
 	}
-}
-
-// SendMessage delivers a message to a legacy client identified by UIN.
-// Returns nil if the message was delivered, or an error if the user is not
-// online via legacy protocol (caller should fall through to offline storage).
-func (b *LegacyMessageBridge) SendMessage(uin uint32, fromUIN uint32, msgType uint16, message string) error {
-	session := b.sessions.GetSession(uin)
-	if session == nil {
-		return fmt.Errorf("UIN %d not online via legacy protocol", uin)
-	}
-	// Convert message text from OSCAR encoding (UTF-8/Unicode) to legacy
-	// single-byte encoding that old ICQ clients can display.
-	converted := utf8ToLatin1(message)
-	return b.dispatcher.SendOnlineMessage(session, fromUIN, msgType, converted)
-}
-
-// SendStatusUpdate sends a status change notification to a legacy client.
-func (b *LegacyMessageBridge) SendStatusUpdate(uin uint32, targetUIN uint32, status uint32) error {
-	session := b.sessions.GetSession(uin)
-	if session == nil {
-		return fmt.Errorf("UIN %d not online via legacy protocol", uin)
-	}
-	return b.dispatcher.SendStatusChange(session, targetUIN, status)
 }
 
 // SendUserOnline sends a user online notification to a legacy client.
@@ -117,6 +92,8 @@ func (b *LegacyMessageBridge) StartOSCARMessagePump(session *LegacySession) {
 					"uin", session.UIN,
 				)
 				return
+			case <-session.done:
+				return
 			case msg, ok := <-instance.ReceiveMessage():
 				if !ok {
 					b.logger.Info("OSCAR message pump: channel closed, exiting",
@@ -145,10 +122,6 @@ func (b *LegacyMessageBridge) handleOSCARMessage(session *LegacySession, msg wir
 		b.handleBuddyDeparted(session, msg)
 	case msg.Frame.FoodGroup == wire.ICBM && msg.Frame.SubGroup == wire.ICBMChannelMsgToClient:
 		b.handleICBMMessage(session, msg)
-	case msg.Frame.FoodGroup == wire.Feedbag && msg.Frame.SubGroup == wire.FeedbagRequestAuthorizeToClient:
-		b.handleAuthRequest(session, msg)
-	case msg.Frame.FoodGroup == wire.Feedbag && msg.Frame.SubGroup == wire.FeedbagRespondAuthorizeToClient:
-		b.handleAuthResponse(session, msg)
 	default:
 		// Silently ignore other SNAC types - legacy clients don't need them.
 		// This includes typing notifications, rate limit updates, etc.
@@ -156,7 +129,8 @@ func (b *LegacyMessageBridge) handleOSCARMessage(session *LegacySession, msg wir
 }
 
 // handleBuddyArrived converts an OSCAR BuddyArrived SNAC into a legacy
-// user online notification.
+// user online notification. The handlers report users of legacy clients
+// themselves, because these have their own visible and invisible lists.
 func (b *LegacyMessageBridge) handleBuddyArrived(session *LegacySession, msg wire.SNACMessage) {
 	arrived, ok := msg.Body.(wire.SNAC_0x03_0x0B_BuddyArrived)
 	if !ok {
@@ -168,7 +142,7 @@ func (b *LegacyMessageBridge) handleBuddyArrived(session *LegacySession, msg wir
 		return // AIM screen name - legacy clients can't handle non-numeric identifiers
 	}
 
-	if !session.IsContact(uin) {
+	if !session.IsContact(uin) || b.sessions.GetSession(uin) != nil {
 		return
 	}
 
@@ -208,7 +182,8 @@ func (b *LegacyMessageBridge) handleBuddyArrived(session *LegacySession, msg wir
 }
 
 // handleBuddyDeparted converts an OSCAR BuddyDeparted SNAC into a legacy
-// user offline notification.
+// user offline notification. It skips contacts that are already reported as
+// offline.
 func (b *LegacyMessageBridge) handleBuddyDeparted(session *LegacySession, msg wire.SNACMessage) {
 	departed, ok := msg.Body.(wire.SNAC_0x03_0x0C_BuddyDeparted)
 	if !ok {
@@ -220,7 +195,7 @@ func (b *LegacyMessageBridge) handleBuddyDeparted(session *LegacySession, msg wi
 		return
 	}
 
-	if !session.IsContact(uin) {
+	if !session.IsContact(uin) || b.sessions.GetSession(uin) != nil || !session.MarkContactOffline(uin) {
 		return
 	}
 
@@ -229,111 +204,10 @@ func (b *LegacyMessageBridge) handleBuddyDeparted(session *LegacySession, msg wi
 		"departed_uin", uin,
 	)
 
-	session.MarkContactOffline(uin)
-
 	if err := b.dispatcher.SendUserOffline(session, uin); err != nil {
 		b.logger.Debug("failed to send user offline to legacy client",
 			"to_uin", session.UIN,
 			"offline_uin", uin,
-			"err", err,
-		)
-	}
-}
-
-// buildLegacyAuthFields looks up a user's profile and returns FE-delimited
-// fields (nick, first, last, email) truncated to legacy ICQ limits.
-func (b *LegacyMessageBridge) buildLegacyAuthFields(viewerUIN uint32, uin uint32) (nick, firstName, lastName, email string) {
-	nick = fmt.Sprintf("%d", uin)
-	if user, err := b.userFinder.FindByUIN(context.Background(), uin); err == nil {
-		if user.ICQInfo.Basic.Nickname != "" {
-			nick = user.ICQInfo.Basic.Nickname
-		}
-		firstName = user.ICQInfo.Basic.FirstName
-		lastName = user.ICQInfo.Basic.LastName
-		email = user.ICQEmailFor(state.NewIdentScreenName(strconv.FormatUint(uint64(viewerUIN), 10)))
-	}
-	if len(nick) > 20 {
-		nick = nick[:20]
-	}
-	if len(firstName) > 30 {
-		firstName = firstName[:30]
-	}
-	if len(lastName) > 30 {
-		lastName = lastName[:30]
-	}
-	if len(email) > 50 {
-		email = email[:50]
-	}
-	return
-}
-
-// handleAuthRequest converts an OSCAR FeedbagRequestAuthorizeToClient (0x13,0x19)
-// into a legacy ICQ auth request message (type 0x06).
-func (b *LegacyMessageBridge) handleAuthRequest(session *LegacySession, msg wire.SNACMessage) {
-	body, ok := msg.Body.(wire.SNAC_0x13_0x18_FeedbagRequestAuthorizationToHost)
-	if !ok {
-		return
-	}
-
-	fromUIN, ok := parseUIN(body.ScreenName)
-	if !ok {
-		return
-	}
-
-	nick, first, last, email := b.buildLegacyAuthFields(session.UIN, fromUIN)
-	reason := utf8ToLatin1(body.Reason)
-	text := fmt.Sprintf("%s\xFE%s\xFE%s\xFE%s\xFE1\xFE%s", nick, first, last, email, reason)
-
-	b.logger.Debug("OSCAR->legacy auth request",
-		"to_uin", session.UIN,
-		"from_uin", fromUIN,
-	)
-
-	if err := b.dispatcher.SendOnlineMessage(session, fromUIN, ICQLegacyMsgAuthReq, text); err != nil {
-		b.logger.Debug("failed to deliver auth request to legacy client",
-			"to_uin", session.UIN,
-			"from_uin", fromUIN,
-			"err", err,
-		)
-	}
-}
-
-// handleAuthResponse converts an OSCAR FeedbagRespondAuthorizeToClient (0x13,0x1B)
-// into a legacy ICQ auth grant (0x08) or deny (0x07) message.
-func (b *LegacyMessageBridge) handleAuthResponse(session *LegacySession, msg wire.SNACMessage) {
-	body, ok := msg.Body.(wire.SNAC_0x13_0x1B_FeedbagRespondAuthorizeToClient)
-	if !ok {
-		return
-	}
-
-	fromUIN, ok := parseUIN(body.ScreenName)
-	if !ok {
-		return
-	}
-
-	nick, first, last, email := b.buildLegacyAuthFields(session.UIN, fromUIN)
-
-	var msgType uint16
-	var text string
-	if body.Accepted == 1 {
-		msgType = ICQLegacyMsgAuthGrant
-		text = fmt.Sprintf("%s\xFE%s\xFE%s\xFE%s\xFE", nick, first, last, email)
-	} else {
-		msgType = ICQLegacyMsgAuthDeny
-		reason := utf8ToLatin1(body.Reason)
-		text = fmt.Sprintf("%s\xFE%s\xFE%s\xFE%s\xFE%s", nick, first, last, email, reason)
-	}
-
-	b.logger.Debug("OSCAR->legacy auth response",
-		"to_uin", session.UIN,
-		"from_uin", fromUIN,
-		"accepted", body.Accepted,
-	)
-
-	if err := b.dispatcher.SendOnlineMessage(session, fromUIN, msgType, text); err != nil {
-		b.logger.Debug("failed to deliver auth response to legacy client",
-			"to_uin", session.UIN,
-			"from_uin", fromUIN,
 			"err", err,
 		)
 	}
@@ -387,15 +261,12 @@ func (b *LegacyMessageBridge) handleICBMMessage(session *LegacySession, msg wire
 		// Channel 4: extract ICBMCh4Message which has message type
 		payload, hasPayload := clientMsg.Bytes(wire.ICBMTLVData)
 		if hasPayload {
-			ch4Msg := wire.ICBMCh4Message{}
-			if err := wire.UnmarshalLE(&ch4Msg, bytes.NewBuffer(payload)); err == nil {
-				msgType = uint16(ch4Msg.MessageType)
-				text = ch4Msg.Message
+			if parsedType, parsedText, err := parseICQMessage(payload); err == nil {
+				msgType, text = parsedType, parsedText
 			}
 		}
 	} else {
-		// Fallback to channel 1 text extraction
-		text = extractAndConvertICBMText(clientMsg)
+		text = b.channel1Text(clientMsg)
 		msgType = ICQLegacyMsgText
 	}
 
@@ -534,132 +405,19 @@ func oscarStatusToLegacy(oscarStatus uint32) uint32 {
 	return legacyStatus
 }
 
-// ---------------------------------------------------------------------------
-// Character encoding conversion
-// ---------------------------------------------------------------------------
-
-// extractAndConvertICBMText extracts message text from an OSCAR ICBM message,
-// handling charset conversion from OSCAR encoding to legacy-compatible text.
-//
-// OSCAR messages can use three charsets (ICBMCh1Message.Charset):
-//   - 0x0000 (ASCII): single-byte, no conversion needed
-//   - 0x0002 (Unicode): UCS-2 big-endian, must be converted to single-byte
-//   - 0x0003 (Latin-1): single-byte, no conversion needed
-//
-// Legacy ICQ clients (V2-V5) expect single-byte text. If the message is
-// Unicode, we convert to Latin-1 with best-effort transliteration for
-// characters outside the Latin-1 range.
-func extractAndConvertICBMText(clientMsg wire.SNAC_0x04_0x07_ICBMChannelMsgToClient) string {
-	switch clientMsg.ChannelID {
-	case wire.ICBMChannelIM:
-		return extractChannel1Text(clientMsg)
-	case wire.ICBMChannelICQ:
-		return extractChannel4Text(clientMsg)
-	default:
+// channel1Text returns the text of a channel 1 message in the code page of the
+// legacy clients.
+func (b *LegacyMessageBridge) channel1Text(clientMsg wire.SNAC_0x04_0x07_ICBMChannelMsgToClient) string {
+	payload, ok := clientMsg.Bytes(wire.ICBMTLVAOLIMData)
+	if !ok {
 		return ""
 	}
-}
-
-// extractChannel1Text extracts text from channel 1 (AIM IM) messages.
-// Format: TLV 0x0002 (AOLIMData) containing ICBM fragments.
-func extractChannel1Text(clientMsg wire.SNAC_0x04_0x07_ICBMChannelMsgToClient) string {
-	payload, hasPayload := clientMsg.Bytes(wire.ICBMTLVAOLIMData)
-	if !hasPayload {
+	text, err := wire.UnmarshalICBMMessageText(payload)
+	if err != nil {
+		b.logger.Debug("failed to read message text", "from", clientMsg.ScreenName, "err", err)
 		return ""
 	}
-
-	var frags []wire.ICBMCh1Fragment
-	if err := wire.UnmarshalBE(&frags, bytes.NewBuffer(payload)); err != nil {
-		return ""
-	}
-
-	for _, frag := range frags {
-		if frag.ID != 1 { // 1 = message text
-			continue
-		}
-
-		msg := wire.ICBMCh1Message{}
-		if err := wire.UnmarshalBE(&msg, bytes.NewBuffer(frag.Payload)); err != nil {
-			continue
-		}
-
-		switch msg.Charset {
-		case wire.ICBMMessageEncodingUnicode:
-			return ucs2BEToLatin1(msg.Text)
-		default:
-			text := string(msg.Text)
-			if strings.Contains(text, "<") {
-				return stripHTMLSimple(text)
-			}
-			return text
-		}
-	}
-
-	return ""
-}
-
-// extractChannel4Text extracts text from channel 4 (ICQ) messages.
-// Format: TLV 0x0005 (ICBMTLVData) containing ICBMCh4Message (little-endian).
-func extractChannel4Text(clientMsg wire.SNAC_0x04_0x07_ICBMChannelMsgToClient) string {
-	payload, hasPayload := clientMsg.Bytes(wire.ICBMTLVData)
-	if !hasPayload {
-		return ""
-	}
-
-	msg := wire.ICBMCh4Message{}
-	if err := wire.UnmarshalLE(&msg, bytes.NewBuffer(payload)); err != nil {
-		return ""
-	}
-
-	text := msg.Message
-	if strings.Contains(text, "<") {
-		return stripHTMLSimple(text)
-	}
-	return text
-}
-
-// ucs2BEToLatin1 converts UCS-2 big-endian encoded bytes to a Latin-1 string.
-// Characters outside the Latin-1 range (U+0000-U+00FF) are replaced with '?'.
-func ucs2BEToLatin1(data []byte) string {
-	if len(data) < 2 {
-		return ""
-	}
-
-	var result []byte
-	for i := 0; i+1 < len(data); i += 2 {
-		codepoint := binary.BigEndian.Uint16(data[i : i+2])
-		if codepoint == 0 {
-			continue // skip null
-		}
-		if codepoint <= 0xFF {
-			result = append(result, byte(codepoint))
-		} else {
-			result = append(result, '?') // outside Latin-1 range
-		}
-	}
-
-	return string(result)
-}
-
-// utf8ToLatin1 converts a UTF-8 string to Latin-1 (ISO 8859-1).
-// Characters outside the Latin-1 range are replaced with '?'.
-// This is used when delivering messages from OSCAR clients (which use UTF-8
-// internally in Go strings) to legacy ICQ clients that expect single-byte text.
-func utf8ToLatin1(s string) string {
-	// Fast path: if all bytes are ASCII, no conversion needed
-	if !utf8.ValidString(s) || isASCII(s) {
-		return s
-	}
-
-	var result []byte
-	for _, r := range s {
-		if r <= 0xFF {
-			result = append(result, byte(r))
-		} else {
-			result = append(result, '?')
-		}
-	}
-	return string(result)
+	return encodeLegacyText(b.charset, text)
 }
 
 // isASCII returns true if all bytes in the string are 7-bit ASCII.
@@ -670,25 +428,6 @@ func isASCII(s string) bool {
 		}
 	}
 	return true
-}
-
-// stripHTMLSimple removes HTML tags from text. This is a minimal
-// implementation for the bridge - AIM clients send HTML-formatted messages
-// that legacy ICQ clients can't render.
-func stripHTMLSimple(s string) string {
-	var result strings.Builder
-	inTag := false
-	for _, r := range s {
-		switch {
-		case r == '<':
-			inTag = true
-		case r == '>':
-			inTag = false
-		case !inTag:
-			result.WriteRune(r)
-		}
-	}
-	return result.String()
 }
 
 // Compile-time check that LegacyMessageBridge implements LegacyMessageSender.
