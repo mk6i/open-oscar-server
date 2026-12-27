@@ -119,7 +119,7 @@ func TestFeedbagService_Query(t *testing.T) {
 		},
 		{
 			name:                 "add Buddy List picture",
-			instance:             newTestInstance("me"),
+			instance:             newTestInstance("me", sessClientID("AOL Instant Messenger, version 5.9.3702/WIN32")),
 			buddyListPictureHash: []byte{0xAA, 0xBB, 0xCC},
 			inputSNAC: wire.SNACMessage{
 				Frame: wire.SNACFrame{
@@ -172,10 +172,53 @@ func TestFeedbagService_Query(t *testing.T) {
 		},
 		{
 			name: "don't add Buddy List picture for user who has their own",
-			instance: newTestInstance("me", sessOptBARTItem(wire.BARTID{
+			instance: newTestInstance("me", sessClientID("AOL Instant Messenger, version 5.9.3702/WIN32"), sessOptBARTItem(wire.BARTID{
 				Type:     wire.BARTTypesBuddylistImage,
 				BARTInfo: wire.BARTInfo{Hash: []byte{0x11, 0x22, 0x33}},
 			})),
+			buddyListPictureHash: []byte{0xAA, 0xBB, 0xCC},
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagQuery,
+					RequestID: 1234,
+				},
+			},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							results: []wire.FeedbagItem{
+								{ItemID: 1, ClassID: wire.FeedbagClassIdBuddy, Name: "buddy1"},
+							},
+						},
+					},
+					feedbagLastModifiedParams: feedbagLastModifiedParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							result:     time.UnixMilli(1696472198082),
+						},
+					},
+				},
+			},
+			expectOutput: &wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagReply,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x06_FeedbagReply{
+					Items: []wire.FeedbagItem{
+						{ItemID: 1, ClassID: wire.FeedbagClassIdBuddy, Name: "buddy1"},
+					},
+					LastUpdate: uint32(time.UnixMilli(1696472198082).Unix()),
+				},
+			},
+		},
+		{
+			name:                 "don't add Buddy List picture for client that is not AIM",
+			instance:             newTestInstance("me", sessClientID("ICQBasic")),
 			buddyListPictureHash: []byte{0xAA, 0xBB, 0xCC},
 			inputSNAC: wire.SNACMessage{
 				Frame: wire.SNACFrame{
@@ -399,7 +442,7 @@ func TestFeedbagService_QueryIfModified(t *testing.T) {
 		},
 		{
 			name:                 "send items with Buddy List picture even if they are not modified",
-			instance:             newTestInstance("me"),
+			instance:             newTestInstance("me", sessClientID("AOL Instant Messenger, version 5.9.3702/WIN32")),
 			buddyListPictureHash: []byte{0xAA, 0xBB, 0xCC},
 			inputSNAC: wire.SNACMessage{
 				Frame: wire.SNACFrame{
@@ -450,6 +493,50 @@ func TestFeedbagService_QueryIfModified(t *testing.T) {
 						},
 					},
 					LastUpdate: uint32(time.UnixMilli(100000).Unix()),
+				},
+			},
+		},
+		{
+			name:                 "don't send unmodified items to client that is not AIM",
+			instance:             newTestInstance("me", sessClientID("ICQBasic")),
+			buddyListPictureHash: []byte{0xAA, 0xBB, 0xCC},
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagQueryIfModified,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x05_FeedbagQueryIfModified{
+					LastUpdate: uint32(time.UnixMilli(200000).Unix()),
+				},
+			},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							results: []wire.FeedbagItem{
+								{ItemID: 1, ClassID: wire.FeedbagClassIdBuddy, Name: "buddy1"},
+							},
+						},
+					},
+					feedbagLastModifiedParams: feedbagLastModifiedParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							result:     time.UnixMilli(100000),
+						},
+					},
+				},
+			},
+			expectOutput: &wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagReplyNotModified,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x05_FeedbagQueryIfModified{
+					LastUpdate: uint32(time.UnixMilli(100000).Unix()),
+					Count:      1,
 				},
 			},
 		},

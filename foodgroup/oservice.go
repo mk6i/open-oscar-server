@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/mk6i/open-oscar-server/config"
@@ -80,9 +81,8 @@ func NewOServiceService(
 // food group versions followed by SNAC wire.OServiceMotd containing Message of
 // the Day. MOTD is sent here because some clients such as Jimm wait for it
 // before sending RateParamsQuery, causing the login flow to stall if omitted.
-// If a Buddy List picture is set, a second wire.OServiceMotd selects the box
-// that shows image files at the top of AIM 5.9's Buddy List window. It is sent
-// here because AIM reads it when it creates that window, before ClientOnline.
+// If a Buddy List picture is set, AIM clients get a second wire.OServiceMotd that
+// selects the box that shows image files at the top of the Buddy List window.
 // todo this documentation
 func (s OServiceService) ClientVersions(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.SNAC_0x01_0x17_OServiceClientVersions) []wire.SNACMessage {
 	var versions [wire.MDir + 1]uint16
@@ -134,7 +134,7 @@ func (s OServiceService) ClientVersions(ctx context.Context, instance *state.Ses
 		},
 	}
 
-	if s.cfg.BuddyListPicturePath != "" {
+	if s.cfg.BuddyListPicturePath != "" && isAIM(instance) {
 		msgs = append(msgs, wire.SNACMessage{
 			Frame: wire.SNACFrame{
 				FoodGroup: wire.OService,
@@ -891,6 +891,11 @@ func (s OServiceService) ClientOnline(ctx context.Context, service uint16, inBod
 // on a subsequent call to FeedbagUse.
 func isICQBasic(instance *state.SessionInstance) bool {
 	return instance.ClientID() == "ICQBasic"
+}
+
+// is it AIM? Determined by client identification at login.
+func isAIM(instance *state.SessionInstance) bool {
+	return strings.HasPrefix(instance.ClientID(), "AOL Instant Messenger")
 }
 
 // sendOfflineMessageNotification sends an IM notifying the user of their

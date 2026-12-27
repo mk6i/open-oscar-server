@@ -71,10 +71,10 @@ func (s *FeedbagService) SetBuddyListPicture(hash []byte) {
 }
 
 // withBuddyListPicture returns items plus an unsaved item for the Buddy List
-// picture, unless the user has their own. AIM 5.9 looks for the item each time
-// it opens the Buddy List window.
+// picture, if the client is AIM and the user doesn't have their own. AIM 5.9
+// looks for the item each time it opens the Buddy List window.
 func (s *FeedbagService) withBuddyListPicture(instance *state.SessionInstance, items []wire.FeedbagItem) []wire.FeedbagItem {
-	if _, hasOwn := instance.Session().BARTItem(wire.BARTTypesBuddylistImage); hasOwn || len(s.buddyListPictureHash) == 0 {
+	if _, hasOwn := instance.Session().BARTItem(wire.BARTTypesBuddylistImage); hasOwn || len(s.buddyListPictureHash) == 0 || !isAIM(instance) {
 		return items
 	}
 	// not random, so that all of the user's clients get the same item ID
@@ -190,8 +190,8 @@ func (s *FeedbagService) QueryIfModified(ctx context.Context, instance *state.Se
 		if err != nil {
 			return wire.SNACMessage{}, err
 		}
-		// the client's copy may not have the current Buddy List picture
-		if len(s.buddyListPictureHash) == 0 && lm.Before(time.Unix(int64(inBody.LastUpdate), 0)) {
+		// AIM's copy may not have the current Buddy List picture
+		if (len(s.buddyListPictureHash) == 0 || !isAIM(instance)) && lm.Before(time.Unix(int64(inBody.LastUpdate), 0)) {
 			return wire.SNACMessage{
 				Frame: wire.SNACFrame{
 					FoodGroup: wire.Feedbag,

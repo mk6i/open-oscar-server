@@ -3056,13 +3056,15 @@ func TestOServiceService_ClientVersions_BuddyListPicture(t *testing.T) {
 		},
 	}
 
-	have := svc.ClientVersions(context.Background(), newTestInstance("me"), wire.SNACFrame{
-		RequestID: 1234,
-	}, wire.SNAC_0x01_0x17_OServiceClientVersions{
-		Versions: []uint16{5, 6, 7, 8},
-	})
+	inFrame := wire.SNACFrame{RequestID: 1234}
+	inBody := wire.SNAC_0x01_0x17_OServiceClientVersions{Versions: []uint16{5, 6, 7, 8}}
 
-	assert.Equal(t, want, have)
+	aim := newTestInstance("me", sessClientID("AOL Instant Messenger, version 5.9.3702/WIN32"))
+	assert.Equal(t, want, svc.ClientVersions(context.Background(), aim, inFrame, inBody))
+
+	// a client that is not AIM gets the MOTD only
+	icq := newTestInstance("me", sessClientID("ICQBasic"))
+	assert.Equal(t, want[:2], svc.ClientVersions(context.Background(), icq, inFrame, inBody))
 }
 
 // userInfoBlocks returns the user info blocks UserInfoQuery reports for instance.
