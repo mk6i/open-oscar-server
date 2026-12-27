@@ -2915,3 +2915,23 @@ func TestSessionInstance_Mood(t *testing.T) {
 		assert.Equal(t, uuid.UUID{}, NewSession().AddInstance().Mood())
 	})
 }
+
+func TestSession_VisibleTo(t *testing.T) {
+	listed, hidden, other := NewIdentScreenName("listed"), NewIdentScreenName("hidden"), NewIdentScreenName("other")
+	session := NewSession()
+	session.SetIdentScreenName(NewIdentScreenName("me"))
+	instance := session.AddInstance()
+	visibleTo := func() []bool {
+		return []bool{session.VisibleTo(listed), session.VisibleTo(hidden), session.VisibleTo(other), session.VisibleTo(NewIdentScreenName("me"))}
+	}
+	assert.Equal(t, []bool{true, true, true, true}, visibleTo())
+
+	session.SetVisibilityLists([]IdentScreenName{listed}, []IdentScreenName{hidden})
+	assert.Equal(t, []bool{true, false, true, true}, visibleTo())
+
+	instance.SetUserStatusBitmask(wire.OServiceUserStatusInvisible)
+	assert.Equal(t, []bool{true, false, false, true}, visibleTo())
+
+	session.SetVisibilityLists(nil, nil)
+	assert.Equal(t, []bool{false, false, false, true}, visibleTo())
+}

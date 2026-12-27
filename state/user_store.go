@@ -142,7 +142,7 @@ func (f SQLiteUserStore) AllUsers(ctx context.Context) ([]User, error) {
 }
 
 func (f SQLiteUserStore) FindByUIN(ctx context.Context, UIN uint32) (User, error) {
-	users, err := f.queryUsers(ctx, `identScreenName = ?`, []any{strconv.Itoa(int(UIN))})
+	users, err := f.queryActiveUsers(ctx, `identScreenName = ?`, []any{strconv.Itoa(int(UIN))})
 	if err != nil {
 		return User{}, fmt.Errorf("FindByUIN: %w", err)
 	}
@@ -157,7 +157,7 @@ func (f SQLiteUserStore) FindByUIN(ctx context.Context, UIN uint32) (User, error
 // FindByICQEmail returns the user whose ICQ email address is email, provided
 // they publish it.
 func (f SQLiteUserStore) FindByICQEmail(ctx context.Context, email string) (User, error) {
-	users, err := f.queryUsers(ctx, `icq_basicInfo_emailAddress = ? AND icq_basicInfo_publishEmail = 1`, []any{email})
+	users, err := f.queryActiveUsers(ctx, `icq_basicInfo_emailAddress = ? AND icq_basicInfo_publishEmail = 1`, []any{email})
 	if err != nil {
 		return User{}, fmt.Errorf("FindByICQEmail: %w", err)
 	}
@@ -216,7 +216,7 @@ func (f SQLiteUserStore) FindByICQName(ctx context.Context, firstName, lastName,
 
 	whereClause := strings.Join(clauses, " AND ")
 
-	users, err := f.queryUsers(ctx, whereClause, args)
+	users, err := f.queryActiveUsers(ctx, whereClause, args)
 	if err != nil {
 		return nil, fmt.Errorf("FindByICQName: %w", err)
 	}
@@ -415,7 +415,7 @@ func icqAffiliationsWhereClause(code uint16, keywords []string, slots []struct{ 
 
 func (f SQLiteUserStore) FindByICQInterests(ctx context.Context, code uint16, keywords []string) ([]User, error) {
 	cond, args := icqInterestsWhereClause(code, keywords)
-	users, err := f.queryUsers(ctx, cond, args)
+	users, err := f.queryActiveUsers(ctx, cond, args)
 	if err != nil {
 		return nil, fmt.Errorf("FindByICQInterests: %w", err)
 	}
@@ -433,7 +433,7 @@ func (f SQLiteUserStore) FindByICQKeyword(ctx context.Context, keyword string) (
 
 	whereClause := strings.Join(clauses, " OR ")
 
-	users, err := f.queryUsers(ctx, whereClause, args)
+	users, err := f.queryActiveUsers(ctx, whereClause, args)
 	if err != nil {
 		return nil, fmt.Errorf("FindByICQKeyword: %w", err)
 	}
@@ -752,6 +752,13 @@ func (f SQLiteUserStore) RecordBuddyAddedNotification(ctx context.Context, grant
 // queryUsers retrieves a list of users from the database based on the
 // specified WHERE clause and query parameters. Returns a slice of User objects
 // or an error if the query fails.
+// queryActiveUsers returns the users that match whereClause, without deleted
+// accounts.
+func (f SQLiteUserStore) queryActiveUsers(ctx context.Context, whereClause string, queryParams []any) ([]User, error) {
+	whereClause = fmt.Sprintf("(%s) AND IFNULL(suspendedStatus, 0) != ?", whereClause)
+	return f.queryUsers(ctx, whereClause, append(slices.Clone(queryParams), wire.LoginErrDeletedAccount))
+}
+
 func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, queryParams []any) ([]User, error) {
 	q := `
 		SELECT
@@ -2419,6 +2426,16 @@ func (f SQLiteUserStore) RetrieveMessages(ctx context.Context, recip IdentScreen
 	}
 
 	return messages, nil
+}
+
+// DeleteMessagesUntil deletes the messages to a user that were sent in or before
+// the second of the given time.
+func (f SQLiteUserStore) DeleteMessagesUntil(ctx context.Context, recip IdentScreenName, until time.Time) error {
+	q := `
+		DELETE FROM offlineMessage WHERE recipient = ? AND sent < ?
+	`
+	_, err := f.db.ExecContext(ctx, q, recip.String(), until.UTC().Truncate(time.Second).Add(time.Second))
+	return err
 }
 
 func (f SQLiteUserStore) DeleteMessages(ctx context.Context, recip IdentScreenName) error {

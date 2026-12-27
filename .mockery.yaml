@@ -222,9 +222,6 @@ packages:
       SessionRetriever:
         config:
           filename: "mock_session_retriever_test.go"
-      MessageRelayer:
-        config:
-          filename: "mock_message_relayer_test.go"
       BuddyBroadcaster:
         config:
           filename: "mock_buddy_broadcaster_test.go"
@@ -240,12 +237,6 @@ packages:
       ICQUserUpdater:
         config:
           filename: "mock_icq_user_updater_test.go"
-      FeedbagManager:
-        config:
-          filename: "mock_feedbag_manager_test.go"
-      RelationshipFetcher:
-        config:
-          filename: "mock_relationship_fetcher_test.go"
       BuddyListRegistry:
         config:
           filename: "mock_buddy_list_registry_test.go"
@@ -261,6 +252,12 @@ packages:
       ICBMService:
         config:
           filename: "mock_icbm_service_test.go"
+      ContactPreAuthorizer:
+        config:
+          filename: "mock_contact_pre_authorizer_test.go"
+      RelationshipFetcher:
+        config:
+          filename: "mock_relationship_fetcher_test.go"
   github.com/mk6i/open-oscar-server/server/webapi:
     interfaces:
       BARTService:

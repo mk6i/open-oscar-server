@@ -90,6 +90,11 @@ type Session struct {
 	typingEventsEnabled bool
 	// usesFeedbag is true after FeedbagService.Use completes this sign-on (server-side buddy list / SSI).
 	usesFeedbag bool
+	// shownTo holds the users who see this user while the status is invisible.
+	shownTo map[IdentScreenName]struct{}
+	// hiddenFrom holds the users who do not see this user while the status is
+	// not invisible.
+	hiddenFrom map[IdentScreenName]struct{}
 
 	// Rate limiting (shared across all sessions per user)
 	rateLimitStates         [5]RateClassState
@@ -121,6 +126,49 @@ func NewSession() *Session {
 		closeCh:          make(chan struct{}),
 		nowFn:            time.Now,
 	}
+}
+
+// SetVisibilityLists replaces the users who see this user while the status is
+// invisible (shownTo) and those who do not see this user otherwise (hiddenFrom).
+// Unlike a block, the lists affect neither messages nor the presence of the
+// listed users.
+func (s *Session) SetVisibilityLists(shownTo, hiddenFrom []IdentScreenName) {
+	toSet := func(users []IdentScreenName) map[IdentScreenName]struct{} {
+		set := make(map[IdentScreenName]struct{}, len(users))
+		for _, user := range users {
+			set[user] = struct{}{}
+		}
+		return set
+	}
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.shownTo, s.hiddenFrom = toSet(shownTo), toSet(hiddenFrom)
+}
+
+// HiddenFrom reports whether viewer is one of the users who do not see this user
+// while the status is not invisible.
+func (s *Session) HiddenFrom(viewer IdentScreenName) bool {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	_, hidden := s.hiddenFrom[viewer]
+	return hidden
+}
+
+// VisibleTo reports whether viewer may see that this user is online. It does not
+// consider permit and deny lists.
+func (s *Session) VisibleTo(viewer IdentScreenName) bool {
+	if viewer == s.IdentScreenName() {
+		return true
+	}
+	invisible := s.Invisible()
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	if invisible {
+		_, shown := s.shownTo[viewer]
+		return shown
+	}
+	_, hidden := s.hiddenFrom[viewer]
+	return !hidden
 }
 
 //
