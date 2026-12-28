@@ -62,7 +62,6 @@ const (
 	ICQLegacyCmdBroadcastsReq  uint16 = 0x0604 // Request stored broadcasts (Groupware)
 	ICQLegacyCmdBroadcastAll   uint16 = 0x060E // Broadcast to online users, stored for the others (Groupware)
 	ICQLegacyCmdBroadcastOnl   uint16 = 0x0618 // Broadcast to online users (Groupware)
-	ICQLegacyCmdWWPMsg         uint16 = 0x0622 // Web pager message
 	ICQLegacyCmdInvisibleList  uint16 = 0x06A4 // Set invisible list
 	ICQLegacyCmdVisibleList    uint16 = 0x06AE // Set visible list
 	ICQLegacyCmdRegisterList   uint16 = 0x0401 // Register a new ActiveList (V5)
@@ -81,7 +80,6 @@ const (
 // Server Responses (sent to client)
 const (
 	ICQLegacySrvAck               uint16 = 0x000A // Acknowledgment
-	ICQLegacySrvUserLMeta         uint16 = 0x001E // User last meta
 	ICQLegacySrvBounce            uint16 = 0x001E // Client request returned as failed (V1)
 	ICQLegacySrvSetOffline        uint16 = 0x0028 // Force offline
 	ICQLegacySrvUserDepsList      uint16 = 0x0032 // Pre-auth response (historically "departments list")
@@ -148,75 +146,9 @@ const (
 	ICQLegacySrvUserInfoHWeb      uint16 = 0x0334 // Home web page - from v3_defines.h ICQ_CMDxSND_USERxINFO_HWEB
 	ICQLegacySrvRegisterInfo      uint16 = 0x037A // Registration info (admin notes)
 	ICQLegacySrvLoginErr          uint16 = 0x0370 // Login error
-	ICQLegacySrvRegistrationOK    uint16 = 0x0384 // Registration successful with new UIN
+	ICQLegacySrvRegistrationOK    uint16 = 0x0384 // Answer to a request for an account (Groupware)
 	ICQLegacySrvMetaUser          uint16 = 0x03DE // Meta user response
 	ICQLegacySrvPeerKey           uint16 = 0x06F4 // Authentication key for a peer
-	ICQLegacySrvAckNewUIN         uint16 = 0x03FC // Registration successful
-)
-
-// META_USER Sub-Commands (V5)
-const (
-	// Set commands
-	ICQLegacyMetaSetBasic        uint16 = 0x03E8 // Set basic info
-	ICQLegacyMetaSetBasic2       uint16 = 0x03E9 // Set basic info (alt)
-	ICQLegacyMetaSetWork         uint16 = 0x03F2 // Set work info
-	ICQLegacyMetaSetWork2        uint16 = 0x03F3 // Set work info (alt)
-	ICQLegacyMetaSetMore         uint16 = 0x03FC // Set more info
-	ICQLegacyMetaSetMore2        uint16 = 0x03FD // Set more info (alt)
-	ICQLegacyMetaSetAbout        uint16 = 0x0406 // Set about text
-	ICQLegacyMetaSetInterests    uint16 = 0x0410 // Set interests
-	ICQLegacyMetaSetAffiliations uint16 = 0x041A // Set affiliations
-	ICQLegacyMetaSetSecurity     uint16 = 0x0424 // Set security options
-	ICQLegacyMetaSetPass         uint16 = 0x042E // Change password
-	ICQLegacyMetaSetHPCat        uint16 = 0x0442 // Set homepage category
-
-	// Get commands
-	ICQLegacyMetaUserFullInfo  uint16 = 0x04B0 // Request full user info
-	ICQLegacyMetaUserFullInfo2 uint16 = 0x04B1 // Request full user info (alt)
-	ICQLegacyMetaUserInfo      uint16 = 0x04BA // Request short user info
-	ICQLegacyMetaUserUnreg     uint16 = 0x04C4 // Unregister account
-	ICQLegacyMetaLoginInfo     uint16 = 0x04CE // Login info
-	ICQLegacyMetaLoginInfo2    uint16 = 0x04CF // Login info (alt)
-
-	// Search commands
-	ICQLegacyMetaSearchName   uint16 = 0x0514 // Search by name
-	ICQLegacyMetaSearchName2  uint16 = 0x0515 // Search by name (alt)
-	ICQLegacyMetaSearchUIN    uint16 = 0x051E // Search by UIN
-	ICQLegacyMetaSearchUIN2   uint16 = 0x051F // Search by UIN (alt)
-	ICQLegacyMetaSearchEmail  uint16 = 0x0528 // Search by email
-	ICQLegacyMetaSearchEmail2 uint16 = 0x0529 // Search by email (alt)
-	ICQLegacyMetaSearchWhite  uint16 = 0x0532 // White pages search
-	ICQLegacyMetaSearchWhite2 uint16 = 0x0533 // White pages search (alt)
-
-	// Other
-	ICQLegacyMetaUsageStats uint16 = 0x06B8 // Usage statistics
-	ICQLegacyMetaLogin      uint16 = 0x07D0 // Meta login
-)
-
-// META_USER Server Response Sub-Commands
-const (
-	ICQLegacySrvMetaSetBasicAck     uint16 = 0x0064 // Set basic ack
-	ICQLegacySrvMetaSetWorkAck      uint16 = 0x006E // Set work ack
-	ICQLegacySrvMetaSetMoreAck      uint16 = 0x0078 // Set more ack
-	ICQLegacySrvMetaSetAboutAck     uint16 = 0x0082 // Set about ack
-	ICQLegacySrvMetaSetInterestsAck uint16 = 0x008C // Set interests ack
-	ICQLegacySrvMetaSetAffilAck     uint16 = 0x0096 // Set affiliations ack
-	ICQLegacySrvMetaSetSecureAck    uint16 = 0x00A0 // Set security ack
-	ICQLegacySrvMetaSetPassAck      uint16 = 0x00AA // Set password ack
-	ICQLegacySrvMetaUnregAck        uint16 = 0x00B4 // Unregister ack
-	ICQLegacySrvMetaSetHPCatAck     uint16 = 0x00BE // Set homepage cat ack
-	ICQLegacySrvMetaUserInfo2       uint16 = 0x00C8 // User info response
-	ICQLegacySrvMetaInfoWork        uint16 = 0x00D2 // Work info response
-	ICQLegacySrvMetaInfoMore        uint16 = 0x00DC // More info response
-	ICQLegacySrvMetaInfoAbout       uint16 = 0x00E6 // About response
-	ICQLegacySrvMetaInfoInterests   uint16 = 0x00F0 // Interests response
-	ICQLegacySrvMetaInfoAffil       uint16 = 0x00FA // Affiliations response
-	ICQLegacySrvMetaUserInfo        uint16 = 0x0104 // Short user info
-	ICQLegacySrvMetaInfoHPCat       uint16 = 0x010E // Homepage category
-	ICQLegacySrvMetaUserFound       uint16 = 0x0190 // Search result
-	ICQLegacySrvMetaUserLastFound   uint16 = 0x019A // Last search result
-	ICQLegacySrvMetaWhiteFound      uint16 = 0x01A4 // White pages result
-	ICQLegacySrvMetaWhiteLastFound  uint16 = 0x01AE // Last white pages result
 )
 
 // Message Types
@@ -237,10 +169,6 @@ const (
 	ICQLegacyMsgEmailPager uint16 = 0x000E // Email pager message
 	ICQLegacyMsgContacts   uint16 = 0x0013 // Contact list sharing
 	ICQLegacyMsgPlugin     uint16 = 0x001A // Plugin message
-	ICQLegacyMsgAutoAway   uint16 = 0x00E8 // Auto-away message
-	ICQLegacyMsgAutoOcc    uint16 = 0x00E9 // Auto-occupied message
-	ICQLegacyMsgAutoNA     uint16 = 0x00EA // Auto-NA message
-	ICQLegacyMsgAutoDND    uint16 = 0x00EB // Auto-DND message
 	ICQLegacyMsgAutoFFC    uint16 = 0x00EC // Auto-FFC message
 )
 
@@ -262,34 +190,6 @@ const (
 	ICQLegacyStatusFlagBirthday uint32 = 0x00080000 // Birthday flag
 	ICQLegacyStatusFlagWebFront uint32 = 0x00200000 // Web front
 	ICQLegacyStatusFlagDCAuth   uint32 = 0x10000000 // DC requires auth
-	ICQLegacyStatusFlagDCCont   uint32 = 0x20000000 // DC only contacts
-)
-
-// Login Error Codes
-const (
-	ICQLegacyLoginErrSuccess       uint8 = 0x00 // Success
-	ICQLegacyLoginErrBadPassword   uint8 = 0x01 // Invalid password
-	ICQLegacyLoginErrBadUIN        uint8 = 0x02 // Invalid UIN
-	ICQLegacyLoginErrNotRegistered uint8 = 0x03 // UIN not registered
-	ICQLegacyLoginErrBusy          uint8 = 0x04 // Server busy
-	ICQLegacyLoginErrRateLimit     uint8 = 0x05 // Rate limited
-	ICQLegacyLoginErrOldVersion    uint8 = 0x06 // Client too old
-	ICQLegacyLoginErrDualLogin     uint8 = 0x07 // Already logged in
-	ICQLegacyLoginErrTryAgain      uint8 = 0x08 // Try again later
-)
-
-// Search Result Codes
-const (
-	ICQLegacySearchSuccess  uint8 = 0x00 // Search successful
-	ICQLegacySearchNotFound uint8 = 0x01 // No results found
-	ICQLegacySearchTooMany  uint8 = 0x02 // Too many results
-	ICQLegacySearchError    uint8 = 0x03 // Search error
-)
-
-// Authorization Modes
-const (
-	ICQLegacyAuthNone     uint8 = 0x00 // No authorization required
-	ICQLegacyAuthRequired uint8 = 0x01 // Authorization required
 )
 
 // Gender Codes
