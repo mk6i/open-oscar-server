@@ -160,6 +160,9 @@ type ICQInfo struct {
 	// HomepageCategory contains homepage category information for the user.
 	// Used by V5 META_SET_HPCAT (0x0442) command.
 	HomepageCategory ICQHomepageCategory
+	// Charset is the code page of the user's legacy client, as a value of
+	// ICBM_LEGACY_CHARSET. When it is empty, the server chooses one.
+	Charset string
 }
 
 // ToUTF8 converts profile text sent in the legacy charset to UTF-8.

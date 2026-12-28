@@ -623,7 +623,12 @@ func TestICQLegacyService_GetOfflineMessages_unicode(t *testing.T) {
 
 	watches := newMockSignupWatchStore(t)
 	watches.EXPECT().ICQSignupMatches(mock.Anything, uint32(12345)).Return(nil, nil)
-	svc := &ICQLegacyService{offlineMessageManager: messages, signupWatchStore: watches, charset: charmap.Windows1251, logger: slog.Default()}
+	users := newMockUserManager(t)
+	users.EXPECT().User(mock.Anything, state.NewIdentScreenName("12345")).Return(&state.User{}, nil)
+	svc := &ICQLegacyService{
+		offlineMessageManager: messages, signupWatchStore: watches, userManager: users,
+		legacySessionManager: &LegacySessionManager{}, charset: charmap.Windows1251, logger: slog.Default(),
+	}
 	got, err := svc.GetOfflineMessages(context.Background(), 12345)
 	assert.NoError(t, err)
 	assert.Equal(t, "\xcf\xf0\xe8\xe2\xb3\xf2", got[0].Message)

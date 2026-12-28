@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/encoding/charmap"
 
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
@@ -33,7 +34,12 @@ func TestStoredMessage(t *testing.T) {
 				Run(func(_ context.Context, msg state.OfflineMessage) { saved = msg }).Return(1, nil).Once()
 			watches := newMockSignupWatchStore(t)
 			watches.EXPECT().ICQSignupMatches(mock.Anything, mock.Anything).Return(nil, nil)
-			service := &ICQLegacyService{signupWatchStore: watches, offlineMessageManager: store}
+			users := newMockUserManager(t)
+			users.EXPECT().User(mock.Anything, uinScreenName(100002)).Return(&state.User{}, nil).Maybe()
+			service := &ICQLegacyService{
+				signupWatchStore: watches, offlineMessageManager: store, userManager: users,
+				legacySessionManager: &LegacySessionManager{}, charset: charmap.Windows1251,
+			}
 			service.StoreUndelivered(context.Background(), []LegacyOfflineMessage{
 				{FromUIN: 100001, ToUIN: 100002, MsgType: tt.msgType, Message: tt.text},
 			})

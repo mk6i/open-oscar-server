@@ -153,6 +153,51 @@ curl -X DELETE http://localhost:8080/icq/catalog/programs/24
 Clients load new entries when the program is started, if their option to receive
 updates automatically is on. See `api.yml` for the fields of each list.
 
+### Text Encoding
+
+Clients before ICQ 2002 send text in the Windows code page of the computer and
+don't say which one. The server takes the code page of the country in the user's
+profile, and `ICBM_LEGACY_CHARSET` for countries without one of their own.
+Messages and profiles are converted between users. Letters that the receiving
+code page lacks are written in Latin letters.
+
+Set the code page of a user with a computer from another country through the
+Management API. It applies from the next login. Values are those of
+`ICBM_LEGACY_CHARSET`, and an empty value returns to the automatic choice.
+`PUT` replaces the whole profile, so send back what `GET` returns:
+
+```shell
+curl -s http://localhost:8080/user/100003/icq |
+  jq '.charset = "Windows1251"' |
+  curl -X PUT -d @- http://localhost:8080/user/100003/icq
+```
+
+### Relay for Direct Connections
+
+Legacy clients send messages, chats and files to each other over TCP. The server
+can carry these connections, so that clients of all versions work together:
+
+```shell
+ICQ_LEGACY_RELAY_ENABLED=true
+# IPv4 address at which clients reach the server
+ICQ_LEGACY_RELAY_ADVERTISED_IP=192.0.2.10
+ICQ_LEGACY_RELAY_PORTS=41000-41999
+```
+
+Open the port range in the firewall. With the relay:
+
+- Users see the address of the server in place of the address of other users.
+- Messages reach a user behind a firewall or a router. A chat or a file transfer
+  fails when the user who accepts it can't be reached, unless the client of the
+  other user then asks for a connection in the opposite direction.
+- Text, nicknames and file names are converted between code pages.
+- `ICQ_LEGACY_DIRECT_CONNECTIONS` applies only between ICQ Groupware clients.
+- External programs such as NetMeeting can't connect.
+
+Users with one public address behind the same router work too. In Docker, a proxy
+that hides the source address of connections prevents the relay from recognizing
+the users; run the container with `network_mode: host` in this case.
+
 ### Usage Statistics
 
 Legacy clients report once a day how many messages, files, chats and other events
@@ -178,7 +223,7 @@ email, although the client reports success.
 ### Random Chat
 
 Users who make themselves available for random chat are found by others in the
-same group. The clients connect to each other directly, so
+same group. The clients connect to each other, so either the relay must be on or
 `ICQ_LEGACY_DIRECT_CONNECTIONS` must contain the versions of both. Users of
 ICQ 2000a Alpha find only each other.
 
@@ -203,7 +248,8 @@ This mapping is included in the default `docker-compose.yaml`.
   Firewalls often block UDP traffic by default.
 - **Registration fails**: Ensure `ICQ_LEGACY_AUTO_REGISTRATION=true` is set, or
   create the account via the [Management API](../api.yml) before logging in.
-- **File transfer / direct chat not working**: Enable direct connections for the
+- **File transfer / direct chat not working**: Turn on the
+  [relay](#relay-for-direct-connections), or enable direct connections for the
   client's protocol version: `ICQ_LEGACY_DIRECT_CONNECTIONS=5` (or `3,4,5`).
 
 ## ICQ 2000b

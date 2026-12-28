@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/text/encoding"
+
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
 )
@@ -103,6 +105,9 @@ type LegacySession struct {
 
 	// v5 is what the login of a V5 client says about the program.
 	v5 v5Client
+
+	// charset is the code page of the client, or nil for the server default.
+	charset encoding.Encoding
 
 	// Instance links this legacy session to the unified OSCAR session manager.
 	Instance *state.SessionInstance
@@ -511,6 +516,7 @@ type ICQUserUpdater interface {
 	SetUserNotes(ctx context.Context, name state.IdentScreenName, data state.ICQUserNotes) error
 	SetPermissions(ctx context.Context, name state.IdentScreenName, data state.ICQPermissions) error
 	SetHomepageCategory(ctx context.Context, name state.IdentScreenName, data state.ICQHomepageCategory) error
+	SetICQInfo(ctx context.Context, name state.IdentScreenName, info state.ICQInfo) error
 }
 
 // BuddyListRegistry provides buddy list registration for cross-protocol

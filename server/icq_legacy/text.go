@@ -7,46 +7,46 @@ import (
 	"golang.org/x/text/encoding"
 )
 
-// encodeLegacyText converts UTF-8 text to the code page of legacy clients.
-// Characters that the code page lacks become '?'. Text that is not valid UTF-8
-// is taken to be in the code page already and is returned unchanged.
+// encodeLegacyText converts UTF-8 text to the code page of a legacy client. A
+// character that the code page lacks becomes its Latin form or '?'. Text that is
+// not valid UTF-8 is taken to be in the code page already and is returned
+// unchanged.
 func encodeLegacyText(charset encoding.Encoding, text string) string {
 	if isASCII(text) || !utf8.ValidString(text) {
 		return text
 	}
-	encoder := charset.NewEncoder()
-	var sb strings.Builder
-	for _, r := range text {
-		encoded, err := encoder.String(string(r))
-		if err != nil {
-			encoder.Reset()
-			encoded = "?"
-		}
-		sb.WriteString(encoded)
-	}
-	return sb.String()
+	return encodeRunes(charset, text, false)
 }
 
-// encodeLegacyField converts UTF-8 text to the code page of legacy clients for a
-// field of a message. A character encoded as the separator of the fields is
-// replaced: the Cyrillic letter yu by its transliteration, others by '?'.
+// encodeLegacyField is encodeLegacyText for a field of a message. A character
+// encoded as the separator of the fields is replaced too.
 func encodeLegacyField(charset encoding.Encoding, text string) string {
 	if !utf8.ValidString(text) {
 		return strings.ReplaceAll(text, fieldSeparator, "?")
 	}
+	return encodeRunes(charset, text, true)
+}
+
+func encodeRunes(charset encoding.Encoding, text string, isField bool) string {
 	var sb strings.Builder
+	var previous rune
 	for _, r := range text {
-		encoded := encodeLegacyText(charset, string(r))
-		switch {
-		case encoded != fieldSeparator:
-			sb.WriteString(encoded)
-		case r == 'ю':
-			sb.WriteString("yu")
-		default:
-			sb.WriteByte('?')
-		}
+		sb.WriteString(encodeRune(charset, r, previous, isField))
+		previous = r
 	}
 	return sb.String()
+}
+
+// encodeRune converts the character r, which follows the character previous.
+func encodeRune(charset encoding.Encoding, r, previous rune, isField bool) string {
+	encoded, err := charset.NewEncoder().String(string(r))
+	if err == nil && (!isField || encoded != fieldSeparator) {
+		return encoded
+	}
+	if form, ok := latinForm(r, previous); ok {
+		return form
+	}
+	return "?"
 }
 
 // decodeLegacyText converts text in the code page of legacy clients to UTF-8.

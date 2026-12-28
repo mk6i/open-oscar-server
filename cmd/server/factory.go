@@ -589,7 +589,7 @@ func WebAPI(deps Container) *webapi.Server {
 }
 
 // ICQLegacy creates a legacy ICQ server for v2-v5 protocols.
-func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
+func ICQLegacy(deps Container) (*icq_legacy.LegacyServer, *icq_legacy.PeerRelay, error) {
 	logger := deps.logger.With("svc", "ICQLegacy")
 
 	// Create session manager
@@ -655,6 +655,10 @@ func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
 	)
 	sessionManager.SetOnUndelivered(func(messages []icq_legacy.LegacyOfflineMessage) {
 		icqLegacyService.StoreUndelivered(context.Background(), messages)
+	})
+
+	sessionManager.SetUserCharset(func(uin uint32) encoding.Encoding {
+		return icqLegacyService.UserCharset(context.Background(), uin)
 	})
 
 	// Create handlers (sender will be set after server creation)
@@ -732,5 +736,13 @@ func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
 		_ = icqLegacyService.NotifyUserOffline(ctx, session.UIN)
 	})
 
-	return server
+	if !deps.cfg.ICQLegacy.RelayEnabled {
+		return server, nil, nil
+	}
+	relay, err := icq_legacy.NewPeerRelay(deps.cfg.ICQLegacy, sessionManager, dispatcher, deps.legacyCharset, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	sessionManager.SetPeerRelay(relay)
+	return server, relay, nil
 }

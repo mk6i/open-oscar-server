@@ -4716,3 +4716,21 @@ func TestSQLiteUserStore_RecordPreAuth_unknownUser(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, count)
 }
+
+func TestSQLiteUserStore_SetICQInfo_charset(t *testing.T) {
+	defer func() { assert.NoError(t, os.Remove(testFile)) }()
+	store, err := NewSQLiteUserStore(testFile)
+	assert.NoError(t, err)
+
+	name := NewIdentScreenName("100003")
+	assert.NoError(t, store.InsertUser(t.Context(), User{IdentScreenName: name, DisplayScreenName: "100003", IsICQ: true}))
+	user, err := store.User(t.Context(), name)
+	assert.NoError(t, err)
+	assert.Empty(t, user.ICQInfo.Charset)
+
+	want := ICQInfo{Charset: "Windows1253", HomepageCategory: ICQHomepageCategory{Description: "a page"}}
+	assert.NoError(t, store.SetICQInfo(t.Context(), name, want))
+	user, err = store.User(t.Context(), name)
+	assert.NoError(t, err)
+	assert.Equal(t, want, user.ICQInfo)
+}

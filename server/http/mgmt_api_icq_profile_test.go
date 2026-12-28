@@ -18,6 +18,7 @@ import (
 type icqProfileStore struct {
 	user  *state.User
 	basic *state.ICQBasicInfo
+	saved *state.ICQInfo
 }
 
 func (s *icqProfileStore) User(_ context.Context, sn state.IdentScreenName) (*state.User, error) {
@@ -56,7 +57,8 @@ func (s *icqProfileStore) SetPermissions(context.Context, state.IdentScreenName,
 	return nil
 }
 
-func (s *icqProfileStore) SetICQInfo(context.Context, state.IdentScreenName, state.ICQInfo) error {
+func (s *icqProfileStore) SetICQInfo(_ context.Context, _ state.IdentScreenName, info state.ICQInfo) error {
+	s.saved = &info
 	return nil
 }
 
@@ -105,4 +107,43 @@ func TestPutICQProfileHandler_OtherFieldsStillLimited(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "basic_info.first_name")
 	assert.Nil(t, store.basic)
+}
+
+func TestPutICQProfileHandler_Charset(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		code int
+		want string
+	}{
+		{name: "not sent", body: `{}`, code: http.StatusNoContent, want: "Windows1253"},
+		{name: "changed", body: `{"charset":"windows1251"}`, code: http.StatusNoContent, want: "Windows1251"},
+		{name: "removed", body: `{"charset":""}`, code: http.StatusNoContent, want: ""},
+		{name: "unknown", body: `{"charset":"utf-8"}`, code: http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &icqProfileStore{user: &state.User{
+				IdentScreenName: state.NewIdentScreenName("100003"), IsICQ: true,
+				ICQInfo: state.ICQInfo{Charset: "Windows1253"},
+			}}
+			r := httptest.NewRequest(http.MethodPut, "/user/100003/icq", strings.NewReader(tc.body))
+			r.SetPathValue("screenname", "100003")
+			w := httptest.NewRecorder()
+
+			putICQProfileHandler(w, r, store, slog.Default())
+
+			assert.Equal(t, tc.code, w.Code, w.Body.String())
+			if tc.code != http.StatusNoContent {
+				assert.Nil(t, store.saved)
+				return
+			}
+			assert.Equal(t, tc.want, store.saved.Charset)
+
+			w = httptest.NewRecorder()
+			store.user.ICQInfo = *store.saved
+			getICQProfileHandler(w, r, store, slog.Default())
+			assert.Contains(t, w.Body.String(), `"charset":"`+tc.want+`"`)
+		})
+	}
 }

@@ -599,6 +599,12 @@ func (s *ICQLegacyService) ProcessMessage(ctx context.Context, session *LegacySe
 		req.MsgType, req.Message = ICQLegacyMsgText, pluginText(req.Message)
 	}
 
+	charset := s.charset
+	if !isASCII(req.Message) {
+		charset = s.charsetFor(ctx, req.ToUIN)
+		req.Message = convertMessage(session.textCharset(s.charset), charset, req.MsgType, req.Message)
+	}
+
 	frame := wire.SNACFrame{
 		FoodGroup: wire.ICBM,
 		SubGroup:  wire.ICBMChannelMsgToHost,
@@ -614,7 +620,7 @@ func (s *ICQLegacyService) ProcessMessage(ctx context.Context, session *LegacySe
 					Flags:       icqMessageFlags(req.MsgType),
 					Message:     req.Message,
 				}),
-				wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
+				storeOption(charset, s.charset),
 			},
 		},
 	}
@@ -709,7 +715,7 @@ func (s *ICQLegacyService) GetOfflineMessages(ctx context.Context, uin uint32) (
 		if payload, hasIM := msg.Message.Bytes(wire.ICBMTLVAOLIMData); hasIM {
 			msgText, err := wire.UnmarshalICBMMessageText(payload)
 			if err == nil {
-				legacyMsg.Message = encodeLegacyText(s.charset, msgText)
+				legacyMsg.Message = s.receivedText(ctx, uin, msgText)
 				legacyMsg.MsgType = ICQLegacyMsgText
 			}
 		}
@@ -718,6 +724,13 @@ func (s *ICQLegacyService) GetOfflineMessages(ctx context.Context, uin uint32) (
 		if payload, hasICQ := msg.Message.Bytes(wire.ICBMTLVData); hasICQ && msg.Message.ChannelID == wire.ICBMChannelICQ {
 			if msgType, text, err := parseICQMessage(payload); err == nil {
 				legacyMsg.MsgType, legacyMsg.Message = msgType, text
+				if !isASCII(text) {
+					from, ok := messageCharset(msg.Message.TLVRestBlock)
+					if !ok {
+						from = s.charset
+					}
+					legacyMsg.Message = convertMessage(from, s.charsetFor(ctx, uin), msgType, text)
+				}
 			}
 		}
 
@@ -735,6 +748,15 @@ func (s *ICQLegacyService) GetOfflineMessages(ctx context.Context, uin uint32) (
 	return result, nil
 }
 
+// receivedText returns the text of a plain message from OSCAR in the code page
+// of the recipient. Text that is not UTF-8 is in the server default.
+func (s *ICQLegacyService) receivedText(ctx context.Context, uin uint32, text string) string {
+	if isASCII(text) {
+		return text
+	}
+	return plainText(s.charset, s.charsetFor(ctx, uin), text)
+}
+
 // StoreUndelivered stores messages whose recipient did not acknowledge them, for
 // delivery at the next login.
 func (s *ICQLegacyService) StoreUndelivered(ctx context.Context, messages []LegacyOfflineMessage) {
@@ -745,8 +767,13 @@ func (s *ICQLegacyService) StoreUndelivered(ctx context.Context, messages []Lega
 	}
 }
 
-// storeMessage stores a message for the next login of its recipient.
+// storeMessage stores a message for the next login of its recipient. The text is
+// in the code page of the recipient.
 func (s *ICQLegacyService) storeMessage(ctx context.Context, msg LegacyOfflineMessage) error {
+	charset := s.charset
+	if !isASCII(msg.Message) {
+		charset = s.charsetFor(ctx, msg.ToUIN)
+	}
 	_, err := s.offlineMessageManager.SaveMessage(ctx, state.OfflineMessage{
 		Sender:    uinScreenName(msg.FromUIN),
 		Recipient: uinScreenName(msg.ToUIN),
@@ -762,7 +789,7 @@ func (s *ICQLegacyService) storeMessage(ctx context.Context, msg LegacyOfflineMe
 						Flags:       icqMessageFlags(msg.MsgType),
 						Message:     msg.Message,
 					}),
-					wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
+					storeOption(charset, s.charset),
 				},
 			},
 		},
@@ -988,8 +1015,17 @@ func (s *ICQLegacyService) NotifyUserOffline(ctx context.Context, uin uint32) er
 // This is used by V3/V5 handlers when processing META_SET_BASIC (0x03EA) commands.
 func (s *ICQLegacyService) UpdateBasicInfo(ctx context.Context, uin uint32, info state.ICQBasicInfo) error {
 	screenName := state.NewIdentScreenName(strconv.FormatUint(uint64(uin), 10))
+	charset, err := s.firstCountryCharset(ctx, uin, info.CountryCode)
+	if err != nil {
+		return err
+	}
 	if err := s.userUpdater.SetBasicInfo(ctx, screenName, info); err != nil {
 		return err
+	}
+	if charset != nil {
+		if err := s.changeCharset(ctx, uin, charset); err != nil {
+			return err
+		}
 	}
 	if info.EmailAddress != "" && info.PublishEmail {
 		s.deliverSignupNotices(ctx, uin, false)

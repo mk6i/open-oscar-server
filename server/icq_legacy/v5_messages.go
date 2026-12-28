@@ -147,20 +147,6 @@ func v5MacCharset(charset encoding.Encoding) encoding.Encoding {
 	return charmap.Macintosh
 }
 
-// v5MacText converts a message text from one code page to another. The
-// separators between the fields of a typed message are not characters.
-func v5MacText(from, to encoding.Encoding, msgType uint16, text string) string {
-	convert := func(s string) string { return encodeLegacyText(to, decodeLegacyText(from, s)) }
-	if msgType&^multiRecipientFlag == ICQLegacyMsgText {
-		return convert(text)
-	}
-	fields := strings.Split(text, fieldSeparator)
-	for i := range fields {
-		fields[i] = convert(fields[i])
-	}
-	return strings.Join(fields, fieldSeparator)
-}
-
 // v5DoublesApostrophes reports whether the Macintosh client writes every
 // apostrophe twice in messages of this type.
 func v5DoublesApostrophes(msgType uint16) bool {

@@ -97,13 +97,14 @@ func (s *ICQLegacyService) deliverSignupNotice(ctx context.Context, match state.
 		if err != nil {
 			return false, err
 		}
+		charset := s.charsetFor(ctx, to)
 		msg := LegacyOfflineMessage{
-			FromUIN: from, ToUIN: to, Timestamp: s.timeNow(), MsgType: msgType, Message: detailsText(s.charset, sender),
+			FromUIN: from, ToUIN: to, Timestamp: s.timeNow(), MsgType: msgType, Message: detailsText(charset, sender),
 		}
 		if stored {
 			return true, s.storeMessage(ctx, msg)
 		}
-		return session.Instance.RelayMessageToInstance(icqMessageToClient(msg)) == state.SessSendOK, nil
+		return session.Instance.RelayMessageToInstance(icqMessageToClient(msg, storeOption(charset, s.charset))) == state.SessSendOK, nil
 	}
 
 	if match.Notify {
@@ -122,8 +123,8 @@ func (s *ICQLegacyService) deliverSignupNotice(ctx context.Context, match state.
 }
 
 // icqMessageToClient returns a message in the form in which the session of the
-// recipient receives messages from OSCAR.
-func icqMessageToClient(msg LegacyOfflineMessage) wire.SNACMessage {
+// recipient receives messages from OSCAR. The option names the code page.
+func icqMessageToClient(msg LegacyOfflineMessage, option wire.TLV) wire.SNACMessage {
 	return wire.SNACMessage{
 		Frame: wire.SNACFrame{FoodGroup: wire.ICBM, SubGroup: wire.ICBMChannelMsgToClient},
 		Body: wire.SNAC_0x04_0x07_ICBMChannelMsgToClient{
@@ -136,6 +137,7 @@ func icqMessageToClient(msg LegacyOfflineMessage) wire.SNACMessage {
 					Flags:       icqMessageFlags(msg.MsgType),
 					Message:     msg.Message,
 				}),
+				option,
 			}},
 		},
 	}

@@ -250,8 +250,8 @@ func (h *V4Handler) malformed(session *LegacySession, pkt *v4Packet) {
 }
 
 // text reads a string in the code page of the client.
-func (h *V4Handler) text(r *bodyReader) string {
-	return decodeLegacyText(h.charset, r.string())
+func (h *V4Handler) text(session *LegacySession, r *bodyReader) string {
+	return decodeLegacyText(session.textCharset(h.charset), r.string())
 }
 
 // handleBeforeLogin processes a request that needs no session. A repeated copy
@@ -562,10 +562,11 @@ func (h *V4Handler) peerAddress(uin uint32) v4PeerAddress {
 	if peer == nil {
 		return v4PeerAddress{mode: v4ServerOnlyMode, version: v4ServerOnlyPeerVersion}
 	}
+	endpoint := h.sessions.endpointOf(peer)
 	peer.mu.RLock()
 	defer peer.mu.RUnlock()
 	return v4PeerAddress{
-		ip: peer.Addr.IP, port: peer.TCPPort, localIP: peer.InternalIP, mode: peer.DCType,
+		ip: endpoint.ip, port: endpoint.port, localIP: endpoint.localIP, mode: endpoint.mode,
 		version: peer.DCVersion, subver: peer.DCSubversion,
 	}
 }
@@ -685,7 +686,7 @@ func (h *V4Handler) handleSearchUIN(session *LegacySession, pkt *v4Packet) error
 // handleSearchUser searches for users by name or email address (0x0424).
 func (h *V4Handler) handleSearchUser(session *LegacySession, pkt *v4Packet) error {
 	r := bodyReader{data: pkt.Data}
-	nick, first, last, email := h.text(&r), h.text(&r), h.text(&r), h.text(&r)
+	nick, first, last, email := h.text(session, &r), h.text(session, &r), h.text(session, &r), h.text(session, &r)
 	if r.failed {
 		h.malformed(session, pkt)
 		return h.sendSearchResults(session, pkt.RequestID, nil)
@@ -709,7 +710,7 @@ func (h *V4Handler) sendSearchResults(session *LegacySession, requestID uint16, 
 		uins, tooMany = uins[:v4MaxSearchResults], 1
 	}
 	for _, uin := range uins {
-		info := h.userProfile(session.UIN, uin, h.charset, v4ProfileLimits)
+		info := h.userProfile(session.UIN, uin, session.textCharset(h.charset), v4ProfileLimits)
 		if info == nil {
 			continue
 		}
@@ -753,7 +754,7 @@ func (h *V4Handler) requestedProfile(session *LegacySession, pkt *v4Packet) *Leg
 		h.malformed(session, pkt)
 		return nil
 	}
-	return h.userProfile(session.UIN, target, h.charset, v4ProfileLimits)
+	return h.userProfile(session.UIN, target, session.textCharset(h.charset), v4ProfileLimits)
 }
 
 // v4ExtInfoBody returns the body of the extended user info reply.
@@ -771,15 +772,15 @@ func v4ExtInfoBody(info *LegacyUserInfo) []byte {
 }
 
 // basicInfo reads the names and the email address of the user.
-func (h *V4Handler) basicInfo(r *bodyReader) LegacyUserInfo {
-	return LegacyUserInfo{Nickname: h.text(r), FirstName: h.text(r), LastName: h.text(r), Email: h.text(r)}
+func (h *V4Handler) basicInfo(session *LegacySession, r *bodyReader) LegacyUserInfo {
+	return LegacyUserInfo{Nickname: h.text(session, r), FirstName: h.text(session, r), LastName: h.text(session, r), Email: h.text(session, r)}
 }
 
 // handleRegisterBasic stores the basic info and the privacy settings of a new
 // user (0x04A6).
 func (h *V4Handler) handleRegisterBasic(session *LegacySession, pkt *v4Packet) error {
 	r := bodyReader{data: pkt.Data}
-	info := h.basicInfo(&r)
+	info := h.basicInfo(session, &r)
 	authRequired, webAware := r.uint8() == 0, r.uint8() != 0
 	err := errMalformedRequest
 	if !r.failed {
@@ -794,7 +795,7 @@ func (h *V4Handler) handleRegisterBasic(session *LegacySession, pkt *v4Packet) e
 // handleSetBasic stores changed basic info (0x050A).
 func (h *V4Handler) handleSetBasic(session *LegacySession, pkt *v4Packet) error {
 	r := bodyReader{data: pkt.Data}
-	info := h.basicInfo(&r)
+	info := h.basicInfo(session, &r)
 	err := errMalformedRequest
 	if !r.failed {
 		err = h.storeBasicInfo(session.UIN, info)
@@ -806,15 +807,15 @@ func (h *V4Handler) handleSetBasic(session *LegacySession, pkt *v4Packet) error 
 func (h *V4Handler) handleUpdateDetail(session *LegacySession, pkt *v4Packet) error {
 	r := bodyReader{data: pkt.Data}
 	info := LegacyUserInfo{
-		City:     h.text(&r),
+		City:     h.text(session, &r),
 		Country:  r.uint16(),
 		TimeZone: r.uint8(),
-		State:    h.text(&r),
+		State:    h.text(session, &r),
 		Age:      r.uint16(),
 		Gender:   r.uint8(),
-		Phone:    h.text(&r),
-		Homepage: h.text(&r),
-		About:    h.text(&r),
+		Phone:    h.text(session, &r),
+		Homepage: h.text(session, &r),
+		About:    h.text(session, &r),
 	}
 	zip := r.uint32()
 	info.ZIP = &zip
@@ -889,7 +890,7 @@ func (h *V4Handler) handleReverseConnect(session *LegacySession, pkt *v4Packet) 
 	}
 	peer := h.sessions.directPeer(target, ICQLegacyVersionV4)
 	if peer != nil && h.sessions.isVisibleTo(peer, session.UIN) {
-		err := h.dispatcher.SendPeerRequest(peer, request)
+		err := h.dispatcher.SendPeerRequest(peer, h.sessions.relayedRequest(peer, request))
 		if err == nil {
 			return nil
 		}
@@ -955,7 +956,7 @@ func (h *V4Handler) handleCatalogReq(session *LegacySession, pkt *v4Packet) erro
 	if pkt.Command == ICQLegacyCmdGetChatGroups {
 		r.uint16() // kind of the list
 	}
-	body := h.nextCatalogPacket(pkt.Command, r.uint32(), v4CatalogClient, h.charset)
+	body := h.nextCatalogPacket(pkt.Command, r.uint32(), v4CatalogClient, session.textCharset(h.charset))
 	if r.failed || body == nil {
 		return nil
 	}
@@ -987,5 +988,5 @@ func (h *V4Handler) handleAnnouncementsReq(session *LegacySession, pkt *v4Packet
 	if len(records) == 0 {
 		return nil
 	}
-	return h.send(session, ICQLegacySrvAnnouncement, announcementBody98a(records[0], h.charset))
+	return h.send(session, ICQLegacySrvAnnouncement, announcementBody98a(records[0], session.textCharset(h.charset)))
 }

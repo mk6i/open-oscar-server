@@ -238,7 +238,7 @@ func TestGroupwareHandler_Search(t *testing.T) {
 	})
 	t.Run("and binds tighter than or", func(t *testing.T) {
 		e := newV3Env(t, true)
-		got, err := e.gw.parseCriteria(v3Bytes(t, "ff 01 00 00 02 00 61 00"+"01 02 00 04 02 00 62 00"+"00 0e 00 02 7c 01"))
+		got, err := e.gw.parseCriteria(&LegacySession{}, v3Bytes(t, "ff 01 00 00 02 00 61 00"+"01 02 00 04 02 00 62 00"+"00 0e 00 02 7c 01"))
 		require.NoError(t, err)
 		assert.Equal(t, [][]state.ICQDirectoryCriterion{
 			{{Field: state.ICQDirectoryNickname, Match: state.ICQDirectoryContains, Value: "a"},

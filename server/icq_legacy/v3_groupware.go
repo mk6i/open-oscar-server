@@ -269,14 +269,14 @@ func (h *GroupwareHandler) malformed(session *LegacySession, pkt *v3Packet) {
 }
 
 // text reads a string in the code page of the client.
-func (h *GroupwareHandler) text(r *bodyReader) string {
-	return decodeLegacyText(h.charset, r.string())
+func (h *GroupwareHandler) text(session *LegacySession, r *bodyReader) string {
+	return decodeLegacyText(session.textCharset(h.charset), r.string())
 }
 
 // field returns a profile value in the code page of the client, cut to maxLen
 // bytes.
-func (h *GroupwareHandler) field(value string, maxLen int) string {
-	return cutText(encodeLegacyText(h.charset, value), maxLen)
+func (h *GroupwareHandler) field(session *LegacySession, value string, maxLen int) string {
+	return cutText(encodeLegacyText(session.textCharset(h.charset), value), maxLen)
 }
 
 // handleBeforeLogin acknowledges and processes a request that needs no session.
@@ -719,7 +719,7 @@ func (h *GroupwareHandler) handleDepartmentsReq(session *LegacySession, pkt *v3P
 // handleSearch searches the directory (0x05C8).
 func (h *GroupwareHandler) handleSearch(session *LegacySession, pkt *v3Packet) error {
 	var uins []uint32
-	criteria, err := h.parseCriteria(pkt.Data)
+	criteria, err := h.parseCriteria(session, pkt.Data)
 	if err == nil {
 		uins, err = h.service.SearchDirectory(context.Background(), criteria, groupwareMaxSearchResults+1)
 	}
@@ -732,7 +732,7 @@ func (h *GroupwareHandler) handleSearch(session *LegacySession, pkt *v3Packet) e
 		uins, more = uins[:groupwareMaxSearchResults], 1
 	}
 	for _, uin := range uins {
-		info := h.userProfile(session.UIN, uin, h.charset, groupwareProfileLimits)
+		info := h.userProfile(session.UIN, uin, session.textCharset(h.charset), groupwareProfileLimits)
 		if info == nil {
 			continue
 		}
@@ -748,7 +748,7 @@ func (h *GroupwareHandler) handleSearch(session *LegacySession, pkt *v3Packet) e
 func (h *GroupwareHandler) handleInfoReq(session *LegacySession, pkt *v3Packet) error {
 	r := bodyReader{data: pkt.Data}
 	target := r.uint32()
-	info := h.userProfile(session.UIN, target, h.charset, groupwareProfileLimits)
+	info := h.userProfile(session.UIN, target, session.textCharset(h.charset), groupwareProfileLimits)
 	if r.failed || info == nil {
 		return h.reply(session, pkt.RequestID, ICQLegacySrvInvalidUIN, nil)
 	}
@@ -760,7 +760,7 @@ func (h *GroupwareHandler) handleInfoReq(session *LegacySession, pkt *v3Packet) 
 func (h *GroupwareHandler) handleFullInfoReq(session *LegacySession, pkt *v3Packet) error {
 	r := bodyReader{data: pkt.Data}
 	target := r.uint32()
-	info := h.userProfile(session.UIN, target, h.charset, groupwareProfileLimits)
+	info := h.userProfile(session.UIN, target, session.textCharset(h.charset), groupwareProfileLimits)
 	user, err := h.service.GetFullUserInfo(context.Background(), session.UIN, target)
 	if r.failed || info == nil || err != nil || user == nil {
 		return h.reply(session, pkt.RequestID, ICQLegacySrvUserInfoNone, nil)
@@ -770,10 +770,10 @@ func (h *GroupwareHandler) handleFullInfoReq(session *LegacySession, pkt *v3Pack
 		body    []byte
 	}{
 		{ICQLegacySrvUserInfoBasic, v3NamesBody(nil, info)},
-		{ICQLegacySrvUserInfoHome, h.homeBody(info, user.ICQInfo)},
+		{ICQLegacySrvUserInfoHome, h.homeBody(session, info, user.ICQInfo)},
 		{ICQLegacySrvUserInfoHWeb, appendString(nil, info.Homepage)},
-		{ICQLegacySrvUserInfoWork, h.workBody(user.ICQInfo.Work)},
-		{ICQLegacySrvUserInfoWWeb, appendString(nil, h.field(user.ICQInfo.Work.WebPage, 100))},
+		{ICQLegacySrvUserInfoWork, h.workBody(session, user.ICQInfo.Work)},
+		{ICQLegacySrvUserInfoWWeb, appendString(nil, h.field(session, user.ICQInfo.Work.WebPage, 100))},
 	} {
 		if err := h.reply(session, pkt.RequestID, part.command, part.body); err != nil {
 			return err
@@ -783,15 +783,15 @@ func (h *GroupwareHandler) handleFullInfoReq(session *LegacySession, pkt *v3Pack
 }
 
 // homeBody returns the home details of a user.
-func (h *GroupwareHandler) homeBody(info *LegacyUserInfo, details state.ICQInfo) []byte {
+func (h *GroupwareHandler) homeBody(session *LegacySession, info *LegacyUserInfo, details state.ICQInfo) []byte {
 	basic, more := details.Basic, details.More
-	body := appendString(nil, h.field(basic.Address, 60))
+	body := appendString(nil, h.field(session, basic.Address, 60))
 	body = appendString(body, info.City)
 	body = appendString(body, info.State)
 	body = binary.LittleEndian.AppendUint16(body, info.Country)
 	body = appendString(body, info.Phone)
-	body = appendString(body, h.field(basic.Fax, 20))
-	body = appendString(body, h.field(basic.CellPhone, 20))
+	body = appendString(body, h.field(session, basic.Fax, 20))
+	body = appendString(body, h.field(session, basic.CellPhone, 20))
 	body = binary.LittleEndian.AppendUint32(body, *info.ZIP)
 	body = append(body, info.Gender)
 	body = binary.LittleEndian.AppendUint16(body, info.Age)
@@ -809,20 +809,20 @@ func (h *GroupwareHandler) homeBody(info *LegacyUserInfo, details state.ICQInfo)
 }
 
 // workBody returns the work details of a user.
-func (h *GroupwareHandler) workBody(work state.ICQWorkInfo) []byte {
+func (h *GroupwareHandler) workBody(session *LegacySession, work state.ICQWorkInfo) []byte {
 	country := work.CountryCode
 	if country == 0 {
 		country = profileNotEntered
 	}
-	body := appendString(nil, h.field(work.Address, 60))
-	body = appendString(body, h.field(work.City, 50))
-	body = appendString(body, h.field(work.State, 3))
+	body := appendString(nil, h.field(session, work.Address, 60))
+	body = appendString(body, h.field(session, work.City, 50))
+	body = appendString(body, h.field(session, work.State, 3))
 	body = binary.LittleEndian.AppendUint16(body, country)
-	body = appendString(body, h.field(work.Company, 40))
-	body = appendString(body, h.field(work.Position, 40))
+	body = appendString(body, h.field(session, work.Company, 40))
+	body = appendString(body, h.field(session, work.Position, 40))
 	body = binary.LittleEndian.AppendUint32(body, 0) // department
-	body = appendString(body, h.field(work.Phone, 20))
-	body = appendString(body, h.field(work.Fax, 20))
+	body = appendString(body, h.field(session, work.Phone, 20))
+	body = appendString(body, h.field(session, work.Fax, 20))
 	body = appendString(body, "") // pager
 	return binary.LittleEndian.AppendUint32(body, zipNumber(work.ZIPCode))
 }
@@ -847,7 +847,7 @@ func (h *GroupwareHandler) storeDetails(
 // handleSetBasic stores changed basic info (0x050A).
 func (h *GroupwareHandler) handleSetBasic(session *LegacySession, pkt *v3Packet) error {
 	r := bodyReader{data: pkt.Data}
-	info := LegacyUserInfo{Nickname: h.text(&r), FirstName: h.text(&r), LastName: h.text(&r), Email: h.text(&r)}
+	info := LegacyUserInfo{Nickname: h.text(session, &r), FirstName: h.text(session, &r), LastName: h.text(session, &r), Email: h.text(session, &r)}
 	err := errMalformedRequest
 	if !r.failed {
 		err = h.storeBasicInfo(session.UIN, info)
@@ -858,9 +858,9 @@ func (h *GroupwareHandler) handleSetBasic(session *LegacySession, pkt *v3Packet)
 // handleSetHome stores the home details of the user (0x0582).
 func (h *GroupwareHandler) handleSetHome(session *LegacySession, pkt *v3Packet) error {
 	r := bodyReader{data: pkt.Data}
-	address, city, homeState := h.text(&r), h.text(&r), h.text(&r)
+	address, city, homeState := h.text(session, &r), h.text(session, &r), h.text(session, &r)
 	country := r.uint16()
-	phone, fax, cell := h.text(&r), h.text(&r), h.text(&r)
+	phone, fax, cell := h.text(session, &r), h.text(session, &r), h.text(session, &r)
 	zip, gender, age := r.uint32(), r.uint8(), r.uint16()
 	day, month, year := r.uint8(), r.uint8(), r.uint16()
 
@@ -879,8 +879,8 @@ func (h *GroupwareHandler) handleSetHome(session *LegacySession, pkt *v3Packet) 
 			}
 			setGroupwareBirthday(&more, day, month, year, age)
 			return errors.Join(
-				h.service.UpdateBasicInfo(ctx, session.UIN, basic),
 				h.service.UpdateMoreInfo(ctx, session.UIN, more),
+				h.service.UpdateBasicInfo(ctx, session.UIN, basic),
 			)
 		})
 }
@@ -914,11 +914,11 @@ func setGroupwareBirthday(more *state.ICQMoreInfo, day, month uint8, year, age u
 // department list and no field for a pager number.
 func (h *GroupwareHandler) handleSetWork(session *LegacySession, pkt *v3Packet) error {
 	r := bodyReader{data: pkt.Data}
-	address, city, workState := h.text(&r), h.text(&r), h.text(&r)
+	address, city, workState := h.text(session, &r), h.text(session, &r), h.text(session, &r)
 	country := r.uint16()
-	company, title := h.text(&r), h.text(&r)
+	company, title := h.text(session, &r), h.text(session, &r)
 	r.uint32() // department
-	phone, fax := h.text(&r), h.text(&r)
+	phone, fax := h.text(session, &r), h.text(session, &r)
 	r.string() // pager
 	zip := r.uint32()
 
@@ -939,7 +939,7 @@ func (h *GroupwareHandler) handleSetWork(session *LegacySession, pkt *v3Packet) 
 // handleSetHomeWeb stores the home web page of the user (0x058C).
 func (h *GroupwareHandler) handleSetHomeWeb(session *LegacySession, pkt *v3Packet) error {
 	r := bodyReader{data: pkt.Data}
-	page := h.text(&r)
+	page := h.text(session, &r)
 	return h.storeDetails(session, pkt, &r, ICQLegacySrvHomeWebSet, ICQLegacySrvHomeWebFail,
 		func(ctx context.Context, info state.ICQInfo) error {
 			info.More.HomePageAddr = page
@@ -950,7 +950,7 @@ func (h *GroupwareHandler) handleSetHomeWeb(session *LegacySession, pkt *v3Packe
 // handleSetWorkWeb stores the work web page of the user (0x05BE).
 func (h *GroupwareHandler) handleSetWorkWeb(session *LegacySession, pkt *v3Packet) error {
 	r := bodyReader{data: pkt.Data}
-	page := h.text(&r)
+	page := h.text(session, &r)
 	return h.storeDetails(session, pkt, &r, ICQLegacySrvWorkWebSet, ICQLegacySrvWorkWebFail,
 		func(ctx context.Context, info state.ICQInfo) error {
 			info.Work.WebPage = page
@@ -962,7 +962,7 @@ func (h *GroupwareHandler) handleSetWorkWeb(session *LegacySession, pkt *v3Packe
 // clients show as the text about the user.
 func (h *GroupwareHandler) handleSetBoard(session *LegacySession, pkt *v3Packet) error {
 	r := bodyReader{data: pkt.Data}
-	text := h.text(&r)
+	text := h.text(session, &r)
 	err := errMalformedRequest
 	if !r.failed {
 		err = h.service.SetNotes(context.Background(), session.UIN, text)
@@ -975,7 +975,7 @@ func (h *GroupwareHandler) handleSetBoard(session *LegacySession, pkt *v3Packet)
 func (h *GroupwareHandler) handleGetBoard(session *LegacySession, pkt *v3Packet) error {
 	r := bodyReader{data: pkt.Data}
 	target := r.uint32()
-	info := h.userProfile(session.UIN, target, h.charset, groupwareProfileLimits)
+	info := h.userProfile(session.UIN, target, session.textCharset(h.charset), groupwareProfileLimits)
 	if r.failed || info == nil {
 		return h.reply(session, pkt.RequestID, ICQLegacySrvBoardNone, nil)
 	}
@@ -1080,7 +1080,7 @@ var groupwareSearchFields = map[uint16]state.ICQDirectoryField{
 // parseCriteria reads the criteria of a directory search. "And" binds tighter
 // than "or", so the result is a list of alternatives, each of them a list of
 // criteria that must all hold.
-func (h *GroupwareHandler) parseCriteria(data []byte) ([][]state.ICQDirectoryCriterion, error) {
+func (h *GroupwareHandler) parseCriteria(session *LegacySession, data []byte) ([][]state.ICQDirectoryCriterion, error) {
 	const and = 1
 	var alternatives [][]state.ICQDirectoryCriterion
 	r := bodyReader{data: data}
@@ -1095,7 +1095,7 @@ func (h *GroupwareHandler) parseCriteria(data []byte) ([][]state.ICQDirectoryCri
 		case 8, 11, 14:
 			criterion.Value = strconv.Itoa(int(r.uint16()))
 		default:
-			criterion.Value = h.text(&r)
+			criterion.Value = h.text(session, &r)
 		}
 		if r.failed {
 			return nil, errMalformedRequest
@@ -1117,7 +1117,7 @@ const authErrorSuspended = wire.LoginErrSuspendedAccount
 // The client asks again after each record.
 func (h *GroupwareHandler) handleCatalogReq(session *LegacySession, pkt *v3Packet) error {
 	r := bodyReader{data: pkt.Data}
-	body := h.nextCatalogPacket(pkt.Command, r.uint32(), groupwareCatalogClient, h.charset)
+	body := h.nextCatalogPacket(pkt.Command, r.uint32(), groupwareCatalogClient, session.textCharset(h.charset))
 	if r.failed || body == nil {
 		return nil
 	}
@@ -1139,7 +1139,7 @@ func (h *GroupwareHandler) handleAnnouncementsReq(session *LegacySession, pkt *v
 		return nil
 	}
 	for _, record := range h.announcementsAfter(last) {
-		if err := h.send(session, ICQLegacySrvAnnouncement, announcementBody(record, h.charset)); err != nil {
+		if err := h.send(session, ICQLegacySrvAnnouncement, announcementBody(record, session.textCharset(h.charset))); err != nil {
 			return err
 		}
 	}

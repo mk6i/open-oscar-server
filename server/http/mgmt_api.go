@@ -1484,7 +1484,8 @@ func getICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 	}
 
 	out := icqProfileHandle{
-		UIN: user.IdentScreenName.UIN(),
+		UIN:     user.IdentScreenName.UIN(),
+		Charset: &user.ICQInfo.Charset,
 		BasicInfo: icqBasicInfoHandle{
 			Nickname:          user.ICQInfo.Basic.Nickname,
 			FirstName:         user.ICQInfo.Basic.FirstName,
@@ -1681,6 +1682,19 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 		logger.Warn("ICQ profile invalid birth day", "screenname", screenName, "birth_day", input.MoreInfo.BirthDay)
 	}
 
+	charset := user.ICQInfo.Charset
+	if input.Charset != nil {
+		charset = ""
+		if *input.Charset != "" {
+			encoding, ok := config.LegacyCharset(*input.Charset)
+			if !ok {
+				validationErrors = append(validationErrors, "charset must be empty or a value of ICBM_LEGACY_CHARSET")
+			} else {
+				charset = config.LegacyCharsetName(encoding)
+			}
+		}
+	}
+
 	if len(validationErrors) > 0 {
 		errorMsg(w, strings.Join(validationErrors, "; "), http.StatusBadRequest)
 		return
@@ -1808,6 +1822,7 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 	merged.ICQInfo.Basic.OriginallyFromCity = input.BasicInfo.OriginCity
 	merged.ICQInfo.Basic.OriginallyFromState = input.BasicInfo.OriginState
 	merged.ICQInfo.Basic.OriginallyFromCountryCode = input.BasicInfo.OriginCountryCode
+	merged.ICQInfo.Charset = charset
 	if err := mgr.SetICQInfo(r.Context(), sn, merged.ICQInfo); err != nil {
 		logger.Error("error setting ICQ info (origin fields)", "err", err.Error())
 		http.Error(w, "internal server error", http.StatusInternalServerError)

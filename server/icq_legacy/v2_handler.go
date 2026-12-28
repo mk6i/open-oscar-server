@@ -184,8 +184,8 @@ func (h *V2Handler) bounce(session *LegacySession, pkt *v2Packet) error {
 }
 
 // text reads a string in the code page of the client.
-func (h *V2Handler) text(r *bodyReader) string {
-	return decodeLegacyText(h.charset, r.string())
+func (h *V2Handler) text(session *LegacySession, r *bodyReader) string {
+	return decodeLegacyText(session.textCharset(h.charset), r.string())
 }
 
 // handleBeforeLogin processes a request that needs no session. A repeated copy
@@ -429,10 +429,11 @@ func (h *V2Handler) peerAddress(uin uint32) v2PeerAddress {
 	if peer == nil {
 		return v2PeerAddress{mode: v2UnreachableMode, version: 2}
 	}
+	endpoint := h.sessions.endpointOf(peer)
 	peer.mu.RLock()
 	defer peer.mu.RUnlock()
 	return v2PeerAddress{
-		ip: peer.Addr.IP, port: peer.TCPPort, localIP: peer.InternalIP, mode: peer.DCType,
+		ip: endpoint.ip, port: endpoint.port, localIP: endpoint.localIP, mode: endpoint.mode,
 		version: peer.DCVersion, subver: peer.DCSubversion,
 	}
 }
@@ -537,7 +538,7 @@ func (h *V2Handler) handleSearchUIN(session *LegacySession, pkt *v2Packet) error
 func (h *V2Handler) handleSearchUser(session *LegacySession, pkt *v2Packet) error {
 	r := bodyReader{data: pkt.Data}
 	requestID := r.uint16()
-	nick, first, last, email := h.text(&r), h.text(&r), h.text(&r), h.text(&r)
+	nick, first, last, email := h.text(session, &r), h.text(session, &r), h.text(session, &r), h.text(session, &r)
 	if r.failed {
 		return h.bounce(session, pkt)
 	}
@@ -560,7 +561,7 @@ func (h *V2Handler) sendSearchResults(session *LegacySession, requestID uint16, 
 		uins, tooMany = uins[:v2MaxSearchResults], 1
 	}
 	for _, uin := range uins {
-		info := h.userProfile(session.UIN, uin, h.charset, v2ProfileLimits)
+		info := h.userProfile(session.UIN, uin, session.textCharset(h.charset), v2ProfileLimits)
 		if info == nil {
 			continue
 		}
@@ -578,7 +579,7 @@ func (h *V2Handler) handleInfoReq(session *LegacySession, pkt *v2Packet) error {
 	if r.failed {
 		return h.bounce(session, pkt)
 	}
-	info := h.userProfile(session.UIN, target, h.charset, v2ProfileLimits)
+	info := h.userProfile(session.UIN, target, session.textCharset(h.charset), v2ProfileLimits)
 	if info == nil {
 		return h.send(session, ICQLegacySrvInvalidUIN, v2ReplyBody(requestID))
 	}
@@ -592,7 +593,7 @@ func (h *V2Handler) handleExtInfoReq(session *LegacySession, pkt *v2Packet) erro
 	if r.failed {
 		return h.bounce(session, pkt)
 	}
-	info := h.userProfile(session.UIN, target, h.charset, v2ProfileLimits)
+	info := h.userProfile(session.UIN, target, session.textCharset(h.charset), v2ProfileLimits)
 	if info == nil {
 		return h.send(session, ICQLegacySrvNoExtInfo, v2ReplyBody(requestID))
 	}
@@ -600,8 +601,8 @@ func (h *V2Handler) handleExtInfoReq(session *LegacySession, pkt *v2Packet) erro
 }
 
 // basicInfo reads the names and the email address of the user.
-func (h *V2Handler) basicInfo(r *bodyReader) LegacyUserInfo {
-	return LegacyUserInfo{Nickname: h.text(r), FirstName: h.text(r), LastName: h.text(r), Email: h.text(r)}
+func (h *V2Handler) basicInfo(session *LegacySession, r *bodyReader) LegacyUserInfo {
+	return LegacyUserInfo{Nickname: h.text(session, r), FirstName: h.text(session, r), LastName: h.text(session, r), Email: h.text(session, r)}
 }
 
 // reply answers a request with one of two commands and logs the error of a
@@ -618,7 +619,7 @@ func (h *V2Handler) reply(session *LegacySession, requestID uint16, err error, d
 // user (0x04A6).
 func (h *V2Handler) handleRegisterBasic(session *LegacySession, pkt *v2Packet) error {
 	r := bodyReader{data: pkt.Data}
-	requestID, info := r.uint16(), h.basicInfo(&r)
+	requestID, info := r.uint16(), h.basicInfo(session, &r)
 	authRequired := r.uint8() == 0
 	if r.failed {
 		return h.bounce(session, pkt)
@@ -633,7 +634,7 @@ func (h *V2Handler) handleRegisterBasic(session *LegacySession, pkt *v2Packet) e
 // handleSetBasic stores changed basic info (0x050A).
 func (h *V2Handler) handleSetBasic(session *LegacySession, pkt *v2Packet) error {
 	r := bodyReader{data: pkt.Data}
-	requestID, info := r.uint16(), h.basicInfo(&r)
+	requestID, info := r.uint16(), h.basicInfo(session, &r)
 	if r.failed {
 		return h.bounce(session, pkt)
 	}
@@ -647,15 +648,15 @@ func (h *V2Handler) handleUpdateDetail(session *LegacySession, pkt *v2Packet) er
 	r := bodyReader{data: pkt.Data}
 	requestID := r.uint16()
 	info := LegacyUserInfo{
-		City:     h.text(&r),
+		City:     h.text(session, &r),
 		Country:  r.uint16(),
 		TimeZone: r.uint8(),
-		State:    h.text(&r),
+		State:    h.text(session, &r),
 		Age:      r.uint16(),
 		Gender:   r.uint8(),
-		Phone:    h.text(&r),
-		Homepage: h.text(&r),
-		About:    h.text(&r),
+		Phone:    h.text(session, &r),
+		Homepage: h.text(session, &r),
+		About:    h.text(session, &r),
 	}
 	if r.failed {
 		return h.bounce(session, pkt)
@@ -740,7 +741,7 @@ func (h *V2Handler) handleReverseConnect(session *LegacySession, pkt *v2Packet) 
 	}
 	peer := h.sessions.directPeer(target, ICQLegacyVersionV2)
 	if peer != nil && h.sessions.isVisibleTo(peer, session.UIN) {
-		err := h.dispatcher.SendPeerRequest(peer, request)
+		err := h.dispatcher.SendPeerRequest(peer, h.sessions.relayedRequest(peer, request))
 		if err == nil {
 			return nil
 		}
@@ -783,7 +784,7 @@ func (h *V2Handler) handleCatalogReq(session *LegacySession, pkt *v2Packet) erro
 		return nil
 	}
 	r := bodyReader{data: pkt.Data}
-	body := h.nextCatalogPacket(pkt.Command, r.uint32(), v2CatalogClient, h.charset)
+	body := h.nextCatalogPacket(pkt.Command, r.uint32(), v2CatalogClient, session.textCharset(h.charset))
 	if r.failed || body == nil {
 		return nil
 	}
@@ -812,7 +813,7 @@ func (h *V2Handler) handleAnnouncementsReq(session *LegacySession, pkt *v2Packet
 		return nil
 	}
 	for _, record := range h.announcementsAfter(last) {
-		if err := h.send(session, ICQLegacySrvAnnouncement, announcementBody(record, h.charset)); err != nil {
+		if err := h.send(session, ICQLegacySrvAnnouncement, announcementBody(record, session.textCharset(h.charset))); err != nil {
 			return err
 		}
 	}

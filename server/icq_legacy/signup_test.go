@@ -183,8 +183,11 @@ func TestICQLegacyService_SignupNotices_errors(t *testing.T) {
 	finder.EXPECT().FindByUIN(mock.Anything, uint32(2)).Return(state.User{}, nil)
 	messages := newMockOfflineMessageManager(t)
 	messages.EXPECT().SaveMessage(mock.Anything, mock.Anything).Return(0, errStore)
+	users := newMockUserManager(t)
+	users.EXPECT().User(mock.Anything, mock.Anything).Return(nil, state.ErrNoUser)
 	svc := &ICQLegacyService{
 		signupWatchStore: store, relationshipFetcher: relationships, userFinder: finder, offlineMessageManager: messages,
+		userManager:          users,
 		legacySessionManager: &LegacySessionManager{}, charset: charmap.Windows1251, logger: slog.Default(), timeNow: time.Now,
 	}
 	svc.deliverSignupNotices(context.Background(), 1, true)

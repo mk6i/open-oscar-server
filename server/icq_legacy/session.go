@@ -1,11 +1,15 @@
 package icq_legacy
 
 import (
+	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
+
+	"golang.org/x/text/encoding"
 
 	"github.com/mk6i/open-oscar-server/config"
 	"github.com/mk6i/open-oscar-server/state"
@@ -20,10 +24,13 @@ type LegacySessionManager struct {
 	onSessionExpired func(session *LegacySession) // Called for expired or displaced sessions
 	onUndelivered    func(messages []LegacyOfflineMessage)
 	onKicked         func(session *LegacySession)
+	userCharset      func(uin uint32) encoding.Encoding
 	displaced        map[clientID]*displacement
 	config           config.ICQLegacyConfig
 	logger           *slog.Logger
 	mu               sync.RWMutex
+
+	relay *PeerRelay // carries the connections between clients, nil when they connect directly
 }
 
 // clientID identifies a running client program by its user and by the local
@@ -92,6 +99,21 @@ func (m *LegacySessionManager) SetOnKicked(fn func(session *LegacySession)) {
 	m.onKicked = fn
 }
 
+// SetUserCharset sets the function that returns the code page of a user's
+// client, or nil for the server default.
+func (m *LegacySessionManager) SetUserCharset(fn func(uin uint32) encoding.Encoding) {
+	m.userCharset = fn
+}
+
+// charsetOfUser returns the code page of a user's client, or nil for the server
+// default.
+func (m *LegacySessionManager) charsetOfUser(uin uint32) encoding.Encoding {
+	if m.userCharset == nil {
+		return nil
+	}
+	return m.userCharset(uin)
+}
+
 // CreateSession creates a new legacy session backed by an OSCAR session instance.
 func (m *LegacySessionManager) CreateSession(uin uint32, addr *net.UDPAddr, version uint16, instance *state.SessionInstance) (*LegacySession, error) {
 	return m.createSession(uin, addr, version, instance, func(*LegacySession) {})
@@ -106,6 +128,7 @@ func (m *LegacySessionManager) createSession(
 		return nil, fmt.Errorf("missing OSCAR session instance for UIN %d", uin)
 	}
 
+	charset := m.charsetOfUser(uin)
 	m.mu.Lock()
 	// Check if session already exists
 	if existing, ok := m.sessions[uin]; ok {
@@ -114,6 +137,7 @@ func (m *LegacySessionManager) createSession(
 	}
 
 	session := newLegacySession(uin, addr, version, instance)
+	session.setCharset(charset)
 	prepare(session)
 	m.activateSessionLocked(session)
 
@@ -134,12 +158,14 @@ func (m *LegacySessionManager) createSession(
 
 // CreatePendingSession creates a legacy session before the OSCAR session exists.
 func (m *LegacySessionManager) CreatePendingSession(uin uint32, addr *net.UDPAddr, version uint16) (*LegacySession, error) {
+	charset := m.charsetOfUser(uin)
 	m.mu.Lock()
 	if existing, ok := m.sessions[uin]; ok {
 		m.removeSessionLocked(existing)
 	}
 
 	session := newLegacySession(uin, addr, version, nil)
+	session.charset = charset
 	m.sessions[uin] = session
 	displaced := m.claimAddrLocked(session)
 	m.mu.Unlock()
@@ -176,6 +202,7 @@ func (m *LegacySessionManager) AttachOSCARSession(uin uint32, addr *net.UDPAddr,
 	session.Addr = addr
 	displaced := m.claimAddrLocked(session)
 	session.Instance = instance
+	session.setCharset(session.textCharset(nil))
 	m.activateSessionLocked(session)
 	m.mu.Unlock()
 
@@ -289,8 +316,16 @@ func (m *LegacySessionManager) groupwarePeer(uin uint32) *LegacySession {
 // whose version may connect to the given version.
 func (m *LegacySessionManager) reachablePeer(uin uint32, version uint16) *LegacySession {
 	peer := m.GetSession(uin)
-	if peer == nil || peer.Addr == nil || !m.config.DirectConnectionEnabled(int(version)) ||
-		!m.config.DirectConnectionEnabled(int(peer.Version)) {
+	if peer == nil || peer.Addr == nil {
+		return nil
+	}
+	if m.relay != nil && !peer.Groupware {
+		if user, _, ok := m.relay.user(uin); !ok || m.relay.open(peerPortMain, uin, 0, user.port) == 0 {
+			return nil
+		}
+		return peer
+	}
+	if !m.config.DirectConnectionEnabled(int(version)) || !m.config.DirectConnectionEnabled(int(peer.Version)) {
 		return nil
 	}
 	peer.mu.RLock()
@@ -299,6 +334,74 @@ func (m *LegacySessionManager) reachablePeer(uin uint32, version uint16) *Legacy
 		return nil
 	}
 	return peer
+}
+
+// SetPeerRelay sets the relay that carries the connections between clients.
+func (m *LegacySessionManager) SetPeerRelay(relay *PeerRelay) {
+	m.relay = relay
+}
+
+// peerEndpoint is the address at which other clients reach a user.
+type peerEndpoint struct {
+	ip      net.IP
+	port    uint32
+	localIP uint32
+	mode    uint8
+}
+
+// endpointOf returns the address of a client, or that of the relay when there is
+// one.
+func (m *LegacySessionManager) endpointOf(peer *LegacySession) peerEndpoint {
+	peer.mu.RLock()
+	endpoint := peerEndpoint{ip: peer.Addr.IP, port: peer.TCPPort, localIP: peer.InternalIP, mode: peer.DCType}
+	peer.mu.RUnlock()
+	if m.relay == nil || peer.Groupware {
+		return endpoint
+	}
+	ip := m.relay.address.As4()
+	return peerEndpoint{
+		ip: ip[:], localIP: binary.LittleEndian.Uint32(ip[:]), mode: peerDirectMode,
+		port: uint32(m.relay.open(peerPortMain, peer.UIN, 0, uint16(endpoint.port))),
+	}
+}
+
+// relayedRequest returns the request of a client to be connected to by another
+// one, with the ports of the relay when there is one.
+func (m *LegacySessionManager) relayedRequest(target *LegacySession, request PeerRequest) PeerRequest {
+	from := m.GetSession(request.FromUIN)
+	if m.relay == nil || from == nil || from.Groupware || from.Addr == nil {
+		return request
+	}
+	endpoint := m.endpointOf(from)
+	request.IP, request.Mode = endpoint.localIP, endpoint.mode
+	from.mu.RLock()
+	// Version 7 names the main connection by its port, older versions by 0.
+	named := request.Version >= 7 && request.OwnPort == from.TCPPort
+	from.mu.RUnlock()
+	if request.OwnPort == 0 || named {
+		request.Port = endpoint.port
+		if named {
+			target.mu.RLock()
+			request.TargetPort = target.TCPPort
+			target.mu.RUnlock()
+		}
+		m.relay.invite(target.UIN, request.FromUIN)
+		return request
+	}
+	request.Port, request.TargetPort = m.relay.sessionRequest(target.UIN, request)
+	return request
+}
+
+// hasSessionAt reports whether a user has logged in from an address.
+func (m *LegacySessionManager) hasSessionAt(address netip.Addr) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, session := range m.sessions {
+		if known, ok := sessionAddress(session); ok && known == address {
+			return true
+		}
+	}
+	return false
 }
 
 // GetSessionByAddr retrieves a session by UDP address

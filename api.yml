@@ -231,6 +231,352 @@ paths:
         '404':
           description: User not found, or user has no buddy icon
 
+  /user/{screenname}/icq:
+    get:
+      summary: Get the ICQ profile of a user
+      description: Retrieve the ICQ profile of a user.
+      parameters:
+        - in: path
+          name: screenname
+          schema:
+            type: string
+          description: User's ICQ UIN.
+          required: true
+      responses:
+        '200':
+          description: The ICQ profile
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  uin:
+                    type: integer
+                  basic_info:
+                    type: object
+                    properties:
+                      nickname:
+                        type: string
+                      first_name:
+                        type: string
+                      last_name:
+                        type: string
+                      email:
+                        type: string
+                      city:
+                        type: string
+                      state:
+                        type: string
+                      phone:
+                        type: string
+                      fax:
+                        type: string
+                      address:
+                        type: string
+                      cell_phone:
+                        type: string
+                      zip:
+                        type: string
+                      country_code:
+                        type: integer
+                      gmt_offset:
+                        type: integer
+                      publish_email:
+                        type: boolean
+                      origin_city:
+                        type: string
+                      origin_state:
+                        type: string
+                      origin_country_code:
+                        type: integer
+                  more_info:
+                    type: object
+                    properties:
+                      gender:
+                        type: integer
+                      homepage:
+                        type: string
+                      birth_year:
+                        type: integer
+                      birth_month:
+                        type: integer
+                      birth_day:
+                        type: integer
+                      lang1:
+                        type: integer
+                      lang2:
+                        type: integer
+                      lang3:
+                        type: integer
+                  work_info:
+                    type: object
+                    properties:
+                      company:
+                        type: string
+                      department:
+                        type: string
+                      position:
+                        type: string
+                      occupation_code:
+                        type: integer
+                      address:
+                        type: string
+                      city:
+                        type: string
+                      state:
+                        type: string
+                      zip:
+                        type: string
+                      country_code:
+                        type: integer
+                      phone:
+                        type: string
+                      fax:
+                        type: string
+                      web_page:
+                        type: string
+                  notes:
+                    type: string
+                  interests:
+                    type: object
+                    properties:
+                      code1:
+                        type: integer
+                      keyword1:
+                        type: string
+                      code2:
+                        type: integer
+                      keyword2:
+                        type: string
+                      code3:
+                        type: integer
+                      keyword3:
+                        type: string
+                      code4:
+                        type: integer
+                      keyword4:
+                        type: string
+                  affiliations:
+                    type: object
+                    properties:
+                      past_code1:
+                        type: integer
+                      past_keyword1:
+                        type: string
+                      past_code2:
+                        type: integer
+                      past_keyword2:
+                        type: string
+                      past_code3:
+                        type: integer
+                      past_keyword3:
+                        type: string
+                      current_code1:
+                        type: integer
+                      current_keyword1:
+                        type: string
+                      current_code2:
+                        type: integer
+                      current_keyword2:
+                        type: string
+                      current_code3:
+                        type: integer
+                      current_keyword3:
+                        type: string
+                  permissions:
+                    type: object
+                    properties:
+                      auth_required:
+                        type: boolean
+                      web_aware:
+                        type: boolean
+                      allow_spam:
+                        type: boolean
+                  charset:
+                    type: string
+                    description: |
+                      Windows code page of a client before ICQ 2002, one of the values of
+                      ICBM_LEGACY_CHARSET. Empty means that the server chooses it from the
+                      country of the user. An update without this field keeps the stored one.
+        '400':
+          description: The user is not an ICQ account
+        '404':
+          description: User not found
+    put:
+      summary: Replace the ICQ profile of a user
+      description: |
+        Replace the whole ICQ profile of a user. Fields that are not sent become
+        empty, except charset.
+      parameters:
+        - in: path
+          name: screenname
+          schema:
+            type: string
+          description: User's ICQ UIN.
+          required: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                uin:
+                  type: integer
+                basic_info:
+                  type: object
+                  properties:
+                    nickname:
+                      type: string
+                    first_name:
+                      type: string
+                    last_name:
+                      type: string
+                    email:
+                      type: string
+                    city:
+                      type: string
+                    state:
+                      type: string
+                    phone:
+                      type: string
+                    fax:
+                      type: string
+                    address:
+                      type: string
+                    cell_phone:
+                      type: string
+                    zip:
+                      type: string
+                    country_code:
+                      type: integer
+                    gmt_offset:
+                      type: integer
+                    publish_email:
+                      type: boolean
+                    origin_city:
+                      type: string
+                    origin_state:
+                      type: string
+                    origin_country_code:
+                      type: integer
+                more_info:
+                  type: object
+                  properties:
+                    gender:
+                      type: integer
+                    homepage:
+                      type: string
+                    birth_year:
+                      type: integer
+                    birth_month:
+                      type: integer
+                    birth_day:
+                      type: integer
+                    lang1:
+                      type: integer
+                    lang2:
+                      type: integer
+                    lang3:
+                      type: integer
+                work_info:
+                  type: object
+                  properties:
+                    company:
+                      type: string
+                    department:
+                      type: string
+                    position:
+                      type: string
+                    occupation_code:
+                      type: integer
+                    address:
+                      type: string
+                    city:
+                      type: string
+                    state:
+                      type: string
+                    zip:
+                      type: string
+                    country_code:
+                      type: integer
+                    phone:
+                      type: string
+                    fax:
+                      type: string
+                    web_page:
+                      type: string
+                notes:
+                  type: string
+                interests:
+                  type: object
+                  properties:
+                    code1:
+                      type: integer
+                    keyword1:
+                      type: string
+                    code2:
+                      type: integer
+                    keyword2:
+                      type: string
+                    code3:
+                      type: integer
+                    keyword3:
+                      type: string
+                    code4:
+                      type: integer
+                    keyword4:
+                      type: string
+                affiliations:
+                  type: object
+                  properties:
+                    past_code1:
+                      type: integer
+                    past_keyword1:
+                      type: string
+                    past_code2:
+                      type: integer
+                    past_keyword2:
+                      type: string
+                    past_code3:
+                      type: integer
+                    past_keyword3:
+                      type: string
+                    current_code1:
+                      type: integer
+                    current_keyword1:
+                      type: string
+                    current_code2:
+                      type: integer
+                    current_keyword2:
+                      type: string
+                    current_code3:
+                      type: integer
+                    current_keyword3:
+                      type: string
+                permissions:
+                  type: object
+                  properties:
+                    auth_required:
+                      type: boolean
+                    web_aware:
+                      type: boolean
+                    allow_spam:
+                      type: boolean
+                charset:
+                  type: string
+                  description: |
+                    Windows code page of a client before ICQ 2002, one of the values of
+                    ICBM_LEGACY_CHARSET. Empty means that the server chooses it from the
+                    country of the user. An update without this field keeps the stored one.
+      responses:
+        '204':
+          description: Profile updated
+        '400':
+          description: Invalid body, value too long, unknown charset or not an ICQ account
+        '404':
+          description: User not found
+
   /session:
     get:
       summary: Get active sessions

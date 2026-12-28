@@ -1581,3 +1581,32 @@ func contains(s, substr string) bool {
 				return false
 			}())))
 }
+
+func TestLegacyCharset(t *testing.T) {
+	for _, name := range legacyCharsetNames {
+		charset, ok := LegacyCharset(" " + strings.ToUpper(name))
+		assert.True(t, ok)
+		assert.Equal(t, name, LegacyCharsetName(charset))
+	}
+	_, ok := LegacyCharset("utf-8")
+	assert.False(t, ok)
+	assert.Empty(t, LegacyCharsetName(nil))
+}
+
+func TestICQLegacyConfig_ParseRelay(t *testing.T) {
+	cfg := ICQLegacyConfig{RelayAdvertisedIP: "192.0.2.1", RelayPorts: "41000 - 41999"}
+	address, first, last, err := cfg.ParseRelay()
+	assert.NoError(t, err)
+	assert.Equal(t, "192.0.2.1", address.String())
+	assert.Equal(t, []uint16{41000, 41999}, []uint16{first, last})
+	for _, cfg := range []ICQLegacyConfig{
+		{RelayPorts: "1-2"}, {RelayAdvertisedIP: "0.0.0.0", RelayPorts: "1-2"}, {RelayAdvertisedIP: "::1", RelayPorts: "1-2"},
+		{RelayAdvertisedIP: "192.0.2.1"}, {RelayAdvertisedIP: "192.0.2.1", RelayPorts: "0-5"},
+		{RelayAdvertisedIP: "192.0.2.1", RelayPorts: "9-5"}, {RelayAdvertisedIP: "192.0.2.1", RelayPorts: "1-70000"},
+	} {
+		cfg.Enabled, cfg.RelayEnabled = true, true
+		_, _, _, err := cfg.ParseRelay()
+		assert.Error(t, err)
+		assert.Error(t, (&Config{ICQLegacy: cfg}).Validate())
+	}
+}

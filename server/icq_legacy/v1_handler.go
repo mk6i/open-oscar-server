@@ -341,8 +341,8 @@ func (h *V1Handler) sendAuthNeeded(session *LegacySession, uin uint32) error {
 	return h.send(session, ICQLegacySrvAuthNeeded, v1UINBody(uin))
 }
 
-// sendUserOnline reports a contact as online. The address is sent only for a
-// contact that also uses V1, because peer connections differ between versions.
+// sendUserOnline reports a contact as online with the address for connections
+// between clients.
 func (h *V1Handler) sendUserOnline(session *LegacySession, uin uint32, status uint32) error {
 	session.MarkContactOnline(uin)
 	body := v1UserOnlineBody(uin, v1Status(status), h.peerAddress(uin))
@@ -370,9 +370,8 @@ func (h *V1Handler) peerAddress(uin uint32) v1PeerAddress {
 	if peer == nil {
 		return v1PeerAddress{mode: v1NoConnection}
 	}
-	peer.mu.RLock()
-	defer peer.mu.RUnlock()
-	return v1PeerAddress{ip: peer.Addr.IP, port: peer.TCPPort, localIP: peer.InternalIP, mode: peer.DCType}
+	endpoint := h.sessions.endpointOf(peer)
+	return v1PeerAddress(endpoint)
 }
 
 // sendOnlineMessage delivers a message in a form that V1 clients display.
@@ -460,7 +459,7 @@ func (h *V1Handler) handleSearchUIN(session *LegacySession, pkt *v1Packet) error
 func (h *V1Handler) handleSearchUser(session *LegacySession, pkt *v1Packet) error {
 	r := bodyReader{data: pkt.Data}
 	searchID := r.uint16()
-	nick, first, last, email := h.text(&r), h.text(&r), h.text(&r), h.text(&r)
+	nick, first, last, email := h.text(session, &r), h.text(session, &r), h.text(session, &r), h.text(session, &r)
 	if r.failed {
 		return nil
 	}
@@ -479,7 +478,7 @@ func (h *V1Handler) handleSearchUser(session *LegacySession, pkt *v1Packet) erro
 func (h *V1Handler) sendSearchResults(session *LegacySession, searchID uint16, uins []uint32) error {
 	id := binary.LittleEndian.AppendUint16(nil, searchID)
 	for _, uin := range uins {
-		info := h.userProfile(session.UIN, uin, h.charset, v1ProfileLimits)
+		info := h.userProfile(session.UIN, uin, session.textCharset(h.charset), v1ProfileLimits)
 		if info == nil {
 			continue
 		}
@@ -492,8 +491,8 @@ func (h *V1Handler) sendSearchResults(session *LegacySession, searchID uint16, u
 }
 
 // text reads a string in the code page of the client.
-func (h *V1Handler) text(r *bodyReader) string {
-	return decodeLegacyText(h.charset, r.string())
+func (h *V1Handler) text(session *LegacySession, r *bodyReader) string {
+	return decodeLegacyText(session.textCharset(h.charset), r.string())
 }
 
 // handleInfoReq sends the basic info of a user (0x0460).
@@ -503,7 +502,7 @@ func (h *V1Handler) handleInfoReq(session *LegacySession, pkt *v1Packet) error {
 	if r.failed {
 		return nil
 	}
-	info := h.userProfile(session.UIN, target, h.charset, v1ProfileLimits)
+	info := h.userProfile(session.UIN, target, session.textCharset(h.charset), v1ProfileLimits)
 	if info == nil {
 		return h.send(session, ICQLegacySrvInvalidUIN, v1UINBody(target))
 	}
@@ -517,7 +516,7 @@ func (h *V1Handler) handleExtInfoReq(session *LegacySession, pkt *v1Packet) erro
 	if r.failed {
 		return nil
 	}
-	info := h.userProfile(session.UIN, target, h.charset, v1ProfileLimits)
+	info := h.userProfile(session.UIN, target, session.textCharset(h.charset), v1ProfileLimits)
 	if info == nil {
 		return h.send(session, ICQLegacySrvNoExtInfo, v1UINBody(target))
 	}
@@ -528,7 +527,7 @@ func (h *V1Handler) handleExtInfoReq(session *LegacySession, pkt *v1Packet) erro
 func (h *V1Handler) handleUpdateBasic(session *LegacySession, pkt *v1Packet) error {
 	r := bodyReader{data: pkt.Data}
 	r.uint16() // always 0
-	info := LegacyUserInfo{Nickname: h.text(&r), FirstName: h.text(&r), LastName: h.text(&r), Email: h.text(&r)}
+	info := LegacyUserInfo{Nickname: h.text(session, &r), FirstName: h.text(session, &r), LastName: h.text(session, &r), Email: h.text(session, &r)}
 	authRequired := r.uint8() == 0
 	if r.failed {
 		return h.send(session, ICQLegacySrvUpdateBasicFail, nil)
@@ -548,15 +547,15 @@ func (h *V1Handler) handleUpdateBasic(session *LegacySession, pkt *v1Packet) err
 func (h *V1Handler) handleUpdateDetail(session *LegacySession, pkt *v1Packet) error {
 	r := bodyReader{data: pkt.Data}
 	info := LegacyUserInfo{
-		City:     h.text(&r),
+		City:     h.text(session, &r),
 		Country:  r.uint16(),
 		TimeZone: r.uint8(),
-		State:    h.text(&r),
+		State:    h.text(session, &r),
 		Age:      r.uint16(),
 		Gender:   r.uint8(),
-		Phone:    h.text(&r),
-		Homepage: h.text(&r),
-		About:    h.text(&r),
+		Phone:    h.text(session, &r),
+		Homepage: h.text(session, &r),
+		About:    h.text(session, &r),
 	}
 	if r.failed {
 		return h.send(session, ICQLegacySrvUpdateDetailFail, nil)
@@ -597,9 +596,9 @@ func (h *V1Handler) handleReverseConnect(session *LegacySession, pkt *v1Packet) 
 	}
 	peer := h.sessions.directPeer(target, ICQLegacyVersionV1)
 	if peer != nil && h.sessions.isVisibleTo(peer, session.UIN) {
-		err := h.dispatcher.SendPeerRequest(peer, PeerRequest{
+		err := h.dispatcher.SendPeerRequest(peer, h.sessions.relayedRequest(peer, PeerRequest{
 			FromUIN: session.UIN, IP: ip, Port: port, Mode: uint8(mode), Version: ICQLegacyVersionV1,
-		})
+		}))
 		if err == nil {
 			return nil
 		}
@@ -638,7 +637,7 @@ func (h *V1Handler) sendPeerRequestFailed(session *LegacySession, fromUIN uint32
 // The client asks again after each record.
 func (h *V1Handler) handleCatalogReq(session *LegacySession, pkt *v1Packet) error {
 	r := bodyReader{data: pkt.Data}
-	body := h.nextCatalogPacket(pkt.Command, r.uint32(), v1CatalogClient, h.charset)
+	body := h.nextCatalogPacket(pkt.Command, r.uint32(), v1CatalogClient, session.textCharset(h.charset))
 	if r.failed || body == nil {
 		return nil
 	}

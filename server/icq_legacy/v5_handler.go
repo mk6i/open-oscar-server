@@ -236,10 +236,11 @@ func (s *LegacySession) setV5DetailsTime(kind uint8, date uint32) {
 
 // charsetOf returns the code page of the client.
 func (h *V5Handler) charsetOf(session *LegacySession) encoding.Encoding {
+	charset := session.textCharset(h.charset)
 	if session.v5Client().family == v5FamilyMac {
-		return v5MacCharset(h.charset)
+		return v5MacCharset(charset)
 	}
-	return h.charset
+	return charset
 }
 
 // sendAck acknowledges a client packet. The Palm client compares the request id.
@@ -604,7 +605,7 @@ func (h *V5Handler) messagesFor(session *LegacySession, fromUIN uint32, msgType 
 			msgType, text = h.palm.addRequest(session.UIN, fromUIN, text)
 		}
 	case v5FamilyMac:
-		text = v5MacText(h.charset, v5MacCharset(h.charset), msgType, text)
+		text = convertMessage(session.textCharset(h.charset), h.charsetOf(session), msgType, text)
 	}
 	messages := v5Messages(client.family, msgType, text)
 	if len(messages) == 0 {
@@ -673,7 +674,7 @@ func (h *V5Handler) handleMessage(session *LegacySession, pkt *v5Packet) error {
 			return h.handlePalmAnswer(session, target, msgType, text)
 		}
 	case v5FamilyMac:
-		text = v5MacText(v5MacCharset(h.charset), h.charset, msgType, text)
+		text = convertMessage(h.charsetOf(session), session.textCharset(h.charset), msgType, text)
 		if v5DoublesApostrophes(msgType) {
 			text = v5SingleApostrophes(text)
 		}
@@ -750,10 +751,11 @@ func (h *V5Handler) peerAddress(uin uint32) v5PeerAddress {
 		}
 		return address
 	}
+	endpoint := h.sessions.endpointOf(peer)
 	peer.mu.RLock()
 	defer peer.mu.RUnlock()
 	return v5PeerAddress{
-		ip: peer.Addr.IP, port: peer.TCPPort, localIP: peer.InternalIP, mode: peer.DCType,
+		ip: endpoint.ip, port: endpoint.port, localIP: endpoint.localIP, mode: endpoint.mode,
 		version: peer.DCVersion, subver: peer.DCSubversion,
 		webPort: peer.v5.webPort, features: peer.v5.features, infoTime: peer.v5.infoTime,
 		moreInfoTime: peer.v5.moreInfoTime, moreStatusTime: peer.v5.moreStatusTime,
@@ -866,7 +868,7 @@ func (h *V5Handler) handleReverseConnect(session *LegacySession, pkt *v5Packet) 
 	understood := len(extra) == 0 || peer != nil && peer.v5Client().family == v5Family2000a
 	if peer != nil && understood && h.sessions.isVisibleTo(peer, session.UIN) {
 		request.Extra = extra
-		err := h.dispatcher.SendPeerRequest(peer, request)
+		err := h.dispatcher.SendPeerRequest(peer, h.sessions.relayedRequest(peer, request))
 		if err == nil {
 			return nil
 		}

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -252,6 +253,9 @@ type ICQLegacyConfig struct {
 	UsageStatistics    bool          `envconfig:"ICQ_LEGACY_USAGE_STATISTICS" required:"false" basic:"false" ssl:"false" description:"Store the daily usage reports of legacy ICQ clients for up to a year, except for users who refused to take part in the anonymous survey of their client. ICQ 99b has no such question, and ICQ 1.02 and 2000a send no reports. The reports count sent and received events. They are stored with the UIN and are available in the management API."`
 	WWPEnabled         bool          `envconfig:"ICQ_LEGACY_WWP_ENABLED" required:"false" basic:"true" ssl:"true" description:"Enable Web Pager (WWP) message support."`
 	DirectConnections  []int         `envconfig:"ICQ_LEGACY_DIRECT_CONNECTIONS" required:"false" basic:"5" ssl:"5" description:"Comma-separated list of protocol versions that send real connection info (IP, port) in user online notifications. Disabled for privacy and interoperability. Required for peer-to-peer features (file transfer, direct chat). Example: 5 or 3,4,5"`
+	RelayEnabled       bool          `envconfig:"ICQ_LEGACY_RELAY_ENABLED" required:"false" basic:"false" ssl:"false" description:"Carry the direct messages, chats and file transfers of legacy ICQ clients through this server. It hides the IP addresses of the users from each other, reaches users behind a firewall for messages, and converts text between clients with different code pages. It replaces ICQ_LEGACY_DIRECT_CONNECTIONS, except between ICQ Groupware clients. External programs such as NetMeeting cannot connect through the relay."`
+	RelayAdvertisedIP  string        `envconfig:"ICQ_LEGACY_RELAY_ADVERTISED_IP" required:"false" basic:"127.0.0.1" ssl:"127.0.0.1" description:"IPv4 address at which clients reach the relay for legacy ICQ clients. Required when ICQ_LEGACY_RELAY_ENABLED is true."`
+	RelayPorts         string        `envconfig:"ICQ_LEGACY_RELAY_PORTS" required:"false" basic:"41000-41999" ssl:"41000-41999" description:"Range of TCP ports for the relay for legacy ICQ clients. Each user needs one port, and each chat and file transfer needs another one. Clients must reach them directly."`
 }
 
 // DefaultICQLegacyConfig returns the default configuration for ICQ legacy protocol
@@ -277,6 +281,22 @@ func (c *ICQLegacyConfig) SupportsVersion(version int) bool {
 // DirectConnectionEnabled checks if direct connections are enabled for a specific protocol version
 func (c *ICQLegacyConfig) DirectConnectionEnabled(version int) bool {
 	return slices.Contains(c.DirectConnections, version)
+}
+
+// ParseRelay returns the address and the first and last port of the relay for
+// legacy clients.
+func (c *ICQLegacyConfig) ParseRelay() (address netip.Addr, first, last uint16, err error) {
+	address, err = netip.ParseAddr(c.RelayAdvertisedIP)
+	if err != nil || !address.Is4() || address.IsUnspecified() {
+		return address, 0, 0, fmt.Errorf("invalid ICQ_LEGACY_RELAY_ADVERTISED_IP %q: an IPv4 address is required", c.RelayAdvertisedIP)
+	}
+	from, to, _ := strings.Cut(c.RelayPorts, "-")
+	low, lowErr := strconv.ParseUint(strings.TrimSpace(from), 10, 16)
+	high, highErr := strconv.ParseUint(strings.TrimSpace(to), 10, 16)
+	if lowErr != nil || highErr != nil || low == 0 || low > high {
+		return address, 0, 0, fmt.Errorf("invalid ICQ_LEGACY_RELAY_PORTS %q: a range such as 41000-41999 is required", c.RelayPorts)
+	}
+	return address, uint16(low), uint16(high), nil
 }
 
 // WebAPIListener is a Web API socket. ForwardedFor means the client address
@@ -631,10 +651,31 @@ var legacyCharsets = map[string]*charmap.Charmap{
 	"koi8u":       charmap.KOI8U,
 }
 
+// LegacyCharset returns the encoding with a name that ICBM_LEGACY_CHARSET allows,
+// matched case-insensitively.
+func LegacyCharset(name string) (encoding.Encoding, bool) {
+	cm, ok := legacyCharsets[strings.ToLower(strings.TrimSpace(name))]
+	if !ok {
+		return nil, false
+	}
+	return cm, true
+}
+
+// LegacyCharsetName returns the name of an encoding that LegacyCharset knows, or
+// an empty string.
+func LegacyCharsetName(charset encoding.Encoding) string {
+	for _, name := range legacyCharsetNames {
+		if legacyCharsets[strings.ToLower(name)] == charset {
+			return name
+		}
+	}
+	return ""
+}
+
 // ParseICBMLegacyCharset returns the encoding named by ICBM_LEGACY_CHARSET,
 // matched case-insensitively.
 func (c *Config) ParseICBMLegacyCharset() (encoding.Encoding, error) {
-	cm, ok := legacyCharsets[strings.ToLower(strings.TrimSpace(c.ICBMLegacyCharset))]
+	cm, ok := LegacyCharset(c.ICBMLegacyCharset)
 	if !ok {
 		return nil, fmt.Errorf("unsupported ICBM_LEGACY_CHARSET %q. Possible values: %s", c.ICBMLegacyCharset, strings.Join(legacyCharsetNames, ", "))
 	}
@@ -647,6 +688,11 @@ func (c *Config) Validate() error {
 	}
 	if c.ARSEnabled && c.ARSDailyLimitMB < 0 {
 		return fmt.Errorf("invalid ARS_DAILY_LIMIT_MB %d: a number of megabytes, or 0 for no limit, is required when ARS_ENABLED is true", c.ARSDailyLimitMB)
+	}
+	if c.ICQLegacy.Enabled && c.ICQLegacy.RelayEnabled {
+		if _, _, _, err := c.ICQLegacy.ParseRelay(); err != nil {
+			return err
+		}
 	}
 	if c.RelayEnabled {
 		if len(c.RelayListeners) == 0 {

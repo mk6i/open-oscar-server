@@ -440,6 +440,9 @@ type icqProfileHandle struct {
 	Interests    icqInterestsHandle    `json:"interests"`
 	Affiliations icqAffiliationsHandle `json:"affiliations"`
 	Permissions  icqPermissionsHandle  `json:"permissions"`
+	// Charset is the code page of the legacy client. An update without it keeps
+	// the stored one.
+	Charset *string `json:"charset,omitempty"`
 }
 
 type icqBasicInfoHandle struct {

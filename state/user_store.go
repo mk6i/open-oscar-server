@@ -839,6 +839,7 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			icq_homepageCategory_enabled,
 			icq_homepageCategory_index,
 			icq_homepageCategory_description,
+			icq_charset,
 			aim_firstName,
 			aim_lastName,
 			aim_middleName,
@@ -946,6 +947,7 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			&u.ICQInfo.HomepageCategory.Enabled,
 			&u.ICQInfo.HomepageCategory.Index,
 			&u.ICQInfo.HomepageCategory.Description,
+			&u.ICQInfo.Charset,
 			&u.AIMDirectoryInfo.FirstName,
 			&u.AIMDirectoryInfo.LastName,
 			&u.AIMDirectoryInfo.MiddleName,
@@ -2222,7 +2224,8 @@ func (f SQLiteUserStore) SetICQInfo(ctx context.Context, name IdentScreenName, i
 			icq_affiliations_pastKeyword3 = ?,
 			icq_homepageCategory_enabled = ?,
 			icq_homepageCategory_index = ?,
-			icq_homepageCategory_description = ?
+			icq_homepageCategory_description = ?,
+			icq_charset = ?
 		WHERE identScreenName = ?
 	`
 	res, err := f.db.ExecContext(ctx, q,
@@ -2290,6 +2293,7 @@ func (f SQLiteUserStore) SetICQInfo(ctx context.Context, name IdentScreenName, i
 		info.HomepageCategory.Enabled,
 		info.HomepageCategory.Index,
 		info.HomepageCategory.Description,
+		info.Charset,
 		name.String(),
 	)
 	if err != nil {

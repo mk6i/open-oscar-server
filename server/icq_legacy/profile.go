@@ -153,9 +153,11 @@ func (h *BaseHandler) storeExtInfo(uin uint32, info LegacyUserInfo) error {
 			more.BirthYear = uint16(time.Now().UTC().Year()) - info.Age
 		}
 	}
+	// The country in the basic info can change the code page of the texts that
+	// are stored already.
 	return errors.Join(
-		h.service.UpdateBasicInfo(ctx, uin, basic),
 		h.service.UpdateMoreInfo(ctx, uin, more),
 		h.service.SetNotes(ctx, uin, info.About),
+		h.service.UpdateBasicInfo(ctx, uin, basic),
 	)
 }

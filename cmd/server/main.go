@@ -91,9 +91,16 @@ func main() {
 	}
 
 	// Start ICQ Legacy server if enabled
-	icqLegacy := ICQLegacy(deps)
+	icqLegacy, icqRelay, err := ICQLegacy(deps)
+	if err != nil {
+		fmt.Printf("startup failed: %s\n", err)
+		os.Exit(1)
+	}
 	if deps.cfg.ICQLegacy.Enabled {
 		g.Go(icqLegacy.ListenAndServe)
+		if icqRelay != nil {
+			g.Go(func() error { return icqRelay.Run(ctx) })
+		}
 	}
 
 	<-ctx.Done()

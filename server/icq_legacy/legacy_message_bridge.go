@@ -262,11 +262,12 @@ func (b *LegacyMessageBridge) handleICBMMessage(session *LegacySession, msg wire
 		payload, hasPayload := clientMsg.Bytes(wire.ICBMTLVData)
 		if hasPayload {
 			if parsedType, parsedText, err := parseICQMessage(payload); err == nil {
-				msgType, text = parsedType, parsedText
+				msgType = parsedType
+				text = convertMessage(b.charsetOfMessage(session, fromUIN, clientMsg), session.textCharset(b.charset), msgType, parsedText)
 			}
 		}
 	} else {
-		text = b.channel1Text(clientMsg)
+		text = b.channel1Text(session, clientMsg)
 		msgType = ICQLegacyMsgText
 	}
 
@@ -405,9 +406,24 @@ func oscarStatusToLegacy(oscarStatus uint32) uint32 {
 	return legacyStatus
 }
 
+// charsetOfMessage returns the code page of an ICQ message. The service has
+// converted messages of legacy clients to the code page of the recipient, OSCAR
+// clients send the server default.
+func (b *LegacyMessageBridge) charsetOfMessage(
+	session *LegacySession, fromUIN uint32, clientMsg wire.SNAC_0x04_0x07_ICBMChannelMsgToClient,
+) encoding.Encoding {
+	if charset, ok := messageCharset(clientMsg.TLVRestBlock); ok {
+		return charset
+	}
+	if b.sessions.GetSession(fromUIN) != nil {
+		return session.textCharset(b.charset)
+	}
+	return b.charset
+}
+
 // channel1Text returns the text of a channel 1 message in the code page of the
-// legacy clients.
-func (b *LegacyMessageBridge) channel1Text(clientMsg wire.SNAC_0x04_0x07_ICBMChannelMsgToClient) string {
+// client.
+func (b *LegacyMessageBridge) channel1Text(session *LegacySession, clientMsg wire.SNAC_0x04_0x07_ICBMChannelMsgToClient) string {
 	payload, ok := clientMsg.Bytes(wire.ICBMTLVAOLIMData)
 	if !ok {
 		return ""
@@ -417,7 +433,10 @@ func (b *LegacyMessageBridge) channel1Text(clientMsg wire.SNAC_0x04_0x07_ICBMCha
 		b.logger.Debug("failed to read message text", "from", clientMsg.ScreenName, "err", err)
 		return ""
 	}
-	return encodeLegacyText(b.charset, text)
+	if isASCII(text) {
+		return text
+	}
+	return plainText(b.charset, session.textCharset(b.charset), text)
 }
 
 // isASCII returns true if all bytes in the string are 7-bit ASCII.
