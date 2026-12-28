@@ -119,6 +119,74 @@ func (_c *mockICQCatalogManager_AddICQCatalogEntry_Call) RunAndReturn(run func(c
 	return _c
 }
 
+// AddOriginalICQCatalog provides a mock function for the type mockICQCatalogManager
+func (_mock *mockICQCatalogManager) AddOriginalICQCatalog(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error) {
+	ret := _mock.Called(ctx, catalog)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AddOriginalICQCatalog")
+	}
+
+	var r0 []state.ICQCatalogEntry
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.ICQCatalog) ([]state.ICQCatalogEntry, error)); ok {
+		return returnFunc(ctx, catalog)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.ICQCatalog) []state.ICQCatalogEntry); ok {
+		r0 = returnFunc(ctx, catalog)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]state.ICQCatalogEntry)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, state.ICQCatalog) error); ok {
+		r1 = returnFunc(ctx, catalog)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockICQCatalogManager_AddOriginalICQCatalog_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddOriginalICQCatalog'
+type mockICQCatalogManager_AddOriginalICQCatalog_Call struct {
+	*mock.Call
+}
+
+// AddOriginalICQCatalog is a helper method to define mock.On call
+//   - ctx context.Context
+//   - catalog state.ICQCatalog
+func (_e *mockICQCatalogManager_Expecter) AddOriginalICQCatalog(ctx any, catalog any) *mockICQCatalogManager_AddOriginalICQCatalog_Call {
+	return &mockICQCatalogManager_AddOriginalICQCatalog_Call{Call: _e.mock.On("AddOriginalICQCatalog", ctx, catalog)}
+}
+
+func (_c *mockICQCatalogManager_AddOriginalICQCatalog_Call) Run(run func(ctx context.Context, catalog state.ICQCatalog)) *mockICQCatalogManager_AddOriginalICQCatalog_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.ICQCatalog
+		if args[1] != nil {
+			arg1 = args[1].(state.ICQCatalog)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *mockICQCatalogManager_AddOriginalICQCatalog_Call) Return(iCQCatalogEntrys []state.ICQCatalogEntry, err error) *mockICQCatalogManager_AddOriginalICQCatalog_Call {
+	_c.Call.Return(iCQCatalogEntrys, err)
+	return _c
+}
+
+func (_c *mockICQCatalogManager_AddOriginalICQCatalog_Call) RunAndReturn(run func(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error)) *mockICQCatalogManager_AddOriginalICQCatalog_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // DeleteICQCatalogEntry provides a mock function for the type mockICQCatalogManager
 func (_mock *mockICQCatalogManager) DeleteICQCatalogEntry(ctx context.Context, catalog state.ICQCatalog, id uint16) error {
 	ret := _mock.Called(ctx, catalog, id)

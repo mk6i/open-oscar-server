@@ -172,6 +172,10 @@ type ICQCatalogManager interface {
 	// AddICQCatalogEntry validates and stores an entry and returns it with its ID.
 	AddICQCatalogEntry(ctx context.Context, catalog state.ICQCatalog, entry state.ICQCatalogEntry) (state.ICQCatalogEntry, error)
 
+	// AddOriginalICQCatalog stores the entries that the first ICQ servers had, except
+	// those that the catalog already has, and returns the new ones.
+	AddOriginalICQCatalog(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error)
+
 	// DeleteICQCatalogEntry marks an entry as deleted.
 	DeleteICQCatalogEntry(ctx context.Context, catalog state.ICQCatalog, id uint16) error
 

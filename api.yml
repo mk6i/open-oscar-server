@@ -1448,6 +1448,48 @@ paths:
               schema:
                 $ref: '#/components/schemas/ICQCatalogMessage'
 
+  /icq/catalog/{catalog}/original:
+    post:
+      summary: Add the original entries to an ICQ catalog.
+      description: |
+        Adds the programs or the random chat groups that the ICQ servers of 1997 and the
+        installation of ICQ 98a had. Programs whose name and groups whose number is
+        already in the list are left out, so the request can be repeated.
+
+        ICQ 98a (from version 1.07 on) and 99a bring these programs and groups
+        themselves and don't load them. Deleting an entry here doesn't remove it from
+        these clients. The home pages and servers of the programs are
+        example addresses.
+      parameters:
+        - name: catalog
+          in: path
+          required: true
+          description: The name of the list.
+          schema:
+            type: string
+            enum: [ programs, chat-groups ]
+      responses:
+        '200':
+          description: The added entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ICQCatalogEntry'
+        '404':
+          description: The catalog does not exist or has no original entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '409':
+          description: The catalog has no IDs left.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+
   /icq/catalog/{catalog}/{id}:
     delete:
       summary: Delete an entry from an ICQ catalog.
@@ -2687,6 +2729,11 @@ components:
           type: string
           maxLength: 259
           description: Name of a chat group (`chat-groups`).
+        preinstalled:
+          type: boolean
+          description: |
+            Set for chat groups that ICQ 98a 1.07 to 99a bring with their installation.
+            These clients don't get the entry.
         link:
           type: string
           maxLength: 100

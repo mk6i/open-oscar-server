@@ -118,3 +118,37 @@ func TestICQCatalogHandler(t *testing.T) {
 		})
 	}
 }
+
+func TestPostOriginalICQCatalogHandler(t *testing.T) {
+	tests := []struct {
+		name, catalog string
+		added         []state.ICQCatalogEntry
+		err           error
+		statusCode    int
+		want          string
+	}{
+		{"chat groups", "chat-groups", []state.ICQCatalogEntry{{ID: 10, LastID: 10, Group: 2, Name: "Romance"}}, nil,
+			http.StatusOK, `[{"id":10,"group":2,"name":"Romance"}]`},
+		{"nothing to add", "programs", nil, nil, http.StatusOK, `[]`},
+		{"no IDs left", "programs", nil, state.ErrICQCatalogFull, http.StatusConflict, `{"message":"catalog has no IDs left"}`},
+		{"store error", "programs", nil, errors.New("db"), http.StatusInternalServerError, `{"message":"internal server error"}`},
+		{"catalog without original entries", "tips", nil, nil, http.StatusNotFound, `{"message":"catalog has no original entries"}`},
+		{"unknown catalog", "games", nil, nil, http.StatusNotFound, `{"message":"catalog not found"}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := newMockICQCatalogManager(t)
+			if tc.statusCode != http.StatusNotFound {
+				manager.EXPECT().AddOriginalICQCatalog(matchContext(), state.ICQCatalog(tc.catalog)).Return(tc.added, tc.err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/icq/catalog/"+tc.catalog+"/original", nil)
+			request.SetPathValue("catalog", tc.catalog)
+			recorder := httptest.NewRecorder()
+
+			postOriginalICQCatalogHandler(recorder, request, manager, slog.Default())
+
+			assert.Equal(t, tc.statusCode, recorder.Code)
+			assert.Equal(t, tc.want, strings.TrimSpace(recorder.Body.String()))
+		})
+	}
+}

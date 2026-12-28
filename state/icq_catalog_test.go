@@ -49,6 +49,8 @@ func TestICQCatalogEntry_Validate(t *testing.T) {
 		{"chat group without number", ICQCatalogChatGroups, ICQCatalogEntry{Name: "Music"}, false},
 		{"chat group with a tab", ICQCatalogChatGroups, ICQCatalogEntry{Group: 20, Name: "a\tb"}, false},
 		{"program", ICQCatalogPrograms, program(func(p *ICQProgram) {}), true},
+		{"preinstalled chat group", ICQCatalogChatGroups, ICQCatalogEntry{Group: 1, Name: "General Chat", Preinstalled: true}, true},
+		{"preinstalled tip", ICQCatalogTips, ICQCatalogEntry{Text: "a", Preinstalled: true}, false},
 		{"program missing", ICQCatalogPrograms, ICQCatalogEntry{}, false},
 		{"program of an unknown kind", ICQCatalogPrograms, program(func(p *ICQProgram) { p.Kind = 5 }), false},
 		{"program without name", ICQCatalogPrograms, program(func(p *ICQProgram) { p.Name = "" }), false},
@@ -150,4 +152,46 @@ func TestSQLiteUserStore_ICQCatalog(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NoError(t, store.DeleteICQCatalogEntry(ctx, ICQCatalogPrograms, 26))
 	assert.ErrorIs(t, store.DeleteICQCatalogEntry(ctx, ICQCatalogPrograms, 28), ErrICQCatalogFull)
+}
+
+func TestSQLiteUserStore_AddOriginalICQCatalog(t *testing.T) {
+	defer func() { assert.NoError(t, os.Remove(testFile)) }()
+	store, err := NewSQLiteUserStore(testFile)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	_, err = store.AddICQCatalogEntry(ctx, ICQCatalogPrograms,
+		ICQCatalogEntry{Program: &ICQProgram{Name: "Quake", Kind: ICQProgramPlain}})
+	require.NoError(t, err)
+	_, err = store.AddICQCatalogEntry(ctx, ICQCatalogChatGroups, ICQCatalogEntry{Group: 3, Name: "Board Games"})
+	require.NoError(t, err)
+
+	for catalog, want := range map[ICQCatalog]int{ICQCatalogPrograms: 22, ICQCatalogChatGroups: 8, ICQCatalogTips: 0} {
+		original, err := OriginalICQCatalog(catalog)
+		require.NoError(t, err)
+		require.Len(t, original, want)
+		for _, entry := range original {
+			assert.NoError(t, entry.Validate(catalog))
+			assert.True(t, entry.Preinstalled || entry.Program != nil && entry.Program.Preinstalled)
+		}
+		if want == 0 {
+			continue
+		}
+
+		added, err := store.AddOriginalICQCatalog(ctx, catalog)
+		require.NoError(t, err)
+		assert.Len(t, added, want-1)
+		again, err := store.AddOriginalICQCatalog(ctx, catalog)
+		require.NoError(t, err)
+		assert.Empty(t, again)
+
+		stored, err := store.ICQCatalogEntries(ctx, catalog)
+		require.NoError(t, err)
+		assert.Equal(t, added, stored[1:])
+
+		require.NoError(t, store.DeleteICQCatalogEntry(ctx, catalog, added[0].ID))
+		again, err = store.AddOriginalICQCatalog(ctx, catalog)
+		require.NoError(t, err)
+		assert.Len(t, again, 1)
+	}
 }

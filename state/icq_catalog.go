@@ -2,6 +2,8 @@ package state
 
 import (
 	"context"
+	"database/sql"
+	_ "embed" // for the original catalogs
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -121,6 +123,9 @@ type ICQCatalogEntry struct {
 	Group   uint16      `json:"group,omitempty"`   // number in ICQCatalogChatGroups
 	Name    string      `json:"name,omitempty"`    // ICQCatalogChatGroups
 	Program *ICQProgram `json:"program,omitempty"` // ICQCatalogPrograms
+	// Preinstalled hides a chat group from clients whose installation brings it.
+	// Programs have a field of their own.
+	Preinstalled bool `json:"preinstalled,omitempty"`
 
 	// These fields belong to ICQCatalogAnnouncements.
 	Link     string `json:"link,omitempty"`      // address that the button opens
@@ -254,6 +259,9 @@ func (p ICQProgram) validate() error {
 // Validate reports whether clients can load the entry as part of a catalog. An
 // entry that breaks a limit can stop a client.
 func (e ICQCatalogEntry) Validate(catalog ICQCatalog) error {
+	if e.Preinstalled && catalog != ICQCatalogChatGroups {
+		return fmt.Errorf("%w: only chat groups can be marked as preinstalled here", ErrICQCatalogEntryInvalid)
+	}
 	switch catalog {
 	case ICQCatalogServers:
 		if e.Port == 0 {
@@ -327,6 +335,20 @@ const nextICQCatalogID = `(SELECT COALESCE(MAX(MAX(lastID, deletedID)) + 1, ?) F
 
 // AddICQCatalogEntry validates and stores an entry and returns it with its id.
 func (f SQLiteUserStore) AddICQCatalogEntry(ctx context.Context, catalog ICQCatalog, entry ICQCatalogEntry) (ICQCatalogEntry, error) {
+	tx, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ICQCatalogEntry{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	entry, err = addICQCatalogEntry(ctx, tx, catalog, entry)
+	if err != nil {
+		return ICQCatalogEntry{}, err
+	}
+	return entry, tx.Commit()
+}
+
+func addICQCatalogEntry(ctx context.Context, tx *sql.Tx, catalog ICQCatalog, entry ICQCatalogEntry) (ICQCatalogEntry, error) {
 	if err := entry.Validate(catalog); err != nil {
 		return ICQCatalogEntry{}, err
 	}
@@ -344,12 +366,6 @@ func (f SQLiteUserStore) AddICQCatalogEntry(ctx context.Context, catalog ICQCata
 			extraIDs = 1
 		}
 	}
-
-	tx, err := f.db.BeginTx(ctx, nil)
-	if err != nil {
-		return ICQCatalogEntry{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
 
 	row := tx.QueryRowContext(ctx, `
 		INSERT INTO icqCatalog (catalog, id, lastID, entry)
@@ -376,11 +392,64 @@ func (f SQLiteUserStore) AddICQCatalogEntry(ctx context.Context, catalog ICQCata
 			return ICQCatalogEntry{}, ErrICQChatGroupExists
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return ICQCatalogEntry{}, err
-	}
 	entry.ID, entry.LastID = uint16(id), uint16(lastID)
 	return entry, nil
+}
+
+//go:embed icq_catalog_original.json
+var originalICQCatalogs []byte
+
+// OriginalICQCatalog returns the entries that the first ICQ servers and the
+// installation of ICQ 98a had in a catalog, with example addresses. Only programs
+// and chat groups have some.
+func OriginalICQCatalog(catalog ICQCatalog) ([]ICQCatalogEntry, error) {
+	var catalogs map[ICQCatalog][]ICQCatalogEntry
+	if err := json.Unmarshal(originalICQCatalogs, &catalogs); err != nil {
+		return nil, fmt.Errorf("decoding original ICQ catalogs: %w", err)
+	}
+	return catalogs[catalog], nil
+}
+
+// AddOriginalICQCatalog stores the entries of OriginalICQCatalog and returns them
+// with their ids. It leaves out programs whose name and chat groups whose number
+// is already in the catalog.
+func (f SQLiteUserStore) AddOriginalICQCatalog(ctx context.Context, catalog ICQCatalog) ([]ICQCatalogEntry, error) {
+	entries, err := OriginalICQCatalog(catalog)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var added []ICQCatalogEntry
+	for _, entry := range entries {
+		var name string
+		if entry.Program != nil {
+			name = entry.Program.Name
+		}
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM icqCatalog
+				WHERE catalog = ? AND deletedID = 0
+					AND (json_extract(entry, '$.group') = ? OR json_extract(entry, '$.program.name') = ?)
+			)
+		`, string(catalog), entry.Group, name).Scan(&exists); err != nil {
+			return nil, fmt.Errorf("querying ICQ catalog: %w", err)
+		}
+		if exists {
+			continue
+		}
+		entry, err := addICQCatalogEntry(ctx, tx, catalog, entry)
+		if err != nil {
+			return nil, err
+		}
+		added = append(added, entry)
+	}
+	return added, tx.Commit()
 }
 
 // DeleteICQCatalogEntry marks an entry as deleted. It stays stored, so that

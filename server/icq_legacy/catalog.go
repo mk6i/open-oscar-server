@@ -28,8 +28,9 @@ type catalogClient struct {
 	maxProgramKind state.ICQProgramKind
 	// deletes is set if the client removes entries on request.
 	deletes bool
-	// hasPrograms is set if the installation of the client brings programs.
-	hasPrograms bool
+	// hasInstalled is set if the installation of the client brings programs and
+	// chat groups.
+	hasInstalled bool
 	// wholePrograms is set if a program with servers is one record and not two.
 	wholePrograms bool
 }
@@ -49,8 +50,11 @@ type catalogRecord struct {
 func (c catalogClient) records(catalog state.ICQCatalog, entries []state.ICQCatalogEntry) []catalogRecord {
 	var records []catalogRecord
 	for _, entry := range entries {
-		if program := entry.Program; program != nil &&
-			(program.Kind > c.maxProgramKind || program.Preinstalled && c.hasPrograms) {
+		program := entry.Program
+		if program != nil && program.Kind > c.maxProgramKind {
+			continue
+		}
+		if c.hasInstalled && (entry.Preinstalled || program != nil && program.Preinstalled) {
 			continue
 		}
 		first, last := uint32(entry.ID), uint32(entry.LastID)

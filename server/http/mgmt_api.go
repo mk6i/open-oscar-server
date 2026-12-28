@@ -153,6 +153,11 @@ func NewManagementAPI(bld config.Build, listener string, userManager UserManager
 		postICQCatalogHandler(w, r, icqCatalogManager, logger)
 	})
 
+	// Handlers for '/icq/catalog/{catalog}/original' route
+	mux.HandleFunc("POST /icq/catalog/{catalog}/original", func(w http.ResponseWriter, r *http.Request) {
+		postOriginalICQCatalogHandler(w, r, icqCatalogManager, logger)
+	})
+
 	// Handlers for '/icq/catalog/{catalog}/{id}' route
 	mux.HandleFunc("DELETE /icq/catalog/{catalog}/{id}", func(w http.ResponseWriter, r *http.Request) {
 		deleteICQCatalogHandler(w, r, icqCatalogManager, logger)
@@ -1580,6 +1585,39 @@ func postICQCatalogHandler(w http.ResponseWriter, r *http.Request, manager ICQCa
 
 	w.WriteHeader(http.StatusCreated)
 	if err := json.NewEncoder(w).Encode(icqCatalogEntry{ID: entry.ID, ICQCatalogEntry: entry}); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// postOriginalICQCatalogHandler handles the POST
+// /icq/catalog/{catalog}/original endpoint.
+func postOriginalICQCatalogHandler(w http.ResponseWriter, r *http.Request, manager ICQCatalogManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	catalog, ok := icqCatalogFromPath(w, r)
+	if !ok {
+		return
+	}
+	if catalog != state.ICQCatalogPrograms && catalog != state.ICQCatalogChatGroups {
+		errorMsg(w, "catalog has no original entries", http.StatusNotFound)
+		return
+	}
+	entries, err := manager.AddOriginalICQCatalog(r.Context(), catalog)
+	switch {
+	case errors.Is(err, state.ErrICQCatalogFull):
+		errorMsg(w, "catalog has no IDs left", http.StatusConflict)
+		return
+	case err != nil:
+		logger.Error("error in POST /icq/catalog/{catalog}/original", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	out := []icqCatalogEntry{}
+	for _, entry := range entries {
+		out = append(out, icqCatalogEntry{ID: entry.ID, ICQCatalogEntry: entry})
+	}
+	if err := json.NewEncoder(w).Encode(out); err != nil {
 		errorMsg(w, err.Error(), http.StatusInternalServerError)
 	}
 }

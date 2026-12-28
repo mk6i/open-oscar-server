@@ -150,6 +150,17 @@ curl http://localhost:8080/icq/catalog/programs
 curl -X DELETE http://localhost:8080/icq/catalog/programs/24
 ```
 
+The programs and random chat groups that ICQ had in 1997 and 1998 can be added with
+one request each:
+
+```shell
+curl -X POST http://localhost:8080/icq/catalog/programs/original
+curl -X POST http://localhost:8080/icq/catalog/chat-groups/original
+```
+
+The home pages and servers of these programs are example addresses. To offer a program
+with real ones, delete its entry and add it again with your addresses.
+
 Clients load new entries when the program is started, if their option to receive
 updates automatically is on. See `api.yml` for the fields of each list.
 

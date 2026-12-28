@@ -49,6 +49,25 @@ var testCatalogs = testCatalog{
 	},
 }
 
+func TestCatalogClient_records_originalEntries(t *testing.T) {
+	for _, catalog := range []state.ICQCatalog{state.ICQCatalogPrograms, state.ICQCatalogChatGroups} {
+		entries, err := state.OriginalICQCatalog(catalog)
+		assert.NoError(t, err)
+		for i := range entries {
+			entries[i].ID, entries[i].LastID = uint16(i+1), uint16(i+1)
+		}
+		assert.Len(t, v3CatalogClient.records(catalog, entries), len(entries))
+		for _, client := range []catalogClient{v4CatalogClient, v5CatalogClient98a, v5CatalogClient99a} {
+			assert.Empty(t, client.records(catalog, entries))
+		}
+		entries[0].DeletedID = 100
+		assert.Empty(t, v4CatalogClient.records(catalog, entries))
+	}
+	entries, err := state.OriginalICQCatalog(state.ICQCatalogChatGroups)
+	assert.NoError(t, err)
+	assert.Empty(t, v5GroupRecords(entries))
+}
+
 func TestCatalogClient_records(t *testing.T) {
 	tests := []struct {
 		name    string

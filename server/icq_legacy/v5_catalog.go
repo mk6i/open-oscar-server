@@ -36,11 +36,11 @@ var v5Lists = []struct {
 }
 
 // v5CatalogClient98a describes the catalogs of the 98a client.
-var v5CatalogClient98a = catalogClient{maxProgramKind: state.ICQProgramServerPlain, deletes: true, hasPrograms: true}
+var v5CatalogClient98a = catalogClient{maxProgramKind: state.ICQProgramServerPlain, deletes: true, hasInstalled: true}
 
 // v5CatalogClient99a describes the catalogs of the 99a client.
 var v5CatalogClient99a = catalogClient{
-	maxProgramKind: state.ICQProgramServerPlain, deletes: true, hasPrograms: true, wholePrograms: true,
+	maxProgramKind: state.ICQProgramServerPlain, deletes: true, hasInstalled: true, wholePrograms: true,
 }
 
 // v5InstalledGroups maps the chat groups in the installation of the 99a client

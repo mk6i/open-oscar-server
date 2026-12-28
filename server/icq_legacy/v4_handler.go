@@ -61,7 +61,7 @@ var v4ProfileLimits = profileLimits{
 }
 
 // v4CatalogClient describes the catalogs of V4 clients for Windows 95 and NT.
-var v4CatalogClient = catalogClient{maxProgramKind: state.ICQProgramServerPlain, deletes: true, hasPrograms: true}
+var v4CatalogClient = catalogClient{maxProgramKind: state.ICQProgramServerPlain, deletes: true, hasInstalled: true}
 
 // V4Handler handles packets of ICQ 98a clients from release 1.07 on and of the
 // client for Windows CE.
