@@ -241,7 +241,8 @@ the user is online or away. The screen name is shown as the nickname.
 - If `ICQ_LEGACY_AIM_NUMBERS` is missing or empty, no numbers are given out.
   Messages of AIM users without a number do not reach old clients that are
   online, and those stored for later show the sender as number 0.
-- Old clients can't search for a screen name.
+- A search for a nickname finds the AIM user with exactly this screen name, if no
+  other field is filled in. The user gets a number if they have none.
 - Chats, file transfers and authorization requests do not reach AIM users.
 
 ### ActiveLists

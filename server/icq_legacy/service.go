@@ -888,6 +888,24 @@ func (s *ICQLegacyService) SearchDirectory(ctx context.Context, alternatives [][
 			uins = append(uins, uin)
 		}
 	}
+	for _, criteria := range alternatives {
+		if len(uins) >= limit {
+			break
+		}
+		if len(criteria) != 1 || !isExactNickname(criteria[0]) {
+			continue
+		}
+		user, err := s.findAIMUser(ctx, criteria[0].Value)
+		if err != nil {
+			return nil, err
+		}
+		if user == nil {
+			continue
+		}
+		if uin := s.legacySessionManager.numberOf(user.IdentScreenName); !slices.Contains(uins, uin) {
+			uins = append(uins, uin)
+		}
+	}
 	return uins, nil
 }
 
@@ -909,6 +927,18 @@ func (s *ICQLegacyService) SearchByName(ctx context.Context, viewerUIN uint32, n
 
 	if err != nil {
 		return nil, err
+	}
+
+	if nick != "" && first == "" && last == "" && email == "" {
+		user, err := s.findAIMUser(ctx, nick)
+		if err != nil {
+			return nil, err
+		}
+		if user != nil && !slices.ContainsFunc(users, func(u state.User) bool {
+			return u.IdentScreenName == user.IdentScreenName
+		}) {
+			users = append(users, *user)
+		}
 	}
 
 	results := make([]LegacyUserSearchResult, 0, len(users))

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -234,4 +235,74 @@ func TestLegacySession_visibilityOfAIMUser(t *testing.T) {
 	session.InvisibleList = []uint32{testAIMNumber}
 	assert.Equal(t, []state.IdentScreenName{testAIMName}, session.applyVisibilityLists())
 	assert.False(t, session.Instance.Session().VisibleTo(testAIMName))
+}
+
+func TestICQLegacyService_searchForScreenName(t *testing.T) {
+	account := func(name state.DisplayScreenName, suspended uint16) *state.User {
+		return &state.User{IdentScreenName: name.IdentScreenName(), DisplayScreenName: name, SuspendedStatus: suspended}
+	}
+	criterion := func(field state.ICQDirectoryField, match state.ICQDirectoryMatch, value string) state.ICQDirectoryCriterion {
+		return state.ICQDirectoryCriterion{Field: field, Match: match, Value: value}
+	}
+	nick := state.ICQDirectoryNickname
+	newService := func(t *testing.T) *ICQLegacyService {
+		users := newMockUserManager(t)
+		for _, user := range []*state.User{account("Cool Dude", 0), account("Other", 0), account("Third", 0), account("Gone", wire.LoginErrDeletedAccount)} {
+			users.EXPECT().User(mock.Anything, user.IdentScreenName).Return(user, nil).Maybe()
+		}
+		users.EXPECT().User(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+		finder := newMockICQUserFinder(t)
+		finder.EXPECT().FindByICQName(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+		finder.EXPECT().SearchICQDirectory(mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+		sessions := newMockSessionRetriever(t)
+		sessions.EXPECT().RetrieveSession(mock.Anything).Return(nil).Maybe()
+		return &ICQLegacyService{
+			userManager: users, userFinder: finder, sessionRetriever: sessions, timeNow: time.Now, charset: charmap.Windows1251, logger: slog.Default(),
+			legacySessionManager: &LegacySessionManager{names: newTestScreenNames(t)},
+		}
+	}
+
+	for _, tt := range []struct {
+		nick, first string
+		want        uint32
+	}{
+		{nick: "Cool Dude", want: testAIMNumber},
+		{nick: "COOLDUDE", want: testAIMNumber},
+		{nick: "other", want: testAIMNumber + 1},
+		{nick: "third"}, // no number left
+		{nick: "cool"},
+		{nick: "gone"},
+		{nick: "100001"},
+		{nick: "Cool Dude", first: "Ann"},
+	} {
+		results, err := newService(t).SearchByName(context.Background(), 100001, tt.nick, tt.first, "", "")
+		require.NoError(t, err)
+		if tt.want == 0 {
+			assert.Empty(t, results, tt.nick)
+			continue
+		}
+		require.Len(t, results, 1, tt.nick)
+		assert.Equal(t, tt.want, results[0].UIN)
+		assert.NotEmpty(t, results[0].Nickname)
+	}
+
+	for _, tt := range []struct {
+		criteria []state.ICQDirectoryCriterion
+		limit    int
+		want     []uint32
+	}{
+		{[]state.ICQDirectoryCriterion{criterion(nick, state.ICQDirectoryPattern, "Cool Dude")}, 5, []uint32{testAIMNumber}},
+		{[]state.ICQDirectoryCriterion{criterion(nick, state.ICQDirectoryIs, "cooldude")}, 5, []uint32{testAIMNumber}},
+		{[]state.ICQDirectoryCriterion{criterion(nick, state.ICQDirectoryIs, "cooldude")}, 0, []uint32{}},
+		{[]state.ICQDirectoryCriterion{criterion(nick, state.ICQDirectoryPattern, "cooldude*")}, 5, []uint32{}},
+		{[]state.ICQDirectoryCriterion{criterion(nick, state.ICQDirectoryContains, "cooldude")}, 5, []uint32{}},
+		{[]state.ICQDirectoryCriterion{criterion(state.ICQDirectoryCity, state.ICQDirectoryIs, "cooldude")}, 5, []uint32{}},
+		{[]state.ICQDirectoryCriterion{
+			criterion(nick, state.ICQDirectoryIs, "cooldude"), criterion(state.ICQDirectoryCity, state.ICQDirectoryIs, "Lviv"),
+		}, 5, []uint32{}},
+	} {
+		uins, err := newService(t).SearchDirectory(context.Background(), [][]state.ICQDirectoryCriterion{tt.criteria, tt.criteria}, tt.limit)
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, uins)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/mk6i/open-oscar-server/state"
@@ -144,4 +145,33 @@ func (n *ScreenNames) GuardAccounts(createAccount state.CreateAccountFunc) state
 		}
 		return createAccount(ctx, screenName, password)
 	}
+}
+
+// findAIMUser returns the user whose screen name is the given one, or nil. A user
+// without a number gets one.
+func (s *ICQLegacyService) findAIMUser(ctx context.Context, screenName string) (*state.User, error) {
+	name := state.NewIdentScreenName(screenName)
+	if name.String() == "" || name.UIN() != 0 || !isASCII(screenName) {
+		return nil, nil
+	}
+	user, err := s.activeUser(ctx, name)
+	if errors.Is(err, state.ErrNoUser) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("finding a user by screen name: %w", err)
+	}
+	if user == nil || s.legacySessionManager.assignNumber(ctx, name) == 0 {
+		return nil, nil
+	}
+	return user, nil
+}
+
+// isExactNickname reports whether a criterion compares the whole nickname with a
+// text without wildcards.
+func isExactNickname(c state.ICQDirectoryCriterion) bool {
+	if c.Field != state.ICQDirectoryNickname {
+		return false
+	}
+	return c.Match == state.ICQDirectoryIs || c.Match == state.ICQDirectoryPattern && !strings.Contains(c.Value, "*")
 }
