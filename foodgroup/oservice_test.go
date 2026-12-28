@@ -901,11 +901,13 @@ func TestOServiceService_ServiceRequest(t *testing.T) {
 					Return(params.cookieOut, params.err)
 			}
 			chatMessageRelayer := newMockChatMessageRelayer(t)
+			// only a linked account's response carries the disabled features
+			cfg := config.Config{DisabledAIMFeatures: []string{"confirm_account"}}
 
 			//
 			// send input SNAC
 			//
-			svc := NewOServiceService(config.Config{}, nil, slog.Default(), cookieIssuer, chatRoomManager, nil, nil, nil, wire.DefaultSNACRateLimits(), chatMessageRelayer, nil, nil, nil)
+			svc := NewOServiceService(cfg, nil, slog.Default(), cookieIssuer, chatRoomManager, nil, nil, nil, wire.DefaultSNACRateLimits(), chatMessageRelayer, nil, nil, nil)
 
 			outputSNAC, err := svc.ServiceRequest(context.Background(), tc.service, tc.instance, tc.inputSNAC.Frame,
 				tc.inputSNAC.Body.(wire.SNAC_0x01_0x04_OServiceServiceRequest), tc.listenerGroup)
@@ -955,6 +957,7 @@ func TestOServiceService_ServiceRequest_LinkedAccountSignon(t *testing.T) {
 
 	cases := []struct {
 		name         string
+		cfg          config.Config
 		instance     *state.SessionInstance
 		inputBody    wire.SNAC_0x01_0x04_OServiceServiceRequest
 		feedbagItems []wire.FeedbagItem
@@ -1037,6 +1040,31 @@ func TestOServiceService_ServiceRequest_LinkedAccountSignon(t *testing.T) {
 			},
 		},
 		{
+			name:         "linked account signon OK, disabled AIM features in response",
+			cfg:          config.Config{DisabledAIMFeatures: []string{"confirm_account", "web_alerts"}},
+			inputBody:    makeBody(true, string(linkedUser)),
+			feedbagItems: []wire.FeedbagItem{{ClassID: wire.FeedbagClassIdAlInfo, Name: linkedUserIdent.String()}},
+			setupCookie:  true,
+			expectOutput: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.OService,
+					SubGroup:  wire.OServiceServiceResponse,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x01_0x05_OServiceServiceResponse{
+					TLVRestBlock: wire.TLVRestBlock{
+						TLVList: wire.TLVList{
+							wire.NewTLVBE(wire.OServiceTLVTagsGroupID, wire.OService),
+							wire.NewTLVBE(wire.OServiceTLVTagsReconnectHere, "127.0.0.1:5190"),
+							wire.NewTLVBE(wire.OServiceTLVTagsLoginCookie, []byte("the-cookie")),
+							wire.NewTLVBE(wire.OServiceTLVTagsSSLState, uint8(0x00)),
+							wire.NewTLVBE(wire.OServiceTLVTagsClientUIBits, uint32(0x12)),
+						},
+					},
+				},
+			},
+		},
+		{
 			name:            "missing SUID TLV 0x0028, returns error",
 			inputBody:       makeBody(false, string(linkedUser)),
 			wantErrContains: "unknown OService request",
@@ -1082,7 +1110,7 @@ func TestOServiceService_ServiceRequest_LinkedAccountSignon(t *testing.T) {
 				}
 			}
 
-			svc := NewOServiceService(config.Config{}, nil, slog.Default(), cookieIssuer, nil, nil, nil, nil,
+			svc := NewOServiceService(tc.cfg, nil, slog.Default(), cookieIssuer, nil, nil, nil, nil,
 				wire.DefaultSNACRateLimits(), nil, nil, nil, feedbagManager)
 
 			listener := config.ListenerGroup{BOSAdvertisedHostPlain: "127.0.0.1:5190"}
