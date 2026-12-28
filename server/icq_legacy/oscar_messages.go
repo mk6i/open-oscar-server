@@ -73,11 +73,23 @@ func (s *ICQLegacyService) CompleteMessage(
 }
 
 func (s *ICQLegacyService) senderDetails(ctx context.Context, uin uint32, charset encoding.Encoding) string {
-	sender, err := s.userFinder.FindByUIN(ctx, uin)
+	sender, err := s.senderOf(ctx, uin)
 	if err != nil && !errors.Is(err, state.ErrNoUser) {
 		s.logger.Error("failed to get the details of a sender", "uin", uin, "err", err)
 	}
-	return detailsText(charset, sender)
+	return detailsText(charset, s.shownUser(uin, sender))
+}
+
+func (s *ICQLegacyService) senderOf(ctx context.Context, uin uint32) (state.User, error) {
+	name := s.nameOf(uin)
+	if name.UIN() != 0 {
+		return s.userFinder.FindByUIN(ctx, uin)
+	}
+	user, err := s.activeUser(ctx, name)
+	if err != nil || user == nil {
+		return state.User{}, err
+	}
+	return *user, nil
 }
 
 // offlineMessageStore has the methods with which OSCAR services access stored

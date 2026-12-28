@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/text/encoding"
 
+	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
@@ -145,9 +146,9 @@ func (b *LegacyMessageBridge) handleBuddyArrived(session *LegacySession, msg wir
 		return
 	}
 
-	uin, ok := parseUIN(arrived.ScreenName)
-	if !ok {
-		return // AIM screen name - legacy clients can't handle non-numeric identifiers
+	uin := b.sessions.numberOf(state.NewIdentScreenName(arrived.ScreenName))
+	if uin == 0 {
+		return // a user without a number is in no contact list of a legacy client
 	}
 
 	if !session.IsContact(uin) || b.sessions.GetSession(uin) != nil {
@@ -155,7 +156,7 @@ func (b *LegacyMessageBridge) handleBuddyArrived(session *LegacySession, msg wir
 	}
 
 	oscarStatus, _ := arrived.Uint32BE(wire.OServiceUserInfoStatus)
-	legacyStatus := oscarStatusToLegacy(oscarStatus)
+	legacyStatus := shownStatus(arrived.TLVUserInfo)
 
 	b.logger.Debug("OSCAR->legacy buddy arrived",
 		"to_uin", session.UIN,
@@ -198,8 +199,8 @@ func (b *LegacyMessageBridge) handleBuddyDeparted(session *LegacySession, msg wi
 		return
 	}
 
-	uin, ok := parseUIN(departed.ScreenName)
-	if !ok {
+	uin := b.sessions.numberOf(state.NewIdentScreenName(departed.ScreenName))
+	if uin == 0 {
 		return
 	}
 
@@ -252,18 +253,23 @@ func (b *LegacyMessageBridge) handleICBMMessage(session *LegacySession, msg wire
 		return
 	}
 
-	fromUIN, ok := parseUIN(clientMsg.ScreenName)
-	if !ok {
-		b.logger.Debug("handleICBMMessage: parseUIN failed",
+	var text string
+	if clientMsg.ChannelID == wire.ICBMChannelIM {
+		if text = b.channel1Text(session, clientMsg); text == "" {
+			return
+		}
+	}
+
+	fromUIN := b.sessions.assignNumber(context.Background(), state.NewIdentScreenName(clientMsg.ScreenName))
+	if fromUIN == 0 {
+		b.logger.Debug("handleICBMMessage: sender without a number",
 			"uin", session.UIN,
 			"screen_name", clientMsg.ScreenName,
 		)
-		return // AIM screen name - can't represent as legacy UIN
+		return
 	}
 
-	// Extract message text and type from ICBM TLVs
 	var msgType uint16
-	var text string
 
 	if clientMsg.ChannelID == wire.ICBMChannelICQ {
 		// Channel 4: extract ICBMCh4Message which has message type
@@ -276,7 +282,6 @@ func (b *LegacyMessageBridge) handleICBMMessage(session *LegacySession, msg wire
 			}
 		}
 	} else {
-		text = b.channel1Text(session, clientMsg)
 		msgType = ICQLegacyMsgText
 	}
 
@@ -315,8 +320,6 @@ func (b *LegacyMessageBridge) handleICBMMessage(session *LegacySession, msg wire
 
 // parseUIN converts an OSCAR screen name to a numeric UIN.
 // Returns (0, false) if the screen name is not a valid numeric UIN.
-// Legacy ICQ clients can only process events with numeric UINs - AIM screen
-// names like "CoolDude99" must be silently dropped.
 func parseUIN(screenName string) (uint32, bool) {
 	// Strip spaces (OSCAR normalizes screen names by removing spaces)
 	s := strings.ReplaceAll(screenName, " ", "")
@@ -333,6 +336,17 @@ func parseUIN(screenName string) (uint32, bool) {
 // ---------------------------------------------------------------------------
 // Status mapping (OSCAR <-> legacy ICQ)
 // ---------------------------------------------------------------------------
+
+// shownStatus returns the status of an OSCAR user for legacy clients. AIM clients
+// report away only as a user flag.
+func shownStatus(info wire.TLVUserInfo) uint32 {
+	oscarStatus, _ := info.Uint32BE(wire.OServiceUserInfoStatus)
+	status := oscarStatusToLegacy(oscarStatus)
+	if status&0xFF == ICQLegacyStatusOnline && info.IsAway() {
+		status |= ICQLegacyStatusAway
+	}
+	return status
+}
 
 // oscarStatusToLegacy converts OSCAR status flags to legacy ICQ status value.
 // The bit patterns are nearly identical between OSCAR and legacy ICQ, but we
@@ -445,10 +459,11 @@ func (b *LegacyMessageBridge) channel1Text(session *LegacySession, clientMsg wir
 		b.logger.Debug("failed to read message text", "from", clientMsg.ScreenName, "err", err)
 		return ""
 	}
-	if isASCII(text) {
+	sender := state.NewIdentScreenName(clientMsg.ScreenName)
+	if sender.UIN() != 0 && isASCII(text) {
 		return text
 	}
-	return plainText(b.charset, session.textCharset(b.charset), text)
+	return plainText(b.charset, session.textCharset(b.charset), sender, text)
 }
 
 // isASCII returns true if all bytes in the string are 7-bit ASCII.

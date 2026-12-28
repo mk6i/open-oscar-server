@@ -69,7 +69,7 @@ func TestICQLegacyService_CompleteMessage(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			finder := newMockICQUserFinder(t)
-			finder.EXPECT().FindByUIN(mock.Anything, sender).Return(state.User{ICQInfo: state.ICQInfo{
+			finder.EXPECT().FindByUIN(mock.Anything, sender).Return(state.User{IdentScreenName: uinScreenName(sender), ICQInfo: state.ICQInfo{
 				Basic:       state.ICQBasicInfo{Nickname: "Olena", EmailAddress: "hidden@example.com"},
 				Permissions: state.ICQPermissions{AuthRequired: true},
 			}}, nil).Maybe()

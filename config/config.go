@@ -253,6 +253,7 @@ type ICQLegacyConfig struct {
 	UsageStatistics    bool          `envconfig:"ICQ_LEGACY_USAGE_STATISTICS" required:"false" basic:"false" ssl:"false" description:"Store the daily usage reports of legacy ICQ clients for up to a year, except for users who refused to take part in the anonymous survey of their client. ICQ 99b has no such question, and ICQ 1.02 and 2000a send no reports. The reports count sent and received events. They are stored with the UIN and are available in the management API."`
 	WWPEnabled         bool          `envconfig:"ICQ_LEGACY_WWP_ENABLED" required:"false" basic:"true" ssl:"true" description:"Enable Web Pager (WWP) message support."`
 	DirectConnections  []int         `envconfig:"ICQ_LEGACY_DIRECT_CONNECTIONS" required:"false" basic:"5" ssl:"5" description:"Comma-separated list of protocol versions that send real connection info (IP, port) in user online notifications. Disabled for privacy and interoperability. Required for peer-to-peer features (file transfer, direct chat). Example: 5 or 3,4,5"`
+	AIMNumbers         string        `envconfig:"ICQ_LEGACY_AIM_NUMBERS" required:"false" basic:"900000000-999999999" ssl:"900000000-999999999" description:"Range of numbers under which legacy ICQ clients see AIM users, who have a screen name instead of a number. A user gets a number with the first message to a legacy client and keeps it forever. Leave empty to give out no numbers; new AIM users then cannot write to legacy clients."`
 	RelayEnabled       bool          `envconfig:"ICQ_LEGACY_RELAY_ENABLED" required:"false" basic:"false" ssl:"false" description:"Carry the direct messages, chats and file transfers of legacy ICQ clients through this server. It hides the IP addresses of the users from each other, except in ActiveLists, reaches users behind a firewall for messages, and converts text between clients with different code pages. It replaces ICQ_LEGACY_DIRECT_CONNECTIONS, except between ICQ Groupware clients. External programs such as NetMeeting cannot connect through the relay."`
 	RelayAdvertisedIP  string        `envconfig:"ICQ_LEGACY_RELAY_ADVERTISED_IP" required:"false" basic:"127.0.0.1" ssl:"127.0.0.1" description:"IPv4 address at which clients reach the relay for legacy ICQ clients. Required when ICQ_LEGACY_RELAY_ENABLED is true."`
 	RelayPorts         string        `envconfig:"ICQ_LEGACY_RELAY_PORTS" required:"false" basic:"41000-41999" ssl:"41000-41999" description:"Range of TCP ports for the relay for legacy ICQ clients. Each user needs one port, and each chat and file transfer needs another one. Clients must reach them directly."`
@@ -291,6 +292,21 @@ func (c *ICQLegacyConfig) DirectConnectionEnabled(version int) bool {
 // legacy clients.
 func (c *ICQLegacyConfig) ParseRelay() (address netip.Addr, first, last uint16, err error) {
 	return parseAdvertised("ICQ_LEGACY_RELAY", c.RelayAdvertisedIP, c.RelayPorts)
+}
+
+// ParseAIMNumbers returns the first and the last number for AIM users, or zeros
+// when none are given out.
+func (c ICQLegacyConfig) ParseAIMNumbers() (first, last uint32, err error) {
+	if c.AIMNumbers == "" {
+		return 0, 0, nil
+	}
+	from, to, _ := strings.Cut(c.AIMNumbers, "-")
+	low, errLow := strconv.ParseUint(strings.TrimSpace(from), 10, 32)
+	high, errHigh := strconv.ParseUint(strings.TrimSpace(to), 10, 32)
+	if errLow != nil || errHigh != nil || low < 10000 || high < low || high > 2147483646 {
+		return 0, 0, fmt.Errorf("invalid ICQ_LEGACY_AIM_NUMBERS %q: want FIRST-LAST from 10000 to 2147483646", c.AIMNumbers)
+	}
+	return uint32(low), uint32(high), nil
 }
 
 // ParseSocks returns the address and the first and last UDP port of the SOCKS5
@@ -708,6 +724,9 @@ func (c *Config) Validate() error {
 		if _, _, _, err := c.ICQLegacy.ParseRelay(); err != nil {
 			return err
 		}
+	}
+	if _, _, err := c.ICQLegacy.ParseAIMNumbers(); err != nil {
+		return err
 	}
 	if c.ICQLegacy.Enabled && c.ICQLegacy.SocksEnabled {
 		// Clients behind a proxy open their direct connections through it, and the

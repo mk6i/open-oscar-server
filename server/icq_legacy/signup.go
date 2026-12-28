@@ -79,7 +79,7 @@ func (s *ICQLegacyService) deliverSignupNotices(ctx context.Context, uin uint32,
 // has those parts set that are done.
 func (s *ICQLegacyService) deliverSignupNotice(ctx context.Context, match state.ICQSignupWatch, uin uint32, store bool) (state.ICQSignupWatch, error) {
 	done := state.ICQSignupWatch{Watcher: match.Watcher, Email: match.Email}
-	rel, err := s.relationshipFetcher.Relationship(ctx, uinScreenName(match.Watcher), uinScreenName(match.Registered))
+	rel, err := s.relationshipFetcher.Relationship(ctx, s.nameOf(match.Watcher), s.nameOf(match.Registered))
 	if err != nil {
 		return done, err
 	}

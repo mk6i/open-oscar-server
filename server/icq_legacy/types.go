@@ -125,6 +125,8 @@ type LegacySession struct {
 	// the client has arrived.
 	awaitsInvisibleList bool
 
+	names *ScreenNames // of the users on the lists
+
 	// listedViewers holds the users on the lists that the OSCAR session has.
 	listedViewers []uint32
 
@@ -339,13 +341,13 @@ func (s *LegacySession) applyVisibilityLists() []state.IdentScreenName {
 
 	before := make([]bool, len(viewers))
 	for i, uin := range viewers {
-		before[i] = oscarSession.VisibleTo(uinScreenName(uin))
+		before[i] = oscarSession.VisibleTo(s.names.nameOf(uin))
 	}
-	oscarSession.SetVisibilityLists(uinScreenNames(visible), uinScreenNames(s.InvisibleList))
+	oscarSession.SetVisibilityLists(s.names.namesOf(visible), s.names.namesOf(s.InvisibleList))
 
 	var changed []state.IdentScreenName
 	for i, uin := range viewers {
-		if viewer := uinScreenName(uin); oscarSession.VisibleTo(viewer) != before[i] {
+		if viewer := s.names.nameOf(uin); oscarSession.VisibleTo(viewer) != before[i] {
 			changed = append(changed, viewer)
 		}
 	}
@@ -359,7 +361,7 @@ func (s *LegacySession) usersOnBothLists() []state.IdentScreenName {
 	var both []state.IdentScreenName
 	for _, uin := range s.VisibleList {
 		if slices.Contains(s.InvisibleList, uin) {
-			both = append(both, uinScreenName(uin))
+			both = append(both, s.names.nameOf(uin))
 		}
 	}
 	return both

@@ -276,6 +276,9 @@ packages:
       SignupWatchStore:
         config:
           filename: "mock_signup_watch_store_test.go"
+      ScreenNameNumberStore:
+        config:
+          filename: "mock_screen_name_number_store_test.go"
       RelationshipFetcher:
         config:
           filename: "mock_relationship_fetcher_test.go"

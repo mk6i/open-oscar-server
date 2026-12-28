@@ -1277,7 +1277,7 @@ func TestICQLegacyService_ProcessVisibilityLists(t *testing.T) {
 		session.Instance.SetUserStatusBitmask(status)
 		broadcaster := newMockBuddyBroadcaster(t)
 		expect := func(viewers ...uint32) {
-			broadcaster.EXPECT().BroadcastPresence(mock.Anything, session.Instance.Session(), uinScreenNames(viewers)).
+			broadcaster.EXPECT().BroadcastPresence(mock.Anything, session.Instance.Session(), (*ScreenNames)(nil).namesOf(viewers)).
 				Return(nil).Once()
 		}
 		visibleTo := func() []bool {

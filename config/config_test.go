@@ -1629,3 +1629,25 @@ func TestICQLegacyConfig_ParseSocks(t *testing.T) {
 	cfg.Enabled, cfg.SocksEnabled, cfg.SocksListener = true, true, "0.0.0.0:1080"
 	assert.ErrorContains(t, (&Config{ICQLegacy: cfg}).Validate(), "ICQ_LEGACY_RELAY_ENABLED")
 }
+
+func TestICQLegacyConfig_ParseAIMNumbers(t *testing.T) {
+	tests := []struct {
+		value       string
+		first, last uint32
+		wantErr     bool
+	}{
+		{value: ""},
+		{value: "900000000-999999999", first: 900000000, last: 999999999},
+		{value: "10000 - 10000", first: 10000, last: 10000},
+		{value: "9999-20000", wantErr: true},
+		{value: "20000-10000", wantErr: true},
+		{value: "900000000", wantErr: true},
+		{value: "900000000-4000000000", wantErr: true},
+	}
+	for _, tt := range tests {
+		first, last, err := ICQLegacyConfig{AIMNumbers: tt.value}.ParseAIMNumbers()
+		assert.Equal(t, tt.wantErr, err != nil, tt.value)
+		assert.Equal(t, tt.first, first, tt.value)
+		assert.Equal(t, tt.last, last, tt.value)
+	}
+}

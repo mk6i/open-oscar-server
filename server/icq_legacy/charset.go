@@ -51,7 +51,7 @@ func userCharset(info state.ICQInfo) encoding.Encoding {
 // UserCharset returns the code page of a user's legacy client, or nil when the
 // server default applies.
 func (s *ICQLegacyService) UserCharset(ctx context.Context, uin uint32) encoding.Encoding {
-	user, err := s.userManager.User(ctx, uinScreenName(uin))
+	user, err := s.userManager.User(ctx, s.nameOf(uin))
 	if err != nil && !errors.Is(err, state.ErrNoUser) {
 		s.logger.Error("failed to get the code page of a user", "uin", uin, "err", err)
 	}
@@ -106,10 +106,13 @@ func convertMessage(from, to encoding.Encoding, msgType uint16, text string) str
 }
 
 // plainText converts the text of a plain message to a code page. Text that is
-// not UTF-8 is in the server default.
-func plainText(serverDefault, to encoding.Encoding, text string) string {
+// not UTF-8 is in the server default, and that of AIM users is HTML.
+func plainText(serverDefault, to encoding.Encoding, sender state.IdentScreenName, text string) string {
 	if !utf8.ValidString(text) {
 		text = decodeLegacyText(serverDefault, text)
+	}
+	if sender.UIN() == 0 {
+		text = textFromHTML(text)
 	}
 	return encodeLegacyText(to, text)
 }
@@ -152,7 +155,7 @@ func (s *ICQLegacyService) firstCountryCharset(ctx context.Context, uin uint32, 
 	if session == nil || session.textCharset(s.charset) == charset {
 		return nil, nil
 	}
-	user, err := s.userManager.User(ctx, uinScreenName(uin))
+	user, err := s.userManager.User(ctx, s.nameOf(uin))
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +169,7 @@ func (s *ICQLegacyService) firstCountryCharset(ctx context.Context, uin uint32, 
 // stored profile with it. Clients send the names before the country.
 func (s *ICQLegacyService) changeCharset(ctx context.Context, uin uint32, charset encoding.Encoding) error {
 	session := s.legacySessionManager.GetSession(uin)
-	user, err := s.userManager.User(ctx, uinScreenName(uin))
+	user, err := s.userManager.User(ctx, s.nameOf(uin))
 	if err != nil {
 		return err
 	}
@@ -174,7 +177,7 @@ func (s *ICQLegacyService) changeCharset(ctx context.Context, uin uint32, charse
 		return nil
 	}
 	recodeProfile(&user.ICQInfo, session.textCharset(s.charset), charset)
-	if err := s.userUpdater.SetICQInfo(ctx, uinScreenName(uin), user.ICQInfo); err != nil {
+	if err := s.userUpdater.SetICQInfo(ctx, s.nameOf(uin), user.ICQInfo); err != nil {
 		return err
 	}
 	session.setCharset(charset)

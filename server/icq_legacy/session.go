@@ -1,6 +1,7 @@
 package icq_legacy
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"log/slog"
@@ -31,7 +32,8 @@ type LegacySessionManager struct {
 	logger           *slog.Logger
 	mu               sync.RWMutex
 
-	relay *PeerRelay // carries the connections between clients, nil when they connect directly
+	names *ScreenNames // numbers of the users who have a screen name
+	relay *PeerRelay   // carries the connections between clients, nil when they connect directly
 }
 
 // clientID identifies a running client program by its user and by the local
@@ -107,6 +109,30 @@ func (m *LegacySessionManager) SetUserCharset(fn func(uin uint32) encoding.Encod
 	m.userCharset = fn
 }
 
+// SetScreenNames sets the numbers of the users who have a screen name. Must be
+// called before any sessions are created.
+func (m *LegacySessionManager) SetScreenNames(names *ScreenNames) {
+	m.names = names
+}
+
+// screenNames returns the numbers of the users who have a screen name.
+func (m *LegacySessionManager) screenNames() *ScreenNames {
+	if m == nil {
+		return nil
+	}
+	return m.names
+}
+
+// numberOf returns the number of a user, or 0 for a user without one.
+func (m *LegacySessionManager) numberOf(name state.IdentScreenName) uint32 {
+	return m.screenNames().numberOf(name)
+}
+
+// assignNumber is numberOf that gives a user without a number a new one.
+func (m *LegacySessionManager) assignNumber(ctx context.Context, name state.IdentScreenName) uint32 {
+	return m.screenNames().assign(ctx, name)
+}
+
 // charsetOfUser returns the code page of a user's client, or nil for the server
 // default.
 func (m *LegacySessionManager) charsetOfUser(uin uint32) encoding.Encoding {
@@ -139,6 +165,7 @@ func (m *LegacySessionManager) createSession(
 	}
 
 	session := newLegacySession(uin, addr, version, instance)
+	session.names = m.names
 	session.setCharset(charset)
 	prepare(session)
 	m.activateSessionLocked(session)
@@ -163,6 +190,7 @@ func (m *LegacySessionManager) createSession(
 func (m *LegacySessionManager) createListHost(uin, owner uint32, addr *net.UDPAddr, prepare func(*LegacySession)) *LegacySession {
 	charset := m.charsetOfUser(owner)
 	session := newLegacySession(uin, addr, ICQLegacyVersionV5, nil)
+	session.names = m.names
 	session.setCharset(charset)
 	prepare(session)
 
@@ -202,6 +230,7 @@ func (m *LegacySessionManager) CreatePendingSession(uin uint32, addr *net.UDPAdd
 	}
 
 	session := newLegacySession(uin, addr, version, nil)
+	session.names = m.names
 	session.charset = charset
 	m.sessions[uin] = session
 	displaced := m.claimAddrLocked(session)

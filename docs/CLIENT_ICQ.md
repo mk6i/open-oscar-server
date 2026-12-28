@@ -228,6 +228,22 @@ the server and port 1080. A user name and password are not needed.
   stay open. Connections to ActiveLists do not use the proxy.
 - The proxy does not carry direct connections between ICQ Groupware clients.
 
+### AIM Users
+
+Old clients know users only by number. AIM users, who have a screen name, get a
+number from the range in `ICQ_LEGACY_AIM_NUMBERS` with their first message to an
+old client. Old clients can answer, add the number as a contact and see whether
+the user is online or away. The screen name is shown as the nickname.
+
+- A number belongs to its screen name forever, because old clients keep their
+  contacts by number. Nobody can log in with such a number or create an account
+  for it.
+- If `ICQ_LEGACY_AIM_NUMBERS` is missing or empty, no numbers are given out.
+  Messages of AIM users without a number do not reach old clients that are
+  online, and those stored for later show the sender as number 0.
+- Old clients can't search for a screen name.
+- Chats, file transfers and authorization requests do not reach AIM users.
+
 ### ActiveLists
 
 ICQ 99b and 2000a have ActiveLists: moderated groups with a member list, messages

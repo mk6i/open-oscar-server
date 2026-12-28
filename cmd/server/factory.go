@@ -35,6 +35,8 @@ import (
 // Container groups common dependencies together.
 type Container struct {
 	arsServer              *oscar.ARSServer
+	createAccount          state.CreateAccountFunc
+	icqScreenNames         *icq_legacy.ScreenNames
 	cfg                    config.Config
 	chatSessionManager     *state.InMemoryChatSessionManager
 	hmacCookieBaker        state.HMACCookieBaker
@@ -89,12 +91,24 @@ func MakeCommonDeps() (Container, error) {
 		return c, fmt.Errorf("unable to create feedbag store: %s", err.Error())
 	}
 
+	c.logger = oscarmiddleware.NewLogger(c.cfg)
+
+	firstAIMNumber, lastAIMNumber, err := c.cfg.ICQLegacy.ParseAIMNumbers()
+	if err != nil {
+		return c, err
+	}
+	c.icqScreenNames, err = icq_legacy.NewScreenNames(
+		context.Background(), c.sqLiteUserStore, firstAIMNumber, lastAIMNumber, c.logger)
+	if err != nil {
+		return c, err
+	}
+	c.createAccount = c.icqScreenNames.GuardAccounts(state.NewAccountCreator(c.sqLiteUserStore.InsertUser))
+
 	c.hmacCookieBaker, err = state.NewHMACCookieBaker()
 	if err != nil {
 		return c, fmt.Errorf("unable to create HMAC cookie baker: %s", err.Error())
 	}
 
-	c.logger = oscarmiddleware.NewLogger(c.cfg)
 	c.inMemorySessionManager = state.NewInMemorySessionManager(c.logger)
 	c.chatSessionManager = state.NewInMemoryChatSessionManager(c.logger)
 	c.webAPISessionManager = webapi.NewSessionManager()
@@ -306,7 +320,7 @@ func OSCAR(deps Container) *oscar.Server {
 		deps.sqLiteUserStore,
 		deps.sqLiteUserStore,
 		deps.rateLimitClasses,
-		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+		deps.createAccount,
 		logger,
 	)
 	bartService := foodgroup.NewBARTService(
@@ -416,7 +430,7 @@ func KerberosAPI(deps Container) *kerberos.Server {
 		deps.sqLiteUserStore,
 		deps.sqLiteUserStore,
 		deps.rateLimitClasses,
-		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+		deps.createAccount,
 		logger,
 	)
 	return kerberos.NewKerberosServer(deps.Listeners, logger, authService)
@@ -462,7 +476,7 @@ func MgmtAPI(deps Container) *http.Server {
 		deps.sqLiteUserStore,          // icqCatalogManager
 		deps.sqLiteUserStore,          // icqUsageReportManager
 		deps.sqLiteUserStore,          // icqActiveListManager
-		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+		deps.createAccount,
 		logger,
 	)
 }
@@ -549,7 +563,7 @@ func WebAPI(deps Container) *webapi.Server {
 			deps.sqLiteUserStore,
 			deps.sqLiteUserStore,
 			deps.rateLimitClasses,
-			state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+			deps.createAccount,
 			logger,
 		),
 		BuddyListRegistry: deps.sqLiteUserStore,
@@ -614,7 +628,7 @@ func ICQLegacy(deps Container) (*icq_legacy.LegacyServer, *icq_legacy.PeerRelay,
 		deps.sqLiteUserStore,
 		deps.sqLiteUserStore,
 		deps.rateLimitClasses,
-		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+		deps.createAccount,
 		logger,
 	)
 
@@ -636,7 +650,7 @@ func ICQLegacy(deps Container) (*icq_legacy.LegacyServer, *icq_legacy.PeerRelay,
 		authService,
 		deps.sqLiteUserStore, // userManager
 		deps.sqLiteUserStore, // accountManager
-		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+		deps.createAccount,
 		deps.inMemorySessionManager, // sessionRetriever
 		buddyService,                // buddyBroadcaster
 		deps.sqLiteUserStore,        // offlineMessageManager
@@ -660,6 +674,8 @@ func ICQLegacy(deps Container) (*icq_legacy.LegacyServer, *icq_legacy.PeerRelay,
 	sessionManager.SetOnUndelivered(func(messages []icq_legacy.LegacyOfflineMessage) {
 		icqLegacyService.StoreUndelivered(context.Background(), messages)
 	})
+
+	sessionManager.SetScreenNames(deps.icqScreenNames)
 
 	sessionManager.SetUserCharset(func(uin uint32) encoding.Encoding {
 		return icqLegacyService.UserCharset(context.Background(), uin)

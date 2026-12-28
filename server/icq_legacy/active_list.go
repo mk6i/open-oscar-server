@@ -164,7 +164,7 @@ func (s *ICQLegacyService) SendActiveListAnswer(ctx context.Context, list, to ui
 	if entry == nil {
 		return state.ErrNoICQActiveList
 	}
-	rel, err := s.relationshipFetcher.Relationship(ctx, uinScreenName(to), uinScreenName(list))
+	rel, err := s.relationshipFetcher.Relationship(ctx, s.nameOf(to), s.nameOf(list))
 	if err != nil {
 		return err
 	}
