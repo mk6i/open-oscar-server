@@ -86,9 +86,6 @@ var defaultARSLimits = arsLimits{
 	uncountedBytes:      8 * 1024,    // 8 KiB
 }
 
-// handler serves a connection from one of the server's listeners.
-type handler func(ctx context.Context, conn bufferedConn, endpointCfg config.Endpoint) error
-
 // ARSServer is the AOL proxy server (ARS). Only signed-on users get a
 // session: the creator opens it from the address it is signed on at, names its
 // peer in a rendezvous proposal sent through the OSCAR server, and that peer

@@ -374,7 +374,7 @@ func OSCAR(deps Container) *oscar.Server {
 		buddyService,
 		logger,
 		oServiceService,
-		oscar.Handler{
+		oscar.SNACHandler{
 			AdminService:      adminService,
 			BARTService:       bartService,
 			BuddyService:      buddyService,

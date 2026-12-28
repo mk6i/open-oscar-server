@@ -28,9 +28,9 @@ type ResponseWriter interface {
 	SendSNAC(frame wire.SNACFrame, body any) error
 }
 
-// Handler defines a structure for routing OSCAR protocol requests to
+// SNACHandler defines a structure for routing OSCAR protocol requests to
 // appropriate handlers based on group:subGroup identifiers.
-type Handler struct {
+type SNACHandler struct {
 	AdminService
 	BARTService
 	BuddyService
@@ -48,7 +48,7 @@ type Handler struct {
 	middleware.RouteLogger
 }
 
-func (rt Handler) AdminConfirmRequest(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) AdminConfirmRequest(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
 	outSNAC, err := rt.ConfirmRequest(ctx, instance, inFrame)
 	if err != nil {
 		return err
@@ -57,7 +57,7 @@ func (rt Handler) AdminConfirmRequest(ctx context.Context, instance *state.Sessi
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) AdminInfoQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) AdminInfoQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x07_0x02_AdminInfoQuery{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -70,7 +70,7 @@ func (rt Handler) AdminInfoQuery(ctx context.Context, instance *state.SessionIns
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) AdminInfoChangeRequest(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) AdminInfoChangeRequest(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x07_0x04_AdminInfoChangeRequest{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -83,32 +83,32 @@ func (rt Handler) AdminInfoChangeRequest(ctx context.Context, instance *state.Se
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) AlertNotifyCapabilities(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) AlertNotifyCapabilities(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
 	rt.LogRequest(ctx, inFrame, nil)
 	return nil
 }
 
-func (rt Handler) AlertNotifyDisplayCapabilities(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) AlertNotifyDisplayCapabilities(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
 	rt.LogRequest(ctx, inFrame, nil)
 	return nil
 }
 
-func (rt Handler) InviteRequest(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) InviteRequest(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
 	rt.LogRequest(ctx, inFrame, nil)
 	return nil
 }
 
-func (rt Handler) PluginRequest(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) PluginRequest(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
 	rt.LogRequest(ctx, inFrame, nil)
 	return nil
 }
 
-func (rt Handler) MDirRequest(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) MDirRequest(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
 	rt.LogRequest(ctx, inFrame, nil)
 	return nil
 }
 
-func (rt Handler) BARTUploadQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) BARTUploadQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x10_0x02_BARTUploadQuery{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -121,7 +121,7 @@ func (rt Handler) BARTUploadQuery(ctx context.Context, instance *state.SessionIn
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) BARTDownloadQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) BARTDownloadQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x10_0x04_BARTDownloadQuery{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -134,7 +134,7 @@ func (rt Handler) BARTDownloadQuery(ctx context.Context, instance *state.Session
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) BARTDownload2Query(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) BARTDownload2Query(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x10_0x06_BARTDownload2Query{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -152,7 +152,7 @@ func (rt Handler) BARTDownload2Query(ctx context.Context, instance *state.Sessio
 	return nil
 }
 
-func (rt Handler) BuddyRightsQuery(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) BuddyRightsQuery(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inSNAC := wire.SNAC_0x03_0x02_BuddyRightsQuery{}
 	if err := wire.UnmarshalBE(&inSNAC, r); err != nil {
 		return err
@@ -162,7 +162,7 @@ func (rt Handler) BuddyRightsQuery(ctx context.Context, _ *state.SessionInstance
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) BuddyAddBuddies(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) BuddyAddBuddies(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inSNAC := wire.SNAC_0x03_0x04_BuddyAddBuddies{}
 	if err := wire.UnmarshalBE(&inSNAC, r); err != nil {
 		return err
@@ -182,7 +182,7 @@ func (rt Handler) BuddyAddBuddies(ctx context.Context, instance *state.SessionIn
 	return nil
 }
 
-func (rt Handler) BuddyDelBuddies(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) BuddyDelBuddies(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inSNAC := wire.SNAC_0x03_0x05_BuddyDelBuddies{}
 	if err := wire.UnmarshalBE(&inSNAC, r); err != nil {
 		return err
@@ -191,7 +191,7 @@ func (rt Handler) BuddyDelBuddies(ctx context.Context, instance *state.SessionIn
 	return rt.DelBuddies(ctx, instance, inSNAC)
 }
 
-func (rt Handler) BuddyAddTempBuddies(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) BuddyAddTempBuddies(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inSNAC := wire.SNAC_0x03_0x0F_BuddyAddTempBuddies{}
 	if err := wire.UnmarshalBE(&inSNAC, r); err != nil {
 		return err
@@ -211,7 +211,7 @@ func (rt Handler) BuddyAddTempBuddies(ctx context.Context, instance *state.Sessi
 	return nil
 }
 
-func (rt Handler) BuddyDelTempBuddies(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) BuddyDelTempBuddies(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inSNAC := wire.SNAC_0x03_0x10_BuddyDelTempBuddies{}
 	if err := wire.UnmarshalBE(&inSNAC, r); err != nil {
 		return err
@@ -220,7 +220,7 @@ func (rt Handler) BuddyDelTempBuddies(ctx context.Context, instance *state.Sessi
 	return rt.DelTempBuddies(ctx, instance, inSNAC)
 }
 
-func (rt Handler) ChatChannelMsgToHost(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) ChatChannelMsgToHost(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x0E_0x05_ChatChannelMsgToHost{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -237,13 +237,13 @@ func (rt Handler) ChatChannelMsgToHost(ctx context.Context, instance *state.Sess
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) ChatNavRequestChatRights(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) ChatNavRequestChatRights(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
 	outSNAC := rt.RequestChatRights(ctx, inFrame)
 	rt.LogRequestAndResponse(ctx, inFrame, nil, outSNAC.Frame, outSNAC.Body)
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) ChatNavRequestExchangeInfo(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) ChatNavRequestExchangeInfo(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x0D_0x03_ChatNavRequestExchangeInfo{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -256,7 +256,7 @@ func (rt Handler) ChatNavRequestExchangeInfo(ctx context.Context, _ *state.Sessi
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) ChatNavRequestRoomInfo(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) ChatNavRequestRoomInfo(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x0D_0x04_ChatNavRequestRoomInfo{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -269,7 +269,7 @@ func (rt Handler) ChatNavRequestRoomInfo(ctx context.Context, _ *state.SessionIn
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) ChatNavCreateRoom(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) ChatNavCreateRoom(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x0E_0x02_ChatRoomInfoUpdate{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -284,7 +284,7 @@ func (rt Handler) ChatNavCreateRoom(ctx context.Context, instance *state.Session
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) FeedbagRightsQuery(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) FeedbagRightsQuery(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x13_0x02_FeedbagRightsQuery{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -294,7 +294,7 @@ func (rt Handler) FeedbagRightsQuery(ctx context.Context, _ *state.SessionInstan
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) FeedbagQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) FeedbagQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
 	outSNAC, err := rt.Query(ctx, instance, inFrame)
 	if err != nil {
 		return err
@@ -303,7 +303,7 @@ func (rt Handler) FeedbagQuery(ctx context.Context, instance *state.SessionInsta
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) FeedbagQueryIfModified(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) FeedbagQueryIfModified(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x13_0x05_FeedbagQueryIfModified{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -316,12 +316,12 @@ func (rt Handler) FeedbagQueryIfModified(ctx context.Context, instance *state.Se
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) FeedbagUse(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) FeedbagUse(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, _ ResponseWriter) error {
 	rt.LogRequest(ctx, inFrame, nil)
 	return rt.Use(ctx, instance)
 }
 
-func (rt Handler) FeedbagInsertItem(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) FeedbagInsertItem(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x13_0x08_FeedbagInsertItem{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -338,7 +338,7 @@ func (rt Handler) FeedbagInsertItem(ctx context.Context, instance *state.Session
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) FeedbagUpdateItem(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) FeedbagUpdateItem(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x13_0x09_FeedbagUpdateItem{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -355,7 +355,7 @@ func (rt Handler) FeedbagUpdateItem(ctx context.Context, instance *state.Session
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) FeedbagDeleteItem(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) FeedbagDeleteItem(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x13_0x0A_FeedbagDeleteItem{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -372,7 +372,7 @@ func (rt Handler) FeedbagDeleteItem(ctx context.Context, instance *state.Session
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) FeedbagStartCluster(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) FeedbagStartCluster(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
 	inBody := wire.SNAC_0x13_0x11_FeedbagStartCluster{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -382,7 +382,7 @@ func (rt Handler) FeedbagStartCluster(ctx context.Context, instance *state.Sessi
 	return nil
 }
 
-func (rt Handler) FeedbagEndCluster(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) FeedbagEndCluster(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	if err := rt.EndCluster(ctx, instance, inFrame); err != nil {
 		return err
 	}
@@ -390,7 +390,7 @@ func (rt Handler) FeedbagEndCluster(ctx context.Context, instance *state.Session
 	return nil
 }
 
-func (rt Handler) FeedbagPreAuthorizeBuddy(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) FeedbagPreAuthorizeBuddy(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x13_0x14_FeedbagPreAuthorizeBuddy{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -407,7 +407,7 @@ func (rt Handler) FeedbagPreAuthorizeBuddy(ctx context.Context, instance *state.
 	return nil
 }
 
-func (rt Handler) FeedbagRemoveMe(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) FeedbagRemoveMe(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
 	inBody := wire.SNAC_0x13_0x16_FeedbagRemoveMe{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -419,7 +419,7 @@ func (rt Handler) FeedbagRemoveMe(ctx context.Context, instance *state.SessionIn
 	return nil
 }
 
-func (rt Handler) FeedbagRequestAuthorizeToHost(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) FeedbagRequestAuthorizeToHost(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x13_0x18_FeedbagRequestAuthorizationToHost{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -431,7 +431,7 @@ func (rt Handler) FeedbagRequestAuthorizeToHost(ctx context.Context, instance *s
 	return nil
 }
 
-func (rt Handler) FeedbagRespondAuthorizeToHost(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) FeedbagRespondAuthorizeToHost(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x13_0x1A_FeedbagRespondAuthorizeToHost{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -443,19 +443,19 @@ func (rt Handler) FeedbagRespondAuthorizeToHost(ctx context.Context, instance *s
 	return nil
 }
 
-func (rt Handler) ICBMAddParameters(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) ICBMAddParameters(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
 	inBody := wire.SNAC_0x04_0x02_ICBMAddParameters{}
 	rt.LogRequest(ctx, inFrame, inBody)
 	return wire.UnmarshalBE(&inBody, r)
 }
 
-func (rt Handler) ICBMParameterQuery(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) ICBMParameterQuery(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
 	outSNAC := rt.ParameterQuery(ctx, inFrame)
 	rt.LogRequestAndResponse(ctx, inFrame, outSNAC, outSNAC.Frame, outSNAC.Body)
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) ICBMChannelMsgToHost(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) ICBMChannelMsgToHost(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -472,7 +472,7 @@ func (rt Handler) ICBMChannelMsgToHost(ctx context.Context, instance *state.Sess
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) ICBMEvilRequest(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) ICBMEvilRequest(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x04_0x08_ICBMEvilRequest{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -485,7 +485,7 @@ func (rt Handler) ICBMEvilRequest(ctx context.Context, instance *state.SessionIn
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) ICBMClientErr(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) ICBMClientErr(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
 	inBody := wire.SNAC_0x04_0x0B_ICBMClientErr{}
 	rt.LogRequest(ctx, inFrame, inBody)
 	err := wire.UnmarshalBE(&inBody, r)
@@ -495,7 +495,7 @@ func (rt Handler) ICBMClientErr(ctx context.Context, instance *state.SessionInst
 	return rt.ClientErr(ctx, instance, inFrame, inBody)
 }
 
-func (rt Handler) ICBMClientEvent(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) ICBMClientEvent(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
 	inBody := wire.SNAC_0x04_0x14_ICBMClientEvent{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -504,7 +504,7 @@ func (rt Handler) ICBMClientEvent(ctx context.Context, instance *state.SessionIn
 	return rt.ClientEvent(ctx, instance, inFrame, inBody)
 }
 
-func (rt Handler) ICBMOfflineRetrieve(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, rw ResponseWriter) error {
+func (rt SNACHandler) ICBMOfflineRetrieve(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, rw ResponseWriter) error {
 	outSNAC, err := rt.OfflineRetrieve(ctx, instance, inFrame)
 	if err != nil {
 		return err
@@ -513,7 +513,7 @@ func (rt Handler) ICBMOfflineRetrieve(ctx context.Context, instance *state.Sessi
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) ICQDBQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) ICQDBQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x15_0x02_BQuery{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -732,13 +732,13 @@ func (rt Handler) ICQDBQuery(ctx context.Context, instance *state.SessionInstanc
 	return nil
 }
 
-func (rt Handler) LocateRightsQuery(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) LocateRightsQuery(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
 	outSNAC := rt.LocateService.RightsQuery(ctx, inFrame)
 	rt.LogRequestAndResponse(ctx, inFrame, nil, outSNAC.Frame, outSNAC.Body)
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) LocateSetInfo(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) LocateSetInfo(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
 	inBody := wire.SNAC_0x02_0x04_LocateSetInfo{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -747,7 +747,7 @@ func (rt Handler) LocateSetInfo(ctx context.Context, instance *state.SessionInst
 	return rt.SetInfo(ctx, instance, inBody)
 }
 
-func (rt Handler) LocateSetDirInfo(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) LocateSetDirInfo(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x02_0x09_LocateSetDirInfo{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -760,7 +760,7 @@ func (rt Handler) LocateSetDirInfo(ctx context.Context, instance *state.SessionI
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) LocateGetDirInfo(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) LocateGetDirInfo(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x02_0x0B_LocateGetDirInfo{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -773,7 +773,7 @@ func (rt Handler) LocateGetDirInfo(ctx context.Context, _ *state.SessionInstance
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) LocateSetKeywordInfo(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) LocateSetKeywordInfo(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x02_0x0F_LocateSetKeywordInfo{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -786,7 +786,7 @@ func (rt Handler) LocateSetKeywordInfo(ctx context.Context, instance *state.Sess
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) LocateUserInfoQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) LocateUserInfoQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x02_0x05_LocateUserInfoQuery{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -799,7 +799,7 @@ func (rt Handler) LocateUserInfoQuery(ctx context.Context, instance *state.Sessi
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) LocateUserInfoQuery2(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) LocateUserInfoQuery2(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x02_0x15_LocateUserInfoQuery2{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -818,7 +818,7 @@ func (rt Handler) LocateUserInfoQuery2(ctx context.Context, instance *state.Sess
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) ODirInfoQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) ODirInfoQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x0F_0x02_InfoQuery{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -831,7 +831,7 @@ func (rt Handler) ODirInfoQuery(ctx context.Context, instance *state.SessionInst
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) ODirKeywordListQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) ODirKeywordListQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	outSNAC, err := rt.KeywordListQuery(ctx, inFrame)
 	if err != nil {
 		return err
@@ -840,13 +840,13 @@ func (rt Handler) ODirKeywordListQuery(ctx context.Context, instance *state.Sess
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) OServiceRateParamsQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) OServiceRateParamsQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
 	outSNAC := rt.RateParamsQuery(ctx, instance, inFrame)
 	rt.LogRequestAndResponse(ctx, inFrame, nil, outSNAC.Frame, outSNAC.Body)
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) OServiceRateParamsSubAdd(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) OServiceRateParamsSubAdd(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x01_0x08_OServiceRateParamsSubAdd{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -856,19 +856,19 @@ func (rt Handler) OServiceRateParamsSubAdd(ctx context.Context, instance *state.
 	return nil
 }
 
-func (rt Handler) OServiceUserInfoQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) OServiceUserInfoQuery(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
 	outSNAC := rt.OServiceService.UserInfoQuery(ctx, instance, inFrame)
 	rt.LogRequestAndResponse(ctx, inFrame, nil, outSNAC.Frame, outSNAC.Body)
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) OServiceProbeReq(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) OServiceProbeReq(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
 	outSNAC := rt.ProbeReq(ctx, inFrame)
 	rt.LogRequestAndResponse(ctx, inFrame, nil, outSNAC.Frame, outSNAC.Body)
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) OServiceIdleNotification(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) OServiceIdleNotification(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
 	inBody := wire.SNAC_0x01_0x11_OServiceIdleNotification{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -877,7 +877,7 @@ func (rt Handler) OServiceIdleNotification(ctx context.Context, instance *state.
 	return rt.IdleNotification(ctx, instance, inBody)
 }
 
-func (rt Handler) OServiceClientVersions(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) OServiceClientVersions(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x01_0x17_OServiceClientVersions{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -892,7 +892,7 @@ func (rt Handler) OServiceClientVersions(ctx context.Context, instance *state.Se
 	return nil
 }
 
-func (rt Handler) OServiceSetUserInfoFields(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) OServiceSetUserInfoFields(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
 	inBody := wire.SNAC_0x01_0x1E_OServiceSetUserInfoFields{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -901,13 +901,13 @@ func (rt Handler) OServiceSetUserInfoFields(ctx context.Context, instance *state
 	return rt.SetUserInfoFields(ctx, instance, inFrame, inBody)
 }
 
-func (rt Handler) OServiceNoop(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) OServiceNoop(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
 	// no-op keep-alive
 	rt.LogRequest(ctx, inFrame, nil)
 	return nil
 }
 
-func (rt Handler) OServiceSetPrivacyFlags(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) OServiceSetPrivacyFlags(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
 	inBody := wire.SNAC_0x01_0x14_OServiceSetPrivacyFlags{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -917,7 +917,7 @@ func (rt Handler) OServiceSetPrivacyFlags(ctx context.Context, instance *state.S
 	return nil
 }
 
-func (rt Handler) OServiceServiceRequest(ctx context.Context, service uint16, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter, endpointCfg config.Endpoint) error {
+func (rt SNACHandler) OServiceServiceRequest(ctx context.Context, service uint16, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter, endpointCfg config.Endpoint) error {
 	inBody := wire.SNAC_0x01_0x04_OServiceServiceRequest{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -930,7 +930,7 @@ func (rt Handler) OServiceServiceRequest(ctx context.Context, service uint16, in
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) OServiceClientOnline(ctx context.Context, service uint16, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
+func (rt SNACHandler) OServiceClientOnline(ctx context.Context, service uint16, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, _ ResponseWriter) error {
 	inBody := wire.SNAC_0x01_0x02_OServiceClientOnline{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -940,13 +940,13 @@ func (rt Handler) OServiceClientOnline(ctx context.Context, service uint16, inst
 	return rt.ClientOnline(ctx, service, inBody, instance)
 }
 
-func (rt Handler) PermitDenyRightsQuery(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) PermitDenyRightsQuery(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, _ io.Reader, rw ResponseWriter) error {
 	outSNAC := rt.PermitDenyService.RightsQuery(ctx, inFrame)
 	rt.LogRequestAndResponse(ctx, inFrame, nil, outSNAC.Frame, outSNAC.Body)
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) PermitDenyAddDenyListEntries(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) PermitDenyAddDenyListEntries(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x09_0x07_PermitDenyAddDenyListEntries{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -955,7 +955,7 @@ func (rt Handler) PermitDenyAddDenyListEntries(ctx context.Context, instance *st
 	return rt.AddDenyListEntries(ctx, instance, inBody)
 }
 
-func (rt Handler) PermitDenyDelDenyListEntries(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) PermitDenyDelDenyListEntries(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x09_0x08_PermitDenyDelDenyListEntries{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -964,7 +964,7 @@ func (rt Handler) PermitDenyDelDenyListEntries(ctx context.Context, instance *st
 	return rt.DelDenyListEntries(ctx, instance, inBody)
 }
 
-func (rt Handler) PermitDenyAddPermListEntries(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) PermitDenyAddPermListEntries(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x09_0x05_PermitDenyAddPermListEntries{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -973,7 +973,7 @@ func (rt Handler) PermitDenyAddPermListEntries(ctx context.Context, instance *st
 	return rt.AddPermListEntries(ctx, instance, inBody)
 }
 
-func (rt Handler) PermitDenyDelPermListEntries(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) PermitDenyDelPermListEntries(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x09_0x06_PermitDenyDelPermListEntries{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -985,7 +985,7 @@ func (rt Handler) PermitDenyDelPermListEntries(ctx context.Context, instance *st
 // PermitDenySetGroupPermitMask sets the classes of users I can interact with. We don't
 // apply any of these settings to the privacy mechanism, so just log them for
 // now.
-func (rt Handler) PermitDenySetGroupPermitMask(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) PermitDenySetGroupPermitMask(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x09_0x04_PermitDenySetGroupPermitMask{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -1042,7 +1042,7 @@ func (rt Handler) PermitDenySetGroupPermitMask(ctx context.Context, instance *st
 	return nil
 }
 
-func (rt Handler) StatsReportEvents(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) StatsReportEvents(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x0B_0x03_StatsReportEvents{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -1054,7 +1054,7 @@ func (rt Handler) StatsReportEvents(ctx context.Context, _ *state.SessionInstanc
 	return rw.SendSNAC(outSNAC.Frame, outSNAC.Body)
 }
 
-func (rt Handler) UserLookupFindByEmail(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
+func (rt SNACHandler) UserLookupFindByEmail(ctx context.Context, _ *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter) error {
 	inBody := wire.SNAC_0x0A_0x02_UserLookupFindByEmail{}
 	if err := wire.UnmarshalBE(&inBody, r); err != nil {
 		return err
@@ -1071,7 +1071,7 @@ func (rt Handler) UserLookupFindByEmail(ctx context.Context, _ *state.SessionIns
 // its group and subGroup identifiers found in the SNAC frame. It returns an
 // ErrRouteNotFound error if no matching handler is found for the group:subGroup
 // pair in the request.
-func (rt Handler) Handle(ctx context.Context, server uint16, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter, endpointCfg config.Endpoint) error {
+func (rt SNACHandler) Handle(ctx context.Context, server uint16, instance *state.SessionInstance, inFrame wire.SNACFrame, r io.Reader, rw ResponseWriter, endpointCfg config.Endpoint) error {
 	switch inFrame.FoodGroup {
 	case wire.Admin:
 		switch inFrame.SubGroup {
