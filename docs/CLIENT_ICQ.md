@@ -288,6 +288,23 @@ curl http://localhost:8080/icq/usage/100001   # reports of one user
 curl -X DELETE http://localhost:8080/icq/usage
 ```
 
+### Departments
+
+ICQ Groupware clients can show the department of a user and search for its members.
+Switch the list on and fill it with the management API:
+
+```shell
+export ICQ_LEGACY_DEPARTMENTS_ENABLED=true
+```
+
+```shell
+curl -X PUT http://localhost:8080/icq/department \
+  -d '[{"code":1,"name":"Sales"},{"code":2,"name":"Support"}]'
+```
+
+Clients get a changed list at their next login. Other ICQ versions show the name of
+the department in the work details.
+
 ### Future Users
 
 When a search by email finds nobody, a client can ask to be told as soon as the

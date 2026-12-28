@@ -95,6 +95,17 @@ type ChatSessionRetriever interface {
 	AllSessions(cookie string) []*state.Session
 }
 
+// ICQDepartmentManager defines methods for managing the departments that ICQ
+// Groupware clients offer.
+type ICQDepartmentManager interface {
+	// ICQDepartments returns the departments in the order of their codes.
+	ICQDepartments(ctx context.Context) (state.ICQDepartmentList, error)
+
+	// SetICQDepartments replaces the list. It returns state.ErrICQDepartments for
+	// a list that is not valid.
+	SetICQDepartments(ctx context.Context, departments []state.ICQDepartment) error
+}
+
 // ICQActiveListManager defines methods for managing ActiveLists, the moderated
 // lists of legacy ICQ clients.
 type ICQActiveListManager interface {
@@ -237,6 +248,9 @@ type UserManager interface {
 
 // ICQProfileManager defines methods for getting and setting ICQ user profile data.
 type ICQProfileManager interface {
+	// ICQDepartments returns the departments in the order of their codes.
+	ICQDepartments(ctx context.Context) (state.ICQDepartmentList, error)
+
 	// User returns all attributes for a user.
 	User(ctx context.Context, screenName state.IdentScreenName) (*state.User, error)
 
@@ -497,18 +511,23 @@ type icqMoreInfoHandle struct {
 }
 
 type icqWorkInfoHandle struct {
-	Company        string `json:"company"`
-	Department     string `json:"department"`
-	Position       string `json:"position"`
-	OccupationCode uint16 `json:"occupation_code"`
-	Address        string `json:"address"`
-	City           string `json:"city"`
-	State          string `json:"state"`
-	ZIPCode        string `json:"zip"`
-	CountryCode    uint16 `json:"country_code"`
-	Phone          string `json:"phone"`
-	Fax            string `json:"fax"`
-	WebPage        string `json:"web_page"`
+	Company    string `json:"company"`
+	Department string `json:"department"`
+	// DepartmentCode is a code of the list of departments, or 0. A code sets
+	// Department to the name in the list. An update without DepartmentCode or
+	// Pager keeps the stored one.
+	DepartmentCode *uint32 `json:"department_code,omitempty"`
+	Pager          *string `json:"pager,omitempty"`
+	Position       string  `json:"position"`
+	OccupationCode uint16  `json:"occupation_code"`
+	Address        string  `json:"address"`
+	City           string  `json:"city"`
+	State          string  `json:"state"`
+	ZIPCode        string  `json:"zip"`
+	CountryCode    uint16  `json:"country_code"`
+	Phone          string  `json:"phone"`
+	Fax            string  `json:"fax"`
+	WebPage        string  `json:"web_page"`
 }
 
 type icqInterestsHandle struct {

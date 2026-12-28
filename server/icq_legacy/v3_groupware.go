@@ -27,8 +27,6 @@ const (
 	// groupwareOfflineBatch is the number of stored messages sent at a time. The
 	// client asks for the next ones when it confirms them.
 	groupwareOfflineBatch = 5
-	// groupwareListVersion is the version of the department list, which is empty.
-	groupwareListVersion uint32 = 1
 	// groupwareDepartmentList is the kind of list in a catalogue packet (0x0082).
 	groupwareDepartmentList uint16 = 60
 
@@ -351,7 +349,12 @@ func (h *GroupwareHandler) checkPassword(ctx context.Context, addr *net.UDPAddr,
 	} else if ok, err := h.service.ValidateCredentials(ctx, addr, uin, password); err != nil {
 		h.logger.Error("Groupware password check failed", "uin", uin, "err", err)
 	} else if ok {
-		return buildV3Packet(ICQLegacySrvUserDepsList, 0, pkt.RequestID, 0, groupwareDepartments())
+		charset := h.sessions.charsetOfUser(uin)
+		if charset == nil {
+			charset = h.charset
+		}
+		return buildV3Packet(ICQLegacySrvUserDepsList, 0, pkt.RequestID, 0,
+			groupwareDepartments(h.departments(ctx), charset))
 	}
 	return buildV3Packet(ICQLegacySrvPasswordWrong, 0, pkt.RequestID, 0, nil)
 }
@@ -435,7 +438,7 @@ func (h *GroupwareHandler) completeLogin(session *LegacySession, requestID uint1
 	} {
 		body = binary.LittleEndian.AppendUint16(body, id)
 	}
-	body = binary.LittleEndian.AppendUint32(body, groupwareListVersion)
+	body = binary.LittleEndian.AppendUint32(body, h.departments(context.Background()).Version)
 	body = append(body, 0, 0) // no change of the password needed, no right to broadcast
 	for _, word := range groupwareLoginWords {
 		body = binary.LittleEndian.AppendUint16(body, word)
@@ -713,7 +716,17 @@ func (h *GroupwareHandler) handleBroadcastsReq(session *LegacySession, pkt *v3Pa
 // handleDepartmentsReq sends the department list (0x05F0).
 func (h *GroupwareHandler) handleDepartmentsReq(session *LegacySession, pkt *v3Packet) error {
 	body := binary.LittleEndian.AppendUint16(nil, groupwareDepartmentList)
-	return h.reply(session, pkt.RequestID, ICQLegacySrvCatalog, append(body, groupwareDepartments()...))
+	return h.reply(session, pkt.RequestID, ICQLegacySrvCatalog, append(body,
+		groupwareDepartments(h.departments(context.Background()), session.textCharset(h.charset))...))
+}
+
+// departments returns the list of departments, which is empty after an error.
+func (h *GroupwareHandler) departments(ctx context.Context) state.ICQDepartmentList {
+	list, err := h.service.Departments(ctx)
+	if err != nil {
+		h.logger.Error("failed to get the departments", "err", err)
+	}
+	return list
 }
 
 // handleSearch searches the directory (0x05C8).
@@ -820,10 +833,10 @@ func (h *GroupwareHandler) workBody(session *LegacySession, work state.ICQWorkIn
 	body = binary.LittleEndian.AppendUint16(body, country)
 	body = appendString(body, h.field(session, work.Company, 40))
 	body = appendString(body, h.field(session, work.Position, 40))
-	body = binary.LittleEndian.AppendUint32(body, 0) // department
+	body = binary.LittleEndian.AppendUint32(body, work.DepartmentCode)
 	body = appendString(body, h.field(session, work.Phone, 20))
 	body = appendString(body, h.field(session, work.Fax, 20))
-	body = appendString(body, "") // pager
+	body = appendString(body, h.field(session, work.Pager, 20))
 	return binary.LittleEndian.AppendUint32(body, zipNumber(work.ZIPCode))
 }
 
@@ -910,16 +923,17 @@ func setGroupwareBirthday(more *state.ICQMoreInfo, day, month uint8, year, age u
 	more.BirthDay, more.BirthMonth = day, month
 }
 
-// handleSetWork stores the work details of the user (0x0578). The server has no
-// department list and no field for a pager number.
+// handleSetWork stores the work details of the user (0x0578). A new department
+// also changes the name of the department, which other clients show. A server
+// without a list of departments keeps the stored one.
 func (h *GroupwareHandler) handleSetWork(session *LegacySession, pkt *v3Packet) error {
 	r := bodyReader{data: pkt.Data}
 	address, city, workState := h.text(session, &r), h.text(session, &r), h.text(session, &r)
 	country := r.uint16()
 	company, title := h.text(session, &r), h.text(session, &r)
-	r.uint32() // department
+	department := r.uint32()
 	phone, fax := h.text(session, &r), h.text(session, &r)
-	r.string() // pager
+	pager := h.text(session, &r)
 	zip := r.uint32()
 
 	return h.storeDetails(session, pkt, &r, ICQLegacySrvWorkSet, ICQLegacySrvWorkFail,
@@ -932,7 +946,24 @@ func (h *GroupwareHandler) handleSetWork(session *LegacySession, pkt *v3Packet) 
 			if country == profileNotEntered {
 				work.CountryCode = 0
 			}
-			return h.service.UpdateWorkInfo(ctx, session.UIN, work)
+			list, err := h.service.Departments(ctx)
+			if err != nil {
+				return err
+			}
+			name, known := list.Name(department)
+			switch {
+			case len(list.Departments) == 0:
+				department = work.DepartmentCode
+			case !known:
+				department = 0
+			}
+			if department != work.DepartmentCode {
+				work.Department = name
+			}
+			return errors.Join(
+				h.service.UpdateWorkInfo(ctx, session.UIN, work),
+				h.service.UpdateDepartment(ctx, session.UIN, department, pager),
+			)
 		})
 }
 
@@ -1073,7 +1104,7 @@ var groupwareSearchFields = map[uint16]state.ICQDirectoryField{
 	0: state.ICQDirectoryUIN, 1: state.ICQDirectoryNickname, 2: state.ICQDirectoryFirstName,
 	3: state.ICQDirectoryLastName, 4: state.ICQDirectoryEmail, 5: state.ICQDirectoryAge,
 	6: state.ICQDirectoryWorkCity, 7: state.ICQDirectoryWorkState, 8: state.ICQDirectoryWorkCountry,
-	9: state.ICQDirectoryCompany, 10: state.ICQDirectoryPosition, 11: state.ICQDirectoryNothing,
+	9: state.ICQDirectoryCompany, 10: state.ICQDirectoryPosition, 11: state.ICQDirectoryDepartmentCode,
 	12: state.ICQDirectoryCity, 13: state.ICQDirectoryState, 14: state.ICQDirectoryCountry,
 }
 

@@ -452,6 +452,14 @@ type CatalogRetriever interface {
 	ICQCatalogEntries(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error)
 }
 
+// DepartmentStore stores the departments of the organization that runs the server.
+type DepartmentStore interface {
+	ICQDepartments(ctx context.Context) (state.ICQDepartmentList, error)
+	// SetICQDepartment sets the code of the department of a user, 0 for none, and
+	// the number of the pager at work.
+	SetICQDepartment(ctx context.Context, name state.IdentScreenName, code uint32, pager string) error
+}
+
 // SignupWatchStore stores the requests of users about people who are not
 // registered yet.
 type SignupWatchStore interface {

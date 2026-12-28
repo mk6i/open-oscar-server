@@ -104,6 +104,9 @@ packages:
       ICQActiveListManager:
         config:
           filename: "mock_icq_active_list_manager_test.go"
+      ICQDepartmentManager:
+        config:
+          filename: "mock_icq_department_manager_test.go"
       FeedBagRetriever:
         config:
           filename: "mock_feedbag_retriever_test.go"
@@ -279,6 +282,9 @@ packages:
       ScreenNameNumberStore:
         config:
           filename: "mock_screen_name_number_store_test.go"
+      DepartmentStore:
+        config:
+          filename: "mock_department_store_test.go"
       RelationshipFetcher:
         config:
           filename: "mock_relationship_fetcher_test.go"

@@ -183,6 +183,7 @@ func (i *ICQInfo) ToUTF8(enc encoding.Encoding) {
 	i.Work.Company = wire.LegacyTextToUTF8(enc, i.Work.Company)
 	i.Work.Department = wire.LegacyTextToUTF8(enc, i.Work.Department)
 	i.Work.Fax = wire.LegacyTextToUTF8(enc, i.Work.Fax)
+	i.Work.Pager = wire.LegacyTextToUTF8(enc, i.Work.Pager)
 	i.Work.Phone = wire.LegacyTextToUTF8(enc, i.Work.Phone)
 	i.Work.Position = wire.LegacyTextToUTF8(enc, i.Work.Position)
 	i.Work.State = wire.LegacyTextToUTF8(enc, i.Work.State)
@@ -449,10 +450,15 @@ type ICQWorkInfo struct {
 	CountryCode uint16
 	// Department is the name of the department within the user's company.
 	Department string
+	// DepartmentCode is the code of the user's department in the list of
+	// departments of this server, or 0.
+	DepartmentCode uint32
 	// Fax is the fax number for the user's workplace.
 	Fax string
 	// OccupationCode is the code representing the user's occupation.
 	OccupationCode uint16
+	// Pager is the number of the user's pager at work.
+	Pager string
 	// Phone is the phone number for the user's workplace.
 	Phone string
 	// Position is the user's job title or position within the company.

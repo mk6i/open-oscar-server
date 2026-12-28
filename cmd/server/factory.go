@@ -476,6 +476,7 @@ func MgmtAPI(deps Container) *http.Server {
 		deps.sqLiteUserStore,          // icqCatalogManager
 		deps.sqLiteUserStore,          // icqUsageReportManager
 		deps.sqLiteUserStore,          // icqActiveListManager
+		deps.sqLiteUserStore,          // icqDepartmentManager
 		deps.createAccount,
 		logger,
 	)
@@ -665,6 +666,8 @@ func ICQLegacy(deps Container) (*icq_legacy.LegacyServer, *icq_legacy.PeerRelay,
 		usageReportStore,
 		deps.sqLiteUserStore, // signupWatchStore
 		deps.sqLiteUserStore, // activeListStore
+		deps.sqLiteUserStore, // departmentStore
+		deps.cfg.ICQLegacy.DepartmentsEnabled,
 		deps.legacyCharset,
 		sessionManager, // legacySessionManager
 		icq_legacy.NewIPRateLimiter(rate.Every(1*time.Minute), 10),

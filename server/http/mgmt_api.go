@@ -23,7 +23,7 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
-func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, icqCatalogManager ICQCatalogManager, icqUsageReportManager ICQUsageReportManager, icqActiveListManager ICQActiveListManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
+func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, icqCatalogManager ICQCatalogManager, icqUsageReportManager ICQUsageReportManager, icqActiveListManager ICQActiveListManager, icqDepartmentManager ICQDepartmentManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
 	mux := http.NewServeMux()
 
 	// Handlers for '/user' route
@@ -166,6 +166,14 @@ func NewManagementAPI(bld config.Build, listener string, userManager UserManager
 	// Handlers for '/icq/activelist/{uin}' route
 	mux.HandleFunc("DELETE /icq/activelist/{uin}", func(w http.ResponseWriter, r *http.Request) {
 		deleteICQActiveListHandler(w, r, icqActiveListManager, logger)
+	})
+
+	// Handlers for '/icq/department' route
+	mux.HandleFunc("GET /icq/department", func(w http.ResponseWriter, r *http.Request) {
+		getICQDepartmentsHandler(w, r, icqDepartmentManager, logger)
+	})
+	mux.HandleFunc("PUT /icq/department", func(w http.ResponseWriter, r *http.Request) {
+		putICQDepartmentsHandler(w, r, icqDepartmentManager, logger)
 	})
 
 	// Handlers for '/icq/usage' route
@@ -1219,6 +1227,41 @@ func deleteICQUsageHandler(w http.ResponseWriter, r *http.Request, manager ICQUs
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// getICQDepartmentsHandler handles the GET /icq/department endpoint.
+func getICQDepartmentsHandler(w http.ResponseWriter, r *http.Request, manager ICQDepartmentManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	list, err := manager.ICQDepartments(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/department", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if err := json.NewEncoder(w).Encode(list); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// putICQDepartmentsHandler handles the PUT /icq/department endpoint.
+func putICQDepartmentsHandler(w http.ResponseWriter, r *http.Request, manager ICQDepartmentManager, logger *slog.Logger) {
+	var departments []state.ICQDepartment
+	if err := json.NewDecoder(r.Body).Decode(&departments); err != nil {
+		errorMsg(w, "malformed input", http.StatusBadRequest)
+		return
+	}
+	err := manager.SetICQDepartments(r.Context(), departments)
+	if errors.Is(err, state.ErrICQDepartments) {
+		errorMsg(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		logger.Error("error in PUT /icq/department", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // getICQActiveListsHandler handles the GET /icq/activelist endpoint.
 func getICQActiveListsHandler(w http.ResponseWriter, r *http.Request, manager ICQActiveListManager, logger *slog.Logger) {
 	w.Header().Set("Content-Type", "application/json")
@@ -1581,6 +1624,8 @@ func getICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 		WorkInfo: icqWorkInfoHandle{
 			Company:        user.ICQInfo.Work.Company,
 			Department:     user.ICQInfo.Work.Department,
+			DepartmentCode: &user.ICQInfo.Work.DepartmentCode,
+			Pager:          &user.ICQInfo.Work.Pager,
 			Position:       user.ICQInfo.Work.Position,
 			OccupationCode: user.ICQInfo.Work.OccupationCode,
 			Address:        user.ICQInfo.Work.Address,
@@ -1698,6 +1743,7 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 		{"work_info.company", input.WorkInfo.Company, 64},
 		{"work_info.department", input.WorkInfo.Department, 64},
 		{"work_info.position", input.WorkInfo.Position, 64},
+		{"work_info.pager", stringValue(input.WorkInfo.Pager), 30},
 		{"work_info.address", input.WorkInfo.Address, 64},
 		{"work_info.city", input.WorkInfo.City, 64},
 		{"work_info.state", input.WorkInfo.State, 64},
@@ -1757,6 +1803,20 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 			} else {
 				charset = config.LegacyCharsetName(encoding)
 			}
+		}
+	}
+
+	var department string
+	if code := input.WorkInfo.DepartmentCode; code != nil && *code != 0 {
+		list, err := mgr.ICQDepartments(r.Context())
+		if err != nil {
+			logger.Error("error getting departments", "err", err.Error())
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		var ok bool
+		if department, ok = list.Name(*code); !ok {
+			validationErrors = append(validationErrors, "work_info.department_code must be 0 or a code of the list of departments")
 		}
 	}
 
@@ -1892,6 +1952,15 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 	}
 	if input.BasicInfo.OldEmail != nil {
 		merged.ICQInfo.Basic.OldEmail = *input.BasicInfo.OldEmail
+	}
+	if input.WorkInfo.Pager != nil {
+		merged.ICQInfo.Work.Pager = *input.WorkInfo.Pager
+	}
+	if code := input.WorkInfo.DepartmentCode; code != nil {
+		merged.ICQInfo.Work.DepartmentCode = *code
+		if *code != 0 {
+			merged.ICQInfo.Work.Department = department
+		}
 	}
 	merged.ICQInfo.Charset = charset
 	if err := mgr.SetICQInfo(r.Context(), sn, merged.ICQInfo); err != nil {

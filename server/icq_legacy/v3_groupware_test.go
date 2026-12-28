@@ -1,6 +1,7 @@
 package icq_legacy
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/encoding/charmap"
 
 	"github.com/mk6i/open-oscar-server/state"
 )
@@ -186,6 +188,7 @@ func TestGroupwareHandler_SetDetails(t *testing.T) {
 		work := want.Work
 		work.WebPage = ""
 		e.service.EXPECT().UpdateWorkInfo(mock.Anything, testOleh, work).Return(nil).Once()
+		e.service.EXPECT().UpdateDepartment(mock.Anything, testOleh, uint32(0), "0326666").Return(nil).Once()
 		e.request(oleh, ICQLegacyCmdSetWork, groupwareOlehWork+"08 00 30 33 32 36 36 36 36 00"+groupwareOlehWorkZIP,
 			v3Hex(ICQLegacySrvWorkSet, 0, 7, testOleh, ""))
 	})
@@ -335,5 +338,76 @@ func TestGroupwareHandler_RegistrationInfo(t *testing.T) {
 			require.NotNil(t, whole)
 			assert.Equal(t, uint16(ICQLegacySrvRegisterInfo), whole.Command)
 		}
+	}
+}
+
+func TestGroupwareHandler_Departments(t *testing.T) {
+	list := state.ICQDepartmentList{Version: 3, Departments: []state.ICQDepartment{{Code: 2, Name: "Sales"}, {Code: 5, Name: "Їжа"}}}
+	const body = "03 00 00 00 02 00 00 00 02 00 00 00 06 00 53 61 6c 65 73 00 05 00 00 00 04 00 af e6 e0 00 02 00 2a 00"
+
+	t.Run("sent after a password check", func(t *testing.T) {
+		e := newV3Env(t, true)
+		e.departments = list
+		e.service.EXPECT().ValidateCredentials(mock.Anything, testV3ClientAddr, testOleh, "oleh1234").Return(true, nil).Once()
+		e.receive(nil, ICQLegacyCmdGetDeps, 2, 24, 0, "e9 03 00 00 09 00 6f 6c 65 68 31 32 33 34 00 7a 00 00 00")
+		e.assertSent(testV3ClientAddr, v3Hex(ICQLegacySrvAck, 2, 24, 0, ""), v3Hex(ICQLegacySrvUserDepsList, 0, 24, 0, body))
+	})
+	t.Run("too long in the code page of the client", func(t *testing.T) {
+		var long []state.ICQDepartment
+		for code := range uint32(10) {
+			long = append(long, state.ICQDepartment{Code: code + 1, Name: strings.Repeat("щ", 38)})
+		}
+		body := groupwareDepartments(state.ICQDepartmentList{Version: 2, Departments: long}, charmap.Windows1252)
+		assert.LessOrEqual(t, len(body), 682)
+		assert.Equal(t, uint32(4), binary.LittleEndian.Uint32(body[4:]))
+	})
+	t.Run("work page of a member", func(t *testing.T) {
+		e := newV3Env(t, true)
+		got := e.gw.workBody(&LegacySession{}, state.ICQWorkInfo{DepartmentCode: 5, Pager: "77"})
+		assert.Equal(t, v3Bytes(t, "01 00 00 01 00 00 01 00 00 ff ff 01 00 00 01 00 00 05 00 00 00 01 00 00 01 00 00 03 00 37 37 00 ff ff ff ff"), got)
+	})
+
+	for _, tc := range []struct {
+		name               string
+		list               state.ICQDepartmentList
+		sent, stored, want uint32
+		wantName           string
+	}{
+		{"joined", list, 5, 0, 5, "Їжа"},
+		{"unchanged", list, 2, 2, 2, "Stored"},
+		{"left", list, 0, 2, 0, ""},
+		{"not on the list", list, 9, 2, 0, ""},
+		{"server without departments", state.ICQDepartmentList{Version: 1}, 0, 2, 2, "Stored"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newV3Env(t, true)
+			e.departments = tc.list
+			oleh := e.online(testOleh, 0)
+			user := &state.User{}
+			user.ICQInfo.Work = state.ICQWorkInfo{Department: "Stored", DepartmentCode: tc.stored}
+			e.service.EXPECT().GetFullUserInfo(mock.Anything, testOleh, testOleh).Return(user, nil).Once()
+			e.service.EXPECT().UpdateWorkInfo(mock.Anything, testOleh, mock.MatchedBy(func(work state.ICQWorkInfo) bool {
+				return work.Department == tc.wantName
+			})).Return(nil).Once()
+			e.service.EXPECT().UpdateDepartment(mock.Anything, testOleh, tc.want, "").Return(nil).Once()
+			e.request(oleh, ICQLegacyCmdSetWork,
+				"01 00 00 01 00 00 01 00 00 ff ff 01 00 00 01 00 00 "+hex.EncodeToString([]byte{byte(tc.sent)})+
+					" 00 00 00 01 00 00 01 00 00 01 00 00 00 00 00 00", v3Hex(ICQLegacySrvWorkSet, 0, 7, testOleh, ""))
+		})
+	}
+}
+
+func TestICQLegacyService_Departments(t *testing.T) {
+	list := state.ICQDepartmentList{Version: 3, Departments: []state.ICQDepartment{{Code: 2, Name: "Sales"}}}
+	for _, enabled := range []bool{true, false} {
+		store := newMockDepartmentStore(t)
+		want := state.ICQDepartmentList{Version: 1}
+		if enabled {
+			want = list
+			store.EXPECT().ICQDepartments(mock.Anything).Return(list, nil).Once()
+		}
+		got, err := (&ICQLegacyService{departmentStore: store, departmentsEnabled: enabled}).Departments(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
 	}
 }

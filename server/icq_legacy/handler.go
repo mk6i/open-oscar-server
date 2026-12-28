@@ -676,6 +676,13 @@ type LegacyService interface {
 	// UpdateBasicInfo updates a user's basic profile information.
 	UpdateBasicInfo(ctx context.Context, uin uint32, info state.ICQBasicInfo) error
 
+	// Departments returns the list of departments.
+	Departments(ctx context.Context) (state.ICQDepartmentList, error)
+
+	// UpdateDepartment updates the code of the department of a user and the number
+	// of the pager at work.
+	UpdateDepartment(ctx context.Context, uin uint32, code uint32, pager string) error
+
 	// UpdateOtherEmails updates the second and the old email address of a user.
 	UpdateOtherEmails(ctx context.Context, uin uint32, second, old string) error
 	// UpdateWorkInfo updates a user's work information.

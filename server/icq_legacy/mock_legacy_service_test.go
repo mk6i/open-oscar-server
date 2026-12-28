@@ -515,6 +515,66 @@ func (_c *mockLegacyService_DeleteActiveList_Call) RunAndReturn(run func(ctx con
 	return _c
 }
 
+// Departments provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) Departments(ctx context.Context) (state.ICQDepartmentList, error) {
+	ret := _mock.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Departments")
+	}
+
+	var r0 state.ICQDepartmentList
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) (state.ICQDepartmentList, error)); ok {
+		return returnFunc(ctx)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context) state.ICQDepartmentList); ok {
+		r0 = returnFunc(ctx)
+	} else {
+		r0 = ret.Get(0).(state.ICQDepartmentList)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
+		r1 = returnFunc(ctx)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_Departments_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Departments'
+type mockLegacyService_Departments_Call struct {
+	*mock.Call
+}
+
+// Departments is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *mockLegacyService_Expecter) Departments(ctx any) *mockLegacyService_Departments_Call {
+	return &mockLegacyService_Departments_Call{Call: _e.mock.On("Departments", ctx)}
+}
+
+func (_c *mockLegacyService_Departments_Call) Run(run func(ctx context.Context)) *mockLegacyService_Departments_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_Departments_Call) Return(iCQDepartmentList state.ICQDepartmentList, err error) *mockLegacyService_Departments_Call {
+	_c.Call.Return(iCQDepartmentList, err)
+	return _c
+}
+
+func (_c *mockLegacyService_Departments_Call) RunAndReturn(run func(ctx context.Context) (state.ICQDepartmentList, error)) *mockLegacyService_Departments_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetFullUserInfo provides a mock function for the type mockLegacyService
 func (_mock *mockLegacyService) GetFullUserInfo(ctx context.Context, viewerUIN uint32, uin uint32) (*state.User, error) {
 	ret := _mock.Called(ctx, viewerUIN, uin)
@@ -2563,6 +2623,75 @@ func (_c *mockLegacyService_UpdateBasicInfo_Call) Return(err error) *mockLegacyS
 }
 
 func (_c *mockLegacyService_UpdateBasicInfo_Call) RunAndReturn(run func(ctx context.Context, uin uint32, info state.ICQBasicInfo) error) *mockLegacyService_UpdateBasicInfo_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateDepartment provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) UpdateDepartment(ctx context.Context, uin uint32, code uint32, pager string) error {
+	ret := _mock.Called(ctx, uin, code, pager)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateDepartment")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32, string) error); ok {
+		r0 = returnFunc(ctx, uin, code, pager)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockLegacyService_UpdateDepartment_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateDepartment'
+type mockLegacyService_UpdateDepartment_Call struct {
+	*mock.Call
+}
+
+// UpdateDepartment is a helper method to define mock.On call
+//   - ctx context.Context
+//   - uin uint32
+//   - code uint32
+//   - pager string
+func (_e *mockLegacyService_Expecter) UpdateDepartment(ctx any, uin any, code any, pager any) *mockLegacyService_UpdateDepartment_Call {
+	return &mockLegacyService_UpdateDepartment_Call{Call: _e.mock.On("UpdateDepartment", ctx, uin, code, pager)}
+}
+
+func (_c *mockLegacyService_UpdateDepartment_Call) Run(run func(ctx context.Context, uin uint32, code uint32, pager string)) *mockLegacyService_UpdateDepartment_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint32
+		if args[1] != nil {
+			arg1 = args[1].(uint32)
+		}
+		var arg2 uint32
+		if args[2] != nil {
+			arg2 = args[2].(uint32)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_UpdateDepartment_Call) Return(err error) *mockLegacyService_UpdateDepartment_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockLegacyService_UpdateDepartment_Call) RunAndReturn(run func(ctx context.Context, uin uint32, code uint32, pager string) error) *mockLegacyService_UpdateDepartment_Call {
 	_c.Call.Return(run)
 	return _c
 }

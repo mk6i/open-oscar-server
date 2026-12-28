@@ -10,6 +10,10 @@ import (
 	"time"
 
 	"github.com/patrickmn/go-cache"
+
+	"golang.org/x/text/encoding"
+
+	"github.com/mk6i/open-oscar-server/state"
 )
 
 const (
@@ -22,6 +26,9 @@ const (
 	groupwareMaxParts = 16
 	// groupwareMaxRequests limits the incomplete requests of all clients.
 	groupwareMaxRequests = 1000
+	// groupwareDepartmentsLen is the space in bytes for the departments in the
+	// largest packet that the client accepts.
+	groupwareDepartmentsLen = 670
 	// groupwareNoCompany is the company name of a server that has none.
 	groupwareNoCompany = "*"
 	// groupwareNoDay is the day or month of birth that a user has not entered.
@@ -100,12 +107,25 @@ func groupwareParts(command, requestID uint16, uin uint32, pieces [][]byte) [][]
 	return parts
 }
 
-// groupwareDepartments returns an empty department list: its version, the number
-// of departments and the company name.
-func groupwareDepartments() []byte {
-	body := binary.LittleEndian.AppendUint32(nil, groupwareListVersion)
-	body = binary.LittleEndian.AppendUint32(body, 0)
-	return appendString(body, groupwareNoCompany)
+// groupwareDepartments returns a list of departments: its version, the number of
+// departments, their codes and names, and the company name. Departments that
+// don't fit into one packet are left out, since the client can't read a longer
+// list.
+func groupwareDepartments(list state.ICQDepartmentList, charset encoding.Encoding) []byte {
+	var count uint32
+	var entries []byte
+	for _, department := range list.Departments {
+		entry := binary.LittleEndian.AppendUint32(nil, department.Code)
+		entry = appendString(entry, encodeLegacyText(charset, department.Name))
+		if len(entries)+len(entry) > groupwareDepartmentsLen {
+			continue
+		}
+		entries = append(entries, entry...)
+		count++
+	}
+	body := binary.LittleEndian.AppendUint32(nil, list.Version)
+	body = binary.LittleEndian.AppendUint32(body, count)
+	return appendString(append(body, entries...), groupwareNoCompany)
 }
 
 // readGroupwareText reads the text of a message. Contacts arrive as a binary

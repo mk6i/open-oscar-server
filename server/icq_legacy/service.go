@@ -54,9 +54,12 @@ type ICQLegacyService struct {
 	catalogRetriever      CatalogRetriever
 	usageReportStore      UsageReportStore // nil if the server collects no usage reports
 	signupWatchStore      SignupWatchStore
-	activeListStore       ActiveListStore   // nil without ActiveLists
-	activeListUpdate      sync.Mutex        // held while an entry is changed
-	charset               encoding.Encoding // code page of the legacy clients
+	activeListStore       ActiveListStore // nil without ActiveLists
+	departmentStore       DepartmentStore
+	// departmentsEnabled tells whether clients get the list of departments.
+	departmentsEnabled bool
+	activeListUpdate   sync.Mutex        // held while an entry is changed
+	charset            encoding.Encoding // code page of the legacy clients
 	// legacySessionManager tracks legacy ICQ UDP sessions for presence, messaging,
 	// and contact notifications (shared with protocol handlers).
 	legacySessionManager *LegacySessionManager
@@ -95,6 +98,8 @@ func NewICQLegacyService(
 	usageReportStore UsageReportStore,
 	signupWatchStore SignupWatchStore,
 	activeListStore ActiveListStore,
+	departmentStore DepartmentStore,
+	departmentsEnabled bool,
 	charset encoding.Encoding,
 	legacySessionManager *LegacySessionManager,
 	loginLimiter *IPRateLimiter,
@@ -120,6 +125,8 @@ func NewICQLegacyService(
 		usageReportStore:      usageReportStore,
 		signupWatchStore:      signupWatchStore,
 		activeListStore:       activeListStore,
+		departmentStore:       departmentStore,
+		departmentsEnabled:    departmentsEnabled,
 		charset:               charset,
 		legacySessionManager:  legacySessionManager,
 		loginLimiter:          loginLimiter,
@@ -1119,6 +1126,21 @@ func (s *ICQLegacyService) UpdateOtherEmails(ctx context.Context, uin uint32, se
 func (s *ICQLegacyService) UpdateWorkInfo(ctx context.Context, uin uint32, info state.ICQWorkInfo) error {
 	screenName := s.nameOf(uin)
 	return s.userUpdater.SetWorkInfo(ctx, screenName, info)
+}
+
+// Departments returns the list of departments. It is empty when departments are
+// switched off.
+func (s *ICQLegacyService) Departments(ctx context.Context) (state.ICQDepartmentList, error) {
+	if !s.departmentsEnabled {
+		return state.ICQDepartmentList{Version: 1}, nil
+	}
+	return s.departmentStore.ICQDepartments(ctx)
+}
+
+// UpdateDepartment updates the code of the department of a user and the number of
+// the pager at work.
+func (s *ICQLegacyService) UpdateDepartment(ctx context.Context, uin uint32, code uint32, pager string) error {
+	return s.departmentStore.SetICQDepartment(ctx, s.nameOf(uin), code, pager)
 }
 
 // UpdateMoreInfo updates a user's additional profile information (homepage, birthday, languages, etc.).

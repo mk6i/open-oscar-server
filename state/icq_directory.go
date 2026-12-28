@@ -28,6 +28,7 @@ const (
 	ICQDirectoryWorkState
 	ICQDirectoryWorkCountry
 	ICQDirectoryDepartment
+	ICQDirectoryDepartmentCode
 	ICQDirectoryGender
 	ICQDirectoryOccupation
 	ICQDirectoryLanguage
@@ -78,10 +79,11 @@ var icqDirectoryNumbers = map[ICQDirectoryField]string{
 		(icq_moreInfo_birthMonth > 0 AND icq_moreInfo_birthDay > 0 AND
 			strftime('%m%d', 'now') < printf('%02d%02d', icq_moreInfo_birthMonth, icq_moreInfo_birthDay))
 		END`,
-	ICQDirectoryCountry:     `NULLIF(icq_basicInfo_countryCode, 0)`,
-	ICQDirectoryWorkCountry: `NULLIF(icq_workInfo_countryCode, 0)`,
-	ICQDirectoryGender:      `NULLIF(icq_moreInfo_gender, 0)`,
-	ICQDirectoryOccupation:  `NULLIF(icq_workInfo_occupationCode, 0)`,
+	ICQDirectoryCountry:        `NULLIF(icq_basicInfo_countryCode, 0)`,
+	ICQDirectoryWorkCountry:    `NULLIF(icq_workInfo_countryCode, 0)`,
+	ICQDirectoryGender:         `NULLIF(icq_moreInfo_gender, 0)`,
+	ICQDirectoryDepartmentCode: `NULLIF(icq_workInfo_departmentCode, 0)`,
+	ICQDirectoryOccupation:     `NULLIF(icq_workInfo_occupationCode, 0)`,
 }
 
 // icqDirectoryTexts are the SQL expressions of the text fields. An email address
