@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -609,7 +610,8 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 
 	ret := make([]ListenerGroup, 0, len(m))
 
-	for k, v := range m {
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		v := m[k]
 		switch {
 		case v.BOSAdvertisedHostPlain == "":
 			return nil, fmt.Errorf("missing BOS advertise address for listener `%s://`", k)
