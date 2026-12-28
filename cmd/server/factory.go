@@ -33,6 +33,7 @@ import (
 
 // Container groups common dependencies together.
 type Container struct {
+	arsServer              *oscar.ARSServer
 	cfg                    config.Config
 	chatSessionManager     *state.InMemoryChatSessionManager
 	hmacCookieBaker        state.HMACCookieBaker
@@ -111,6 +112,14 @@ func MakeCommonDeps() (Container, error) {
 		c.sqLiteUserStore,
 	)
 
+	c.arsServer = oscar.NewARSServer(
+		c.logger.With("svc", "OSCAR"),
+		c.cfg.ARSEnabled,
+		c.cfg.ARSDetectTimeout,
+		int64(c.cfg.ARSDailyLimitMB)<<20,
+		c.inMemorySessionManager,
+	)
+
 	c.icbmSvc = foodgroup.NewICBMService(
 		c.sqLiteUserStore,
 		c.inMemorySessionManager,
@@ -120,6 +129,7 @@ func MakeCommonDeps() (Container, error) {
 		c.sqLiteUserStore,
 		c.sqLiteUserStore,
 		c.sqLiteUserStore,
+		c.arsServer,
 		c.snacRateLimits,
 		c.legacyCharset,
 		c.logger,
@@ -389,6 +399,7 @@ func OSCAR(deps Container) *oscar.Server {
 		deps.Listeners,
 		deps.icbmSvc.RestoreWarningLevel,
 		deps.icbmSvc.UpdateWarnLevel,
+		deps.arsServer,
 	)
 }
 

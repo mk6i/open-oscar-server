@@ -15,6 +15,9 @@ packages:
       RateLimitUpdater:
         config:
           filename: "mock_rate_limit_updater_test.go"
+      SessionRetriever:
+        config:
+          filename: "mock_session_retriever_test.go"
       BuddyListRegistry:
         config:
           filename: "mock_buddy_list_registry_test.go"
@@ -166,6 +169,9 @@ packages:
       RendezvousBroker:
         config:
           filename: "mock_rendezvous_broker_test.go"
+      ARSRecipientLinker:
+        config:
+          filename: "mock_ars_recipient_linker_test.go"
       SessionRegistry:
         config:
           filename: "mock_session_registry_test.go"

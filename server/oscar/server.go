@@ -39,6 +39,7 @@ func NewServer(
 	listenerGroups []config.ListenerGroup,
 	recalcWarning func(ctx context.Context, instance *state.SessionInstance) error,
 	lowerWarnLevel func(ctx context.Context, instance *state.SessionInstance),
+	ars *ARSServer,
 ) *Server {
 	oscarSvc := oscarServer{
 		authService:        authService,
@@ -60,7 +61,7 @@ func NewServer(
 	return &Server{
 		closed:         make(chan struct{}),
 		conns:          make(map[net.Conn]struct{}),
-		handler:        oscarSvc.routeConnection,
+		handler:        ars.handler(oscarSvc.routeConnection),
 		listenerGroups: listenerGroups,
 		logger:         logger,
 		shutdownCancel: cancel,
@@ -84,7 +85,7 @@ type Server struct {
 	shutdownCancel context.CancelFunc
 	closed         chan struct{}
 
-	handler func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error
+	handler handler
 }
 
 // bufferedConn is a connection read through br, the one buffer every
@@ -311,7 +312,7 @@ type oscarServer struct {
 	lowerWarnLevel     func(ctx context.Context, instance *state.SessionInstance)
 }
 
-func (s oscarServer) routeConnection(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error {
+func (s oscarServer) routeConnection(ctx context.Context, conn bufferedConn, endpointCfg config.Endpoint) error {
 	ip, _, err := net.SplitHostPort(conn.RemoteAddr().String())
 	if err != nil {
 		s.logger.Error("failed to parse remote address", "err", err.Error())
@@ -319,8 +320,7 @@ func (s oscarServer) routeConnection(ctx context.Context, conn net.Conn, endpoin
 	}
 
 	// flapc reads through the connection's buffer for the rest of the session
-	br := conn.(bufferedConn).br
-	flapc := wire.NewFlapClient(100, br, conn)
+	flapc := wire.NewFlapClient(100, conn.br, conn)
 
 	if err := conn.SetDeadline(time.Now().Add(signonFrameTimeout)); err != nil {
 		return fmt.Errorf("failed to set deadline: %w", err)
@@ -334,7 +334,7 @@ func (s oscarServer) routeConnection(ctx context.Context, conn net.Conn, endpoin
 	// a PROXY protocol header here would otherwise be read as a FLAP frame
 	// whose length never arrives
 	if !endpointCfg.ProxyProtocol {
-		if _, err := proxyproto.Read(br); err == nil {
+		if _, err := proxyproto.Read(conn.br); err == nil {
 			s.logger.WarnContext(ctx, "dropped a connection that starts with a PROXY protocol header. Append ?client_addr=proxy_protocol to this listener's "+endpointCfg.ListenerVar()+" entry",
 				"listen_address", endpointCfg.ListenAddress)
 			return nil
