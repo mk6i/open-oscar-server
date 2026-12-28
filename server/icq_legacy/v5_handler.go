@@ -111,7 +111,7 @@ func (h *V5Handler) Handle(session *LegacySession, addr *net.UDPAddr, packet []b
 	}
 
 	switch pkt.Command {
-	case ICQLegacyCmdRegNewUser, ICQLegacyCmdGetDeps:
+	case ICQLegacyCmdRegNewUser, ICQLegacyCmdRegisterList, ICQLegacyCmdGetDeps:
 		return h.handleBeforeLogin(addr, pkt)
 	case ICQLegacyCmdLogin:
 		if session != nil && session.UIN == pkt.UIN && !session.markSeen(pkt.SeqNum) {
@@ -164,6 +164,9 @@ func (h *V5Handler) Handle(session *LegacySession, addr *net.UDPAddr, packet []b
 // command returns the handler of a command, or nil for a command that needs
 // only an acknowledgment.
 func (h *V5Handler) command(session *LegacySession, command uint16) func(*LegacySession, *v5Packet) error {
+	if session.IsListHost() {
+		return h.listHostCommand(command)
+	}
 	switch command {
 	case ICQLegacyCmdContactList:
 		return h.handleContactList
@@ -211,6 +214,11 @@ func (s *LegacySession) v5Client() v5Client {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.v5
+}
+
+// IsListHost reports whether the session is that of the host of an ActiveList.
+func (s *LegacySession) IsListHost() bool {
+	return s.v5Client().family == v5FamilyListHost
 }
 
 // setV5InfoTime records that the user has changed the own details.
@@ -315,6 +323,8 @@ func (h *V5Handler) handleBeforeLogin(addr *net.UDPAddr, pkt *v5Packet) error {
 		switch pkt.Command {
 		case ICQLegacyCmdRegNewUser:
 			return h.register(ctx, addr, pkt)
+		case ICQLegacyCmdRegisterList:
+			return h.registerList(ctx, addr, pkt)
 		case ICQLegacyCmdGetDeps:
 			return h.checkPassword(ctx, addr, pkt)
 		}
@@ -354,10 +364,14 @@ func (h *V5Handler) register(ctx context.Context, addr *net.UDPAddr, pkt *v5Pack
 func (h *V5Handler) checkPassword(ctx context.Context, addr *net.UDPAddr, pkt *v5Packet) []byte {
 	r := bodyReader{data: pkt.Data}
 	uin, password := r.uint32(), r.string()
+	check := h.service.ValidateCredentials
+	if !r.failed && h.isActiveList(ctx, uin) {
+		check = h.service.CheckActiveListPassword
+	}
 	command := ICQLegacySrvPasswordWrong
 	if r.failed {
 		h.logger.Debug("malformed V5 password check", "addr", addr.String())
-	} else if ok, err := h.service.ValidateCredentials(ctx, addr, uin, password); err != nil {
+	} else if ok, err := check(ctx, addr, uin, password); err != nil {
 		h.logger.Error("V5 password check failed", "uin", uin, "err", err)
 	} else if ok {
 		command = ICQLegacySrvUserDepsList
@@ -373,6 +387,10 @@ func (h *V5Handler) login(ctx context.Context, addr *net.UDPAddr, pkt *v5Packet)
 	if !ok {
 		h.logger.Debug("malformed V5 login", "uin", pkt.UIN, "addr", addr.String())
 		return nil, nil, refusal
+	}
+	if login.build == v5ListHostBuild || h.isActiveList(ctx, pkt.UIN) {
+		session, refusal := h.loginList(ctx, addr, pkt, login)
+		return login, session, refusal
 	}
 	if login.family != v5FamilyPalm && h.sessions.refusesReturn(pkt.UIN, login.localIP, login.port) {
 		return nil, nil, buildV5Packet(pkt.SessionID, ICQLegacySrvBusy, v5UnnumberedSeqNum, 0, pkt.UIN, nil)
@@ -422,6 +440,9 @@ func (h *V5Handler) login(ctx context.Context, addr *net.UDPAddr, pkt *v5Packet)
 // completeLogin sends the login reply and tells the contacts of the user. For a
 // client with an invisible list they are told when that list has arrived.
 func (h *V5Handler) completeLogin(session *LegacySession, login *v5Login, requestID uint16) error {
+	if session.IsListHost() {
+		return h.completeListLogin(session, requestID)
+	}
 	if err := h.reply(session, requestID, ICQLegacySrvHello, h.loginReplyBody(login.family, session.Addr.IP)); err != nil {
 		return err
 	}
@@ -474,10 +495,14 @@ func (h *V5Handler) handleContactList(session *LegacySession, pkt *v5Packet) err
 		h.malformed(session, pkt)
 	}
 	session.AddContacts(uins)
+	users, err := h.addLists(session, uins)
+	if err != nil {
+		return err
+	}
 
 	result, err := h.service.ProcessContactList(context.Background(), session.Instance, ContactListRequest{
 		UIN:      session.UIN,
-		Contacts: uins,
+		Contacts: users,
 	})
 	if err != nil {
 		h.logger.Error("failed to process V5 contact list", "uin", session.UIN, "err", err)
@@ -695,6 +720,9 @@ func (h *V5Handler) handleUserAdd(session *LegacySession, pkt *v5Packet) error {
 		return nil
 	}
 	session.AddContacts([]uint32{target})
+	if users, err := h.addLists(session, []uint32{target}); err != nil || len(users) == 0 {
+		return err
+	}
 	result, err := h.service.ProcessUserAdd(context.Background(), session.Instance, UserAddRequest{
 		FromUIN:   session.UIN,
 		TargetUIN: target,
@@ -741,8 +769,17 @@ func (h *V5Handler) sendUserStatus(session *LegacySession, uin uint32, status ui
 }
 
 // peerAddress returns the address at which V5 clients reach a user. A user who
-// accepts no direct connections is reached through the server.
+// accepts no direct connections is reached through the server. Members connect to
+// the host of an ActiveList over UDP, which the relay does not carry.
 func (h *V5Handler) peerAddress(uin uint32) v5PeerAddress {
+	if host := h.sessions.listHost(uin); host != nil {
+		host.mu.RLock()
+		defer host.mu.RUnlock()
+		return v5PeerAddress{
+			ip: host.Addr.IP, port: host.TCPPort, localIP: host.InternalIP, mode: host.DCType,
+			version: host.DCVersion, subver: host.DCSubversion, features: host.v5.features,
+		}
+	}
 	peer := h.sessions.directPeer(uin, ICQLegacyVersionV5)
 	if peer == nil {
 		address := v5PeerAddress{mode: v5ServerOnlyMode, version: v5ServerOnlyPeerVersion}

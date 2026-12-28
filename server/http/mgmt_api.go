@@ -23,7 +23,7 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
-func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, icqCatalogManager ICQCatalogManager, icqUsageReportManager ICQUsageReportManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
+func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, icqCatalogManager ICQCatalogManager, icqUsageReportManager ICQUsageReportManager, icqActiveListManager ICQActiveListManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
 	mux := http.NewServeMux()
 
 	// Handlers for '/user' route
@@ -34,7 +34,7 @@ func NewManagementAPI(bld config.Build, listener string, userManager UserManager
 		getUserHandler(w, r, userManager, logger)
 	})
 	mux.HandleFunc("POST /user", func(w http.ResponseWriter, r *http.Request) {
-		postUserHandler(w, r, createAccount, logger)
+		postUserHandler(w, r, createAccount, icqActiveListManager, logger)
 	})
 
 	// Handlers for '/user/password' route
@@ -156,6 +156,16 @@ func NewManagementAPI(bld config.Build, listener string, userManager UserManager
 	// Handlers for '/icq/catalog/{catalog}/{id}' route
 	mux.HandleFunc("DELETE /icq/catalog/{catalog}/{id}", func(w http.ResponseWriter, r *http.Request) {
 		deleteICQCatalogHandler(w, r, icqCatalogManager, logger)
+	})
+
+	// Handlers for '/icq/activelist' route
+	mux.HandleFunc("GET /icq/activelist", func(w http.ResponseWriter, r *http.Request) {
+		getICQActiveListsHandler(w, r, icqActiveListManager, logger)
+	})
+
+	// Handlers for '/icq/activelist/{uin}' route
+	mux.HandleFunc("DELETE /icq/activelist/{uin}", func(w http.ResponseWriter, r *http.Request) {
+		deleteICQActiveListHandler(w, r, icqActiveListManager, logger)
 	})
 
 	// Handlers for '/icq/usage' route
@@ -436,7 +446,7 @@ func getUserHandler(w http.ResponseWriter, r *http.Request, userManager UserMana
 }
 
 // postUserHandler handles the POST /user endpoint.
-func postUserHandler(w http.ResponseWriter, r *http.Request, createAccount state.CreateAccountFunc, logger *slog.Logger) {
+func postUserHandler(w http.ResponseWriter, r *http.Request, createAccount state.CreateAccountFunc, activeListManager ICQActiveListManager, logger *slog.Logger) {
 	input, err := userFromBody(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -444,6 +454,19 @@ func postUserHandler(w http.ResponseWriter, r *http.Request, createAccount state
 	}
 
 	sn := state.DisplayScreenName(input.ScreenName)
+
+	if uin := sn.IdentScreenName().UIN(); uin != 0 {
+		used, err := activeListManager.IsICQActiveListNumber(r.Context(), uin)
+		if err != nil {
+			logger.Error("error looking up ActiveList in POST /user", "err", err.Error())
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		if used {
+			http.Error(w, "uin belongs to an ActiveList", http.StatusConflict)
+			return
+		}
+	}
 
 	err = createAccount(r.Context(), sn, input.Password)
 	switch {
@@ -1190,6 +1213,44 @@ func getICQUserUsageHandler(w http.ResponseWriter, r *http.Request, manager ICQU
 func deleteICQUsageHandler(w http.ResponseWriter, r *http.Request, manager ICQUsageReportManager, logger *slog.Logger) {
 	if err := manager.DeleteICQUsageReports(r.Context()); err != nil {
 		logger.Error("error in DELETE /icq/usage", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// getICQActiveListsHandler handles the GET /icq/activelist endpoint.
+func getICQActiveListsHandler(w http.ResponseWriter, r *http.Request, manager ICQActiveListManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	lists, err := manager.ICQActiveLists(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/activelist", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if lists == nil {
+		lists = []state.ICQActiveList{}
+	}
+	if err := json.NewEncoder(w).Encode(lists); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// deleteICQActiveListHandler handles the DELETE /icq/activelist/{uin} endpoint.
+func deleteICQActiveListHandler(w http.ResponseWriter, r *http.Request, manager ICQActiveListManager, logger *slog.Logger) {
+	uin, err := strconv.ParseUint(r.PathValue("uin"), 10, 32)
+	if err != nil {
+		errorMsg(w, "invalid UIN", http.StatusBadRequest)
+		return
+	}
+	err = manager.DeleteICQActiveList(r.Context(), uint32(uin))
+	if errors.Is(err, state.ErrNoICQActiveList) {
+		errorMsg(w, "ActiveList not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		logger.Error("error in DELETE /icq/activelist/{uin}", "err", err.Error())
 		errorMsg(w, "internal server error", http.StatusInternalServerError)
 		return
 	}

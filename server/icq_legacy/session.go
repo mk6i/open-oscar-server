@@ -19,6 +19,7 @@ import (
 type LegacySessionManager struct {
 	sessions         map[uint32]*LegacySession    // Indexed by UIN
 	addrIndex        map[string]*LegacySession    // Indexed by UDP address string
+	listHosts        map[uint32]*LegacySession    // hosts of ActiveLists by the number of the list
 	sessionMgr       SessionRegistry              // Unified session manager
 	bridge           *LegacyMessageBridge         // OSCAR->legacy bridge for message pump
 	onSessionExpired func(session *LegacySession) // Called for expired or displaced sessions
@@ -67,6 +68,7 @@ func NewLegacySessionManager(sessionMgr SessionRegistry, cfg config.ICQLegacyCon
 	return &LegacySessionManager{
 		sessions:   make(map[uint32]*LegacySession),
 		addrIndex:  make(map[string]*LegacySession),
+		listHosts:  make(map[uint32]*LegacySession),
 		sessionMgr: sessionMgr,
 		config:     cfg,
 		logger:     logger,
@@ -154,6 +156,41 @@ func (m *LegacySessionManager) createSession(
 	m.notifyDisplaced(displaced)
 
 	return session, nil
+}
+
+// createListHost creates the session of the host of an ActiveList. It has no OSCAR
+// session, and other users do not see it as a user.
+func (m *LegacySessionManager) createListHost(uin, owner uint32, addr *net.UDPAddr, prepare func(*LegacySession)) *LegacySession {
+	charset := m.charsetOfUser(owner)
+	session := newLegacySession(uin, addr, ICQLegacyVersionV5, nil)
+	session.setCharset(charset)
+	prepare(session)
+
+	m.mu.Lock()
+	if existing, ok := m.listHosts[uin]; ok {
+		m.removeSessionLocked(existing)
+	}
+	m.listHosts[uin] = session
+	displaced := m.claimAddrLocked(session)
+	m.mu.Unlock()
+	m.notifyDisplaced(displaced)
+	return session
+}
+
+// listHost returns the session of the host of an ActiveList, or nil when the list
+// is offline.
+func (m *LegacySessionManager) listHost(uin uint32) *LegacySession {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.listHosts[uin]
+}
+
+// registryOf returns the map that has a session by its number.
+func (m *LegacySessionManager) registryOf(session *LegacySession) map[uint32]*LegacySession {
+	if session.IsListHost() {
+		return m.listHosts
+	}
+	return m.sessions
 }
 
 // CreatePendingSession creates a legacy session before the OSCAR session exists.
@@ -252,7 +289,7 @@ func (m *LegacySessionManager) notifyDisplaced(displaced *LegacySession) {
 		"uin", displaced.UIN,
 		"addr", displaced.Addr.String(),
 	)
-	if displaced.Instance != nil && m.onSessionExpired != nil {
+	if (displaced.Instance != nil || displaced.IsListHost()) && m.onSessionExpired != nil {
 		m.onSessionExpired(displaced)
 	}
 }
@@ -473,13 +510,14 @@ func (m *LegacySessionManager) removeSessionLocked(session *LegacySession) {
 		m.sessionMgr.RemoveSession(session.Instance.Session())
 	}
 
-	if session.done != nil && m.sessions[session.UIN] == session {
+	registry := m.registryOf(session)
+	if session.done != nil && registry[session.UIN] == session {
 		close(session.done)
 	}
 
 	// Remove from indexes, leaving entries that point to a newer session
-	if m.sessions[session.UIN] == session {
-		delete(m.sessions, session.UIN)
+	if registry[session.UIN] == session {
+		delete(registry, session.UIN)
 	}
 	m.releaseAddrLocked(session)
 
@@ -510,6 +548,11 @@ func (m *LegacySessionManager) CleanupExpired() int {
 			expired = append(expired, session)
 		}
 	}
+	for _, host := range m.listHosts {
+		if now.Sub(host.GetLastActivity()) > timeout {
+			expired = append(expired, host)
+		}
+	}
 	m.mu.Unlock()
 
 	return m.expire(expired)
@@ -524,7 +567,7 @@ func (m *LegacySessionManager) expire(expired []*LegacySession) int {
 			"uin", session.UIN,
 			"last_activity", session.GetLastActivity(),
 		)
-		if session.Instance != nil && m.onSessionExpired != nil {
+		if (session.Instance != nil || session.IsListHost()) && m.onSessionExpired != nil {
 			m.onSessionExpired(session)
 		}
 	}
@@ -534,7 +577,7 @@ func (m *LegacySessionManager) expire(expired []*LegacySession) int {
 	defer m.mu.Unlock()
 	removed := 0
 	for _, session := range expired {
-		if m.sessions[session.UIN] == session {
+		if m.registryOf(session)[session.UIN] == session {
 			m.removeSessionLocked(session)
 			removed++
 		}
@@ -543,14 +586,17 @@ func (m *LegacySessionManager) expire(expired []*LegacySession) int {
 	return removed
 }
 
-// GetAllSessions returns all active sessions
+// GetAllSessions returns all active sessions, also those of ActiveLists.
 func (m *LegacySessionManager) GetAllSessions() []*LegacySession {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	sessions := make([]*LegacySession, 0, len(m.sessions))
+	sessions := make([]*LegacySession, 0, len(m.sessions)+len(m.listHosts))
 	for _, session := range m.sessions {
 		sessions = append(sessions, session)
+	}
+	for _, host := range m.listHosts {
+		sessions = append(sessions, host)
 	}
 	return sessions
 }
@@ -583,6 +629,9 @@ func (m *LegacySessionManager) VisibleWatchers(session *LegacySession) []*Legacy
 
 	var watchers []*LegacySession
 	for uin, watcher := range m.sessions {
+		if session.IsListHost() && !watcher.v5Client().family.hasActiveLists() {
+			continue
+		}
 		if uin != session.UIN && watcher.IsContact(session.UIN) && m.isVisibleTo(session, uin) {
 			watchers = append(watchers, watcher)
 		}

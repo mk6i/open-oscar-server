@@ -101,6 +101,9 @@ packages:
       ICQUsageReportManager:
         config:
           filename: "mock_icq_usage_report_manager_test.go"
+      ICQActiveListManager:
+        config:
+          filename: "mock_icq_active_list_manager_test.go"
       FeedBagRetriever:
         config:
           filename: "mock_feedbag_retriever_test.go"
@@ -267,6 +270,9 @@ packages:
       UsageReportStore:
         config:
           filename: "mock_usage_report_store_test.go"
+      ActiveListStore:
+        config:
+          filename: "mock_active_list_store_test.go"
       SignupWatchStore:
         config:
           filename: "mock_signup_watch_store_test.go"

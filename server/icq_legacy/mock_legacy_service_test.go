@@ -11,6 +11,7 @@ import (
 
 	"github.com/mk6i/open-oscar-server/state"
 	mock "github.com/stretchr/testify/mock"
+	"golang.org/x/text/encoding"
 )
 
 // newMockLegacyService creates a new instance of mockLegacyService. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
@@ -169,6 +170,74 @@ func (_c *mockLegacyService_AckOfflineMessagesUntil_Call) RunAndReturn(run func(
 	return _c
 }
 
+// ActiveList provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) ActiveList(ctx context.Context, uin uint32) (*state.ICQActiveList, error) {
+	ret := _mock.Called(ctx, uin)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ActiveList")
+	}
+
+	var r0 *state.ICQActiveList
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) (*state.ICQActiveList, error)); ok {
+		return returnFunc(ctx, uin)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) *state.ICQActiveList); ok {
+		r0 = returnFunc(ctx, uin)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*state.ICQActiveList)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32) error); ok {
+		r1 = returnFunc(ctx, uin)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_ActiveList_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ActiveList'
+type mockLegacyService_ActiveList_Call struct {
+	*mock.Call
+}
+
+// ActiveList is a helper method to define mock.On call
+//   - ctx context.Context
+//   - uin uint32
+func (_e *mockLegacyService_Expecter) ActiveList(ctx any, uin any) *mockLegacyService_ActiveList_Call {
+	return &mockLegacyService_ActiveList_Call{Call: _e.mock.On("ActiveList", ctx, uin)}
+}
+
+func (_c *mockLegacyService_ActiveList_Call) Run(run func(ctx context.Context, uin uint32)) *mockLegacyService_ActiveList_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint32
+		if args[1] != nil {
+			arg1 = args[1].(uint32)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_ActiveList_Call) Return(iCQActiveList *state.ICQActiveList, err error) *mockLegacyService_ActiveList_Call {
+	_c.Call.Return(iCQActiveList, err)
+	return _c
+}
+
+func (_c *mockLegacyService_ActiveList_Call) RunAndReturn(run func(ctx context.Context, uin uint32) (*state.ICQActiveList, error)) *mockLegacyService_ActiveList_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // AuthenticateUser provides a mock function for the type mockLegacyService
 func (_mock *mockLegacyService) AuthenticateUser(ctx context.Context, addr *net.UDPAddr, req AuthRequest) (*AuthResult, error) {
 	ret := _mock.Called(ctx, addr, req)
@@ -307,6 +376,141 @@ func (_c *mockLegacyService_CatalogEntries_Call) Return(iCQCatalogEntrys []state
 }
 
 func (_c *mockLegacyService_CatalogEntries_Call) RunAndReturn(run func(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error)) *mockLegacyService_CatalogEntries_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CheckActiveListPassword provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) CheckActiveListPassword(ctx context.Context, addr *net.UDPAddr, uin uint32, password string) (bool, error) {
+	ret := _mock.Called(ctx, addr, uin, password)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CheckActiveListPassword")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *net.UDPAddr, uint32, string) (bool, error)); ok {
+		return returnFunc(ctx, addr, uin, password)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *net.UDPAddr, uint32, string) bool); ok {
+		r0 = returnFunc(ctx, addr, uin, password)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *net.UDPAddr, uint32, string) error); ok {
+		r1 = returnFunc(ctx, addr, uin, password)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_CheckActiveListPassword_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CheckActiveListPassword'
+type mockLegacyService_CheckActiveListPassword_Call struct {
+	*mock.Call
+}
+
+// CheckActiveListPassword is a helper method to define mock.On call
+//   - ctx context.Context
+//   - addr *net.UDPAddr
+//   - uin uint32
+//   - password string
+func (_e *mockLegacyService_Expecter) CheckActiveListPassword(ctx any, addr any, uin any, password any) *mockLegacyService_CheckActiveListPassword_Call {
+	return &mockLegacyService_CheckActiveListPassword_Call{Call: _e.mock.On("CheckActiveListPassword", ctx, addr, uin, password)}
+}
+
+func (_c *mockLegacyService_CheckActiveListPassword_Call) Run(run func(ctx context.Context, addr *net.UDPAddr, uin uint32, password string)) *mockLegacyService_CheckActiveListPassword_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 *net.UDPAddr
+		if args[1] != nil {
+			arg1 = args[1].(*net.UDPAddr)
+		}
+		var arg2 uint32
+		if args[2] != nil {
+			arg2 = args[2].(uint32)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_CheckActiveListPassword_Call) Return(b bool, err error) *mockLegacyService_CheckActiveListPassword_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *mockLegacyService_CheckActiveListPassword_Call) RunAndReturn(run func(ctx context.Context, addr *net.UDPAddr, uin uint32, password string) (bool, error)) *mockLegacyService_CheckActiveListPassword_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DeleteActiveList provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) DeleteActiveList(ctx context.Context, uin uint32) error {
+	ret := _mock.Called(ctx, uin)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteActiveList")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) error); ok {
+		r0 = returnFunc(ctx, uin)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockLegacyService_DeleteActiveList_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteActiveList'
+type mockLegacyService_DeleteActiveList_Call struct {
+	*mock.Call
+}
+
+// DeleteActiveList is a helper method to define mock.On call
+//   - ctx context.Context
+//   - uin uint32
+func (_e *mockLegacyService_Expecter) DeleteActiveList(ctx any, uin any) *mockLegacyService_DeleteActiveList_Call {
+	return &mockLegacyService_DeleteActiveList_Call{Call: _e.mock.On("DeleteActiveList", ctx, uin)}
+}
+
+func (_c *mockLegacyService_DeleteActiveList_Call) Run(run func(ctx context.Context, uin uint32)) *mockLegacyService_DeleteActiveList_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint32
+		if args[1] != nil {
+			arg1 = args[1].(uint32)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_DeleteActiveList_Call) Return(err error) *mockLegacyService_DeleteActiveList_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockLegacyService_DeleteActiveList_Call) RunAndReturn(run func(ctx context.Context, uin uint32) error) *mockLegacyService_DeleteActiveList_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -584,6 +788,86 @@ func (_c *mockLegacyService_IsOnlineFor_Call) Return(b bool) *mockLegacyService_
 }
 
 func (_c *mockLegacyService_IsOnlineFor_Call) RunAndReturn(run func(ctx context.Context, viewerUIN uint32, uin uint32) bool) *mockLegacyService_IsOnlineFor_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// LoginActiveList provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) LoginActiveList(ctx context.Context, addr *net.UDPAddr, uin uint32, password string) (*state.ICQActiveList, error) {
+	ret := _mock.Called(ctx, addr, uin, password)
+
+	if len(ret) == 0 {
+		panic("no return value specified for LoginActiveList")
+	}
+
+	var r0 *state.ICQActiveList
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *net.UDPAddr, uint32, string) (*state.ICQActiveList, error)); ok {
+		return returnFunc(ctx, addr, uin, password)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *net.UDPAddr, uint32, string) *state.ICQActiveList); ok {
+		r0 = returnFunc(ctx, addr, uin, password)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*state.ICQActiveList)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *net.UDPAddr, uint32, string) error); ok {
+		r1 = returnFunc(ctx, addr, uin, password)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_LoginActiveList_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'LoginActiveList'
+type mockLegacyService_LoginActiveList_Call struct {
+	*mock.Call
+}
+
+// LoginActiveList is a helper method to define mock.On call
+//   - ctx context.Context
+//   - addr *net.UDPAddr
+//   - uin uint32
+//   - password string
+func (_e *mockLegacyService_Expecter) LoginActiveList(ctx any, addr any, uin any, password any) *mockLegacyService_LoginActiveList_Call {
+	return &mockLegacyService_LoginActiveList_Call{Call: _e.mock.On("LoginActiveList", ctx, addr, uin, password)}
+}
+
+func (_c *mockLegacyService_LoginActiveList_Call) Run(run func(ctx context.Context, addr *net.UDPAddr, uin uint32, password string)) *mockLegacyService_LoginActiveList_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 *net.UDPAddr
+		if args[1] != nil {
+			arg1 = args[1].(*net.UDPAddr)
+		}
+		var arg2 uint32
+		if args[2] != nil {
+			arg2 = args[2].(uint32)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_LoginActiveList_Call) Return(iCQActiveList *state.ICQActiveList, err error) *mockLegacyService_LoginActiveList_Call {
+	_c.Call.Return(iCQActiveList, err)
+	return _c
+}
+
+func (_c *mockLegacyService_LoginActiveList_Call) RunAndReturn(run func(ctx context.Context, addr *net.UDPAddr, uin uint32, password string) (*state.ICQActiveList, error)) *mockLegacyService_LoginActiveList_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1044,6 +1328,78 @@ func (_c *mockLegacyService_ProcessVisibilityLists_Call) RunAndReturn(run func(c
 	return _c
 }
 
+// RegisterActiveList provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) RegisterActiveList(ctx context.Context, addr *net.UDPAddr, req ActiveListRegistration) (uint32, error) {
+	ret := _mock.Called(ctx, addr, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RegisterActiveList")
+	}
+
+	var r0 uint32
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *net.UDPAddr, ActiveListRegistration) (uint32, error)); ok {
+		return returnFunc(ctx, addr, req)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *net.UDPAddr, ActiveListRegistration) uint32); ok {
+		r0 = returnFunc(ctx, addr, req)
+	} else {
+		r0 = ret.Get(0).(uint32)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *net.UDPAddr, ActiveListRegistration) error); ok {
+		r1 = returnFunc(ctx, addr, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_RegisterActiveList_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RegisterActiveList'
+type mockLegacyService_RegisterActiveList_Call struct {
+	*mock.Call
+}
+
+// RegisterActiveList is a helper method to define mock.On call
+//   - ctx context.Context
+//   - addr *net.UDPAddr
+//   - req ActiveListRegistration
+func (_e *mockLegacyService_Expecter) RegisterActiveList(ctx any, addr any, req any) *mockLegacyService_RegisterActiveList_Call {
+	return &mockLegacyService_RegisterActiveList_Call{Call: _e.mock.On("RegisterActiveList", ctx, addr, req)}
+}
+
+func (_c *mockLegacyService_RegisterActiveList_Call) Run(run func(ctx context.Context, addr *net.UDPAddr, req ActiveListRegistration)) *mockLegacyService_RegisterActiveList_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 *net.UDPAddr
+		if args[1] != nil {
+			arg1 = args[1].(*net.UDPAddr)
+		}
+		var arg2 ActiveListRegistration
+		if args[2] != nil {
+			arg2 = args[2].(ActiveListRegistration)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_RegisterActiveList_Call) Return(v uint32, err error) *mockLegacyService_RegisterActiveList_Call {
+	_c.Call.Return(v, err)
+	return _c
+}
+
+func (_c *mockLegacyService_RegisterActiveList_Call) RunAndReturn(run func(ctx context.Context, addr *net.UDPAddr, req ActiveListRegistration) (uint32, error)) *mockLegacyService_RegisterActiveList_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RegisterNewUser provides a mock function for the type mockLegacyService
 func (_mock *mockLegacyService) RegisterNewUser(ctx context.Context, nickname string, firstName string, lastName string, email string, password string) (uint32, error) {
 	ret := _mock.Called(ctx, nickname, firstName, lastName, email, password)
@@ -1260,6 +1616,74 @@ func (_c *mockLegacyService_SaveUsageReport_Call) RunAndReturn(run func(ctx cont
 	return _c
 }
 
+// SearchActiveLists provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) SearchActiveLists(ctx context.Context, search state.ICQActiveListSearch) ([]state.ICQActiveList, error) {
+	ret := _mock.Called(ctx, search)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SearchActiveLists")
+	}
+
+	var r0 []state.ICQActiveList
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.ICQActiveListSearch) ([]state.ICQActiveList, error)); ok {
+		return returnFunc(ctx, search)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.ICQActiveListSearch) []state.ICQActiveList); ok {
+		r0 = returnFunc(ctx, search)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]state.ICQActiveList)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, state.ICQActiveListSearch) error); ok {
+		r1 = returnFunc(ctx, search)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_SearchActiveLists_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SearchActiveLists'
+type mockLegacyService_SearchActiveLists_Call struct {
+	*mock.Call
+}
+
+// SearchActiveLists is a helper method to define mock.On call
+//   - ctx context.Context
+//   - search state.ICQActiveListSearch
+func (_e *mockLegacyService_Expecter) SearchActiveLists(ctx any, search any) *mockLegacyService_SearchActiveLists_Call {
+	return &mockLegacyService_SearchActiveLists_Call{Call: _e.mock.On("SearchActiveLists", ctx, search)}
+}
+
+func (_c *mockLegacyService_SearchActiveLists_Call) Run(run func(ctx context.Context, search state.ICQActiveListSearch)) *mockLegacyService_SearchActiveLists_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.ICQActiveListSearch
+		if args[1] != nil {
+			arg1 = args[1].(state.ICQActiveListSearch)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_SearchActiveLists_Call) Return(iCQActiveLists []state.ICQActiveList, err error) *mockLegacyService_SearchActiveLists_Call {
+	_c.Call.Return(iCQActiveLists, err)
+	return _c
+}
+
+func (_c *mockLegacyService_SearchActiveLists_Call) RunAndReturn(run func(ctx context.Context, search state.ICQActiveListSearch) ([]state.ICQActiveList, error)) *mockLegacyService_SearchActiveLists_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // SearchByName provides a mock function for the type mockLegacyService
 func (_mock *mockLegacyService) SearchByName(ctx context.Context, viewerUIN uint32, nick string, first string, last string, email string) ([]LegacyUserSearchResult, error) {
 	ret := _mock.Called(ctx, viewerUIN, nick, first, last, email)
@@ -1422,6 +1846,150 @@ func (_c *mockLegacyService_SearchDirectory_Call) Return(uint32s []uint32, err e
 }
 
 func (_c *mockLegacyService_SearchDirectory_Call) RunAndReturn(run func(ctx context.Context, alternatives [][]state.ICQDirectoryCriterion, limit int) ([]uint32, error)) *mockLegacyService_SearchDirectory_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SendActiveListAnswer provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) SendActiveListAnswer(ctx context.Context, list uint32, to uint32, msgType uint16, text string, charset encoding.Encoding) error {
+	ret := _mock.Called(ctx, list, to, msgType, text, charset)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SendActiveListAnswer")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32, uint16, string, encoding.Encoding) error); ok {
+		r0 = returnFunc(ctx, list, to, msgType, text, charset)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockLegacyService_SendActiveListAnswer_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendActiveListAnswer'
+type mockLegacyService_SendActiveListAnswer_Call struct {
+	*mock.Call
+}
+
+// SendActiveListAnswer is a helper method to define mock.On call
+//   - ctx context.Context
+//   - list uint32
+//   - to uint32
+//   - msgType uint16
+//   - text string
+//   - charset encoding.Encoding
+func (_e *mockLegacyService_Expecter) SendActiveListAnswer(ctx any, list any, to any, msgType any, text any, charset any) *mockLegacyService_SendActiveListAnswer_Call {
+	return &mockLegacyService_SendActiveListAnswer_Call{Call: _e.mock.On("SendActiveListAnswer", ctx, list, to, msgType, text, charset)}
+}
+
+func (_c *mockLegacyService_SendActiveListAnswer_Call) Run(run func(ctx context.Context, list uint32, to uint32, msgType uint16, text string, charset encoding.Encoding)) *mockLegacyService_SendActiveListAnswer_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint32
+		if args[1] != nil {
+			arg1 = args[1].(uint32)
+		}
+		var arg2 uint32
+		if args[2] != nil {
+			arg2 = args[2].(uint32)
+		}
+		var arg3 uint16
+		if args[3] != nil {
+			arg3 = args[3].(uint16)
+		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
+		}
+		var arg5 encoding.Encoding
+		if args[5] != nil {
+			arg5 = args[5].(encoding.Encoding)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+			arg5,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_SendActiveListAnswer_Call) Return(err error) *mockLegacyService_SendActiveListAnswer_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockLegacyService_SendActiveListAnswer_Call) RunAndReturn(run func(ctx context.Context, list uint32, to uint32, msgType uint16, text string, charset encoding.Encoding) error) *mockLegacyService_SendActiveListAnswer_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetActiveListPassword provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) SetActiveListPassword(ctx context.Context, uin uint32, password string) error {
+	ret := _mock.Called(ctx, uin, password)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetActiveListPassword")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, string) error); ok {
+		r0 = returnFunc(ctx, uin, password)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockLegacyService_SetActiveListPassword_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetActiveListPassword'
+type mockLegacyService_SetActiveListPassword_Call struct {
+	*mock.Call
+}
+
+// SetActiveListPassword is a helper method to define mock.On call
+//   - ctx context.Context
+//   - uin uint32
+//   - password string
+func (_e *mockLegacyService_Expecter) SetActiveListPassword(ctx any, uin any, password any) *mockLegacyService_SetActiveListPassword_Call {
+	return &mockLegacyService_SetActiveListPassword_Call{Call: _e.mock.On("SetActiveListPassword", ctx, uin, password)}
+}
+
+func (_c *mockLegacyService_SetActiveListPassword_Call) Run(run func(ctx context.Context, uin uint32, password string)) *mockLegacyService_SetActiveListPassword_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint32
+		if args[1] != nil {
+			arg1 = args[1].(uint32)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_SetActiveListPassword_Call) Return(err error) *mockLegacyService_SetActiveListPassword_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockLegacyService_SetActiveListPassword_Call) RunAndReturn(run func(ctx context.Context, uin uint32, password string) error) *mockLegacyService_SetActiveListPassword_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1869,6 +2437,69 @@ func (_c *mockLegacyService_Unregister_Call) Return(err error) *mockLegacyServic
 }
 
 func (_c *mockLegacyService_Unregister_Call) RunAndReturn(run func(ctx context.Context, uin uint32, password string) error) *mockLegacyService_Unregister_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateActiveList provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) UpdateActiveList(ctx context.Context, uin uint32, change func(list *state.ICQActiveList)) error {
+	ret := _mock.Called(ctx, uin, change)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateActiveList")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, func(list *state.ICQActiveList)) error); ok {
+		r0 = returnFunc(ctx, uin, change)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockLegacyService_UpdateActiveList_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateActiveList'
+type mockLegacyService_UpdateActiveList_Call struct {
+	*mock.Call
+}
+
+// UpdateActiveList is a helper method to define mock.On call
+//   - ctx context.Context
+//   - uin uint32
+//   - change func(list *state.ICQActiveList)
+func (_e *mockLegacyService_Expecter) UpdateActiveList(ctx any, uin any, change any) *mockLegacyService_UpdateActiveList_Call {
+	return &mockLegacyService_UpdateActiveList_Call{Call: _e.mock.On("UpdateActiveList", ctx, uin, change)}
+}
+
+func (_c *mockLegacyService_UpdateActiveList_Call) Run(run func(ctx context.Context, uin uint32, change func(list *state.ICQActiveList))) *mockLegacyService_UpdateActiveList_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint32
+		if args[1] != nil {
+			arg1 = args[1].(uint32)
+		}
+		var arg2 func(list *state.ICQActiveList)
+		if args[2] != nil {
+			arg2 = args[2].(func(list *state.ICQActiveList))
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_UpdateActiveList_Call) Return(err error) *mockLegacyService_UpdateActiveList_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockLegacyService_UpdateActiveList_Call) RunAndReturn(run func(ctx context.Context, uin uint32, change func(list *state.ICQActiveList)) error) *mockLegacyService_UpdateActiveList_Call {
 	_c.Call.Return(run)
 	return _c
 }

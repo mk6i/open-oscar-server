@@ -114,12 +114,13 @@ func buildV5Packet(sessionID uint32, command, seqNum, requestID uint16, uin uint
 type v5Family uint8
 
 const (
-	v5Family98a   v5Family = iota // ICQ 98a 1.30, whose requests are commands of their own
-	v5Family99a                   // ICQ 99a
-	v5Family99b                   // ICQ 99b
-	v5Family2000a                 // ICQ 2000a Alpha
-	v5FamilyPalm                  // ICQ for Palm OS
-	v5FamilyMac                   // ICQ for Macintosh
+	v5Family98a      v5Family = iota // ICQ 98a 1.30, whose requests are commands of their own
+	v5Family99a                      // ICQ 99a
+	v5Family99b                      // ICQ 99b
+	v5Family2000a                    // ICQ 2000a Alpha
+	v5FamilyPalm                     // ICQ for Palm OS
+	v5FamilyMac                      // ICQ for Macintosh
+	v5FamilyListHost                 // program that hosts an ActiveList
 )
 
 const (
@@ -157,13 +158,13 @@ func v5FamilyOf(build, clientType uint16, extraLen int) v5Family {
 // hasNumberedRequests reports whether the client sends its requests inside
 // command 0x064A. Such clients also have an authentication key for each peer.
 func (f v5Family) hasNumberedRequests() bool {
-	return f == v5Family99a || f == v5Family99b || f == v5Family2000a
+	return f == v5Family99a || f == v5Family99b || f == v5Family2000a || f == v5FamilyListHost
 }
 
 // answersPeerRequests reports whether the client opens a peer connection when
 // the server passes on a request for one.
 func (f v5Family) answersPeerRequests() bool {
-	return f != v5FamilyMac && f != v5FamilyPalm && f != v5Family2000a
+	return f != v5FamilyMac && f != v5FamilyPalm && f != v5Family2000a && f != v5FamilyListHost
 }
 
 // asksForOfflineMessages reports whether the client requests its stored messages.

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"time"
 
+	"golang.org/x/text/encoding"
+
 	"github.com/mk6i/open-oscar-server/config"
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
@@ -595,6 +597,37 @@ type LegacyService interface {
 	// CatalogEntries returns the entries of a list that clients load from the
 	// server, with the deleted ones.
 	CatalogEntries(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error)
+
+	// RegisterActiveList creates an ActiveList and returns its number.
+	RegisterActiveList(ctx context.Context, addr *net.UDPAddr, req ActiveListRegistration) (uint32, error)
+
+	// CheckActiveListPassword reports whether a password is that of an
+	// ActiveList, for a host at addr.
+	CheckActiveListPassword(ctx context.Context, addr *net.UDPAddr, uin uint32, password string) (bool, error)
+
+	// LoginActiveList checks the login of the host of an ActiveList. The result
+	// is nil when it is refused.
+	LoginActiveList(ctx context.Context, addr *net.UDPAddr, uin uint32, password string) (*state.ICQActiveList, error)
+
+	// ActiveList returns the directory entry of an ActiveList, or nil when there
+	// is no such list.
+	ActiveList(ctx context.Context, uin uint32) (*state.ICQActiveList, error)
+
+	// SearchActiveLists returns the ActiveLists that meet all conditions.
+	SearchActiveLists(ctx context.Context, search state.ICQActiveListSearch) ([]state.ICQActiveList, error)
+
+	// UpdateActiveList changes the directory entry of an ActiveList.
+	UpdateActiveList(ctx context.Context, uin uint32, change func(list *state.ICQActiveList)) error
+
+	// SetActiveListPassword changes the password of an ActiveList.
+	SetActiveListPassword(ctx context.Context, uin uint32, password string) error
+
+	// DeleteActiveList removes an ActiveList.
+	DeleteActiveList(ctx context.Context, uin uint32) error
+
+	// SendActiveListAnswer sends a user the answer of an ActiveList to a request
+	// for membership.
+	SendActiveListAnswer(ctx context.Context, list, to uint32, msgType uint16, text string, charset encoding.Encoding) error
 
 	// SaveUsageReport stores a usage report if the server collects them.
 	SaveUsageReport(ctx context.Context, report state.ICQUsageReport) error

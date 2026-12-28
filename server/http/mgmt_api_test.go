@@ -1850,6 +1850,18 @@ func TestUserHandler_POST(t *testing.T) {
 			},
 		},
 		{
+			name:       "UIN of an ActiveList",
+			body:       `{"screen_name":"100004", "password":"thepass"}`,
+			want:       `uin belongs to an ActiveList`,
+			statusCode: http.StatusConflict,
+		},
+		{
+			name:       "ActiveList lookup fails",
+			body:       `{"screen_name":"100005", "password":"thepass"}`,
+			want:       `internal server error`,
+			statusCode: http.StatusInternalServerError,
+		},
+		{
 			name:       "invalid ICQ UIN",
 			body:       `{"screen_name":"1000", "password":"thepass"}`,
 			want:       `invalid uin: uin must be a number in the range 10000-2147483646`,
@@ -1878,7 +1890,16 @@ func TestUserHandler_POST(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "/user", strings.NewReader(tc.body))
 			responseRecorder := httptest.NewRecorder()
 
-			postUserHandler(responseRecorder, request, tc.createAccount, slog.Default())
+			activeLists := newMockICQActiveListManager(t)
+			activeLists.EXPECT().IsICQActiveListNumber(matchContext(), mock.Anything).RunAndReturn(
+				func(ctx context.Context, uin uint32) (bool, error) {
+					if uin == 100005 {
+						return false, assert.AnError
+					}
+					return uin == 100004, nil
+				}).Maybe()
+
+			postUserHandler(responseRecorder, request, tc.createAccount, activeLists, slog.Default())
 
 			if responseRecorder.Code != tc.statusCode {
 				t.Errorf("want status '%d', got '%d'", tc.statusCode, responseRecorder.Code)

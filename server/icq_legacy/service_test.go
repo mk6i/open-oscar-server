@@ -113,6 +113,7 @@ func TestICQLegacyService_loginRateLimit(t *testing.T) {
 				newMockCatalogRetriever(t),
 				nil, // usageReportStore
 				newMockSignupWatchStore(t),
+				nil, // activeListStore
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				NewIPRateLimiter(rate.Every(time.Hour), 1),
@@ -289,6 +290,7 @@ func TestICQLegacyService_AuthenticateUser(t *testing.T) {
 				newMockCatalogRetriever(t),
 				nil, // usageReportStore
 				newMockSignupWatchStore(t),
+				nil, // activeListStore
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
@@ -489,6 +491,7 @@ func TestICQLegacyService_ProcessContactList(t *testing.T) {
 				newMockCatalogRetriever(t),
 				nil, // usageReportStore
 				newMockSignupWatchStore(t),
+				nil, // activeListStore
 				charmap.Windows1251,
 				tc.legacyMgr,
 				newUnlimitedLoginLimiter(),
@@ -689,6 +692,7 @@ func TestICQLegacyService_ProcessStatusChange(t *testing.T) {
 				newMockCatalogRetriever(t),
 				nil, // usageReportStore
 				newMockSignupWatchStore(t),
+				nil, // activeListStore
 				charmap.Windows1251,
 				tc.legacyMgr,
 				newUnlimitedLoginLimiter(),
@@ -774,6 +778,7 @@ func TestICQLegacyService_GetFullUserInfo(t *testing.T) {
 				newMockCatalogRetriever(t),
 				nil, // usageReportStore
 				newMockSignupWatchStore(t),
+				nil, // activeListStore
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
@@ -911,6 +916,7 @@ func TestICQLegacyService_SearchByName(t *testing.T) {
 				newMockCatalogRetriever(t),
 				nil, // usageReportStore
 				newMockSignupWatchStore(t),
+				nil, // activeListStore
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
@@ -1013,6 +1019,7 @@ func TestICQLegacyService_GetOfflineMessages(t *testing.T) {
 				newMockCatalogRetriever(t),
 				nil, // usageReportStore
 				watches,
+				nil, // activeListStore
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
@@ -1084,6 +1091,7 @@ func TestICQLegacyService_RegisterNewUser(t *testing.T) {
 				newMockCatalogRetriever(t),
 				nil, // usageReportStore
 				newMockSignupWatchStore(t),
+				nil, // activeListStore
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),
@@ -1239,6 +1247,7 @@ func TestICQLegacyService_Unregister(t *testing.T) {
 				newMockCatalogRetriever(t),
 				nil, // usageReportStore
 				newMockSignupWatchStore(t),
+				nil, // activeListStore
 				charmap.Windows1251,
 				&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 				newUnlimitedLoginLimiter(),

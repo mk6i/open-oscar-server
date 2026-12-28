@@ -65,6 +65,7 @@ const (
 	ICQLegacyCmdWWPMsg         uint16 = 0x0622 // Web pager message
 	ICQLegacyCmdInvisibleList  uint16 = 0x06A4 // Set invisible list
 	ICQLegacyCmdVisibleList    uint16 = 0x06AE // Set visible list
+	ICQLegacyCmdRegisterList   uint16 = 0x0401 // Register a new ActiveList (V5)
 	ICQLegacyCmdRegNewUser     uint16 = 0x03FC // Register new user (V5)
 	ICQLegacyCmdRegRequestInfo uint16 = 0x05DC // Request registration info (V3/V4)
 	ICQLegacyCmdRegNewUserInfo uint16 = 0x05E6 // Send registration form (V3/V4)

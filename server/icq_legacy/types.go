@@ -461,6 +461,22 @@ type SignupWatchStore interface {
 	SaveICQSignupWatch(ctx context.Context, watch state.ICQSignupWatch, now time.Time) error
 }
 
+// ActiveListStore stores the directory entries of ActiveLists.
+type ActiveListStore interface {
+	CheckICQActiveListPassword(ctx context.Context, uin uint32, password string) (bool, error)
+	CreateICQActiveList(ctx context.Context, uin, owner uint32, password, registration string, now time.Time) error
+	DeleteICQActiveList(ctx context.Context, uin uint32) error
+	// ICQActiveList returns state.ErrNoICQActiveList when there is no such list.
+	ICQActiveList(ctx context.Context, uin uint32) (state.ICQActiveList, error)
+	ICQActiveListByRegistration(ctx context.Context, registration string) (uint32, error)
+	ICQActiveListRegistered(ctx context.Context, uin uint32) error
+	// IsICQActiveListNumber also reports the numbers of removed lists.
+	IsICQActiveListNumber(ctx context.Context, uin uint32) (bool, error)
+	SaveICQActiveList(ctx context.Context, list state.ICQActiveList) error
+	SearchICQActiveLists(ctx context.Context, search state.ICQActiveListSearch) ([]state.ICQActiveList, error)
+	SetICQActiveListPassword(ctx context.Context, uin uint32, password string) error
+}
+
 // UsageReportStore stores the usage reports of clients.
 type UsageReportStore interface {
 	SaveICQUsageReport(ctx context.Context, report state.ICQUsageReport) error

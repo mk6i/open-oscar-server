@@ -2,6 +2,7 @@ package icq_legacy
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -52,6 +53,8 @@ type ICQLegacyService struct {
 	catalogRetriever      CatalogRetriever
 	usageReportStore      UsageReportStore // nil if the server collects no usage reports
 	signupWatchStore      SignupWatchStore
+	activeListStore       ActiveListStore   // nil without ActiveLists
+	activeListUpdate      sync.Mutex        // held while an entry is changed
 	charset               encoding.Encoding // code page of the legacy clients
 	// legacySessionManager tracks legacy ICQ UDP sessions for presence, messaging,
 	// and contact notifications (shared with protocol handlers).
@@ -90,6 +93,7 @@ func NewICQLegacyService(
 	catalogRetriever CatalogRetriever,
 	usageReportStore UsageReportStore,
 	signupWatchStore SignupWatchStore,
+	activeListStore ActiveListStore,
 	charset encoding.Encoding,
 	legacySessionManager *LegacySessionManager,
 	loginLimiter *IPRateLimiter,
@@ -114,6 +118,7 @@ func NewICQLegacyService(
 		catalogRetriever:      catalogRetriever,
 		usageReportStore:      usageReportStore,
 		signupWatchStore:      signupWatchStore,
+		activeListStore:       activeListStore,
 		charset:               charset,
 		legacySessionManager:  legacySessionManager,
 		loginLimiter:          loginLimiter,
@@ -677,16 +682,25 @@ func (s *ICQLegacyService) RegisterNewUser(ctx context.Context, nickname, firstN
 	return newUIN, nil
 }
 
-// nextFreeUIN returns the lowest number above the given one that no user has.
+// nextFreeUIN returns the lowest number above the given one that no user
+// and no ActiveList has.
 func (s *ICQLegacyService) nextFreeUIN(ctx context.Context, after uint32) (uint32, error) {
 	for uin := max(after+1, firstUIN); uin < 999999999; uin++ {
 		user, err := s.userManager.User(ctx, uinScreenName(uin))
 		if err != nil && !errors.Is(err, state.ErrNoUser) {
 			return 0, fmt.Errorf("checking UIN availability: %w", err)
 		}
-		if user == nil {
-			return uin, nil
+		if user != nil {
+			continue
 		}
+		if s.activeListStore != nil {
+			if used, err := s.activeListStore.IsICQActiveListNumber(ctx, uin); err != nil {
+				return 0, err
+			} else if used {
+				continue
+			}
+		}
+		return uin, nil
 	}
 	return 0, errors.New("no available UINs")
 }
@@ -724,6 +738,7 @@ func (s *ICQLegacyService) GetOfflineMessages(ctx context.Context, uin uint32) (
 		if payload, hasICQ := msg.Message.Bytes(wire.ICBMTLVData); hasICQ && msg.Message.ChannelID == wire.ICBMChannelICQ {
 			if msgType, text, err := parseICQMessage(payload); err == nil {
 				legacyMsg.MsgType, legacyMsg.Message = msgType, text
+				legacyMsg.FromUIN = s.storedSender(ctx, legacyMsg.FromUIN, binary.LittleEndian.Uint32(payload))
 				if !isASCII(text) {
 					from, ok := messageCharset(msg.Message.TLVRestBlock)
 					if !ok {
@@ -770,12 +785,18 @@ func (s *ICQLegacyService) StoreUndelivered(ctx context.Context, messages []Lega
 // storeMessage stores a message for the next login of its recipient. The text is
 // in the code page of the recipient.
 func (s *ICQLegacyService) storeMessage(ctx context.Context, msg LegacyOfflineMessage) error {
+	return s.storeMessageOf(ctx, msg.FromUIN, msg)
+}
+
+// storeMessageOf is storeMessage for a sender without an account. The message is
+// kept under the given account.
+func (s *ICQLegacyService) storeMessageOf(ctx context.Context, account uint32, msg LegacyOfflineMessage) error {
 	charset := s.charset
 	if !isASCII(msg.Message) {
 		charset = s.charsetFor(ctx, msg.ToUIN)
 	}
 	_, err := s.offlineMessageManager.SaveMessage(ctx, state.OfflineMessage{
-		Sender:    uinScreenName(msg.FromUIN),
+		Sender:    uinScreenName(account),
 		Recipient: uinScreenName(msg.ToUIN),
 		Sent:      msg.Timestamp.UTC(),
 		Message: wire.SNAC_0x04_0x06_ICBMChannelMsgToHost{

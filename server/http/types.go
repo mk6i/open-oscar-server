@@ -95,6 +95,21 @@ type ChatSessionRetriever interface {
 	AllSessions(cookie string) []*state.Session
 }
 
+// ICQActiveListManager defines methods for managing ActiveLists, the moderated
+// lists of legacy ICQ clients.
+type ICQActiveListManager interface {
+	// DeleteICQActiveList removes a list. It returns state.ErrNoICQActiveList
+	// when there is no such list.
+	DeleteICQActiveList(ctx context.Context, uin uint32) error
+
+	// ICQActiveLists returns all lists in the order of their numbers.
+	ICQActiveLists(ctx context.Context) ([]state.ICQActiveList, error)
+
+	// IsICQActiveListNumber reports whether a number belongs to a list, also to
+	// one that was removed.
+	IsICQActiveListNumber(ctx context.Context, uin uint32) (bool, error)
+}
+
 // ICQUsageReportManager defines methods for reading the usage reports of legacy
 // ICQ clients.
 type ICQUsageReportManager interface {

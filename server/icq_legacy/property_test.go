@@ -82,6 +82,7 @@ func TestProperty_ServiceBehavioralEquivalence(t *testing.T) {
 			newMockCatalogRetriever(t),
 			nil, // usageReportStore
 			newMockSignupWatchStore(t),
+			nil, // activeListStore
 			charmap.Windows1251,
 			&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 			newUnlimitedLoginLimiter(),

@@ -459,6 +459,7 @@ func MgmtAPI(deps Container) *http.Server {
 		deps.sqLiteUserStore,          // icqProfileManager
 		deps.sqLiteUserStore,          // icqCatalogManager
 		deps.sqLiteUserStore,          // icqUsageReportManager
+		deps.sqLiteUserStore,          // icqActiveListManager
 		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
 		logger,
 	)
@@ -647,6 +648,7 @@ func ICQLegacy(deps Container) (*icq_legacy.LegacyServer, *icq_legacy.PeerRelay,
 		deps.sqLiteUserStore, // catalogRetriever
 		usageReportStore,
 		deps.sqLiteUserStore, // signupWatchStore
+		deps.sqLiteUserStore, // activeListStore
 		deps.legacyCharset,
 		sessionManager, // legacySessionManager
 		icq_legacy.NewIPRateLimiter(rate.Every(1*time.Minute), 10),
@@ -730,6 +732,9 @@ func ICQLegacy(deps Container) (*icq_legacy.LegacyServer, *icq_legacy.PeerRelay,
 		// Notify the legacy users who have this user in their contact list
 		for _, watcher := range sessionManager.VisibleWatchers(session) {
 			_ = dispatcher.SendUserOffline(watcher, session.UIN)
+		}
+		if session.IsListHost() {
+			return // OSCAR clients have no ActiveLists
 		}
 		// Notify OSCAR clients
 		ctx := context.Background()

@@ -186,7 +186,8 @@ ICQ_LEGACY_RELAY_PORTS=41000-41999
 
 Open the port range in the firewall. With the relay:
 
-- Users see the address of the server in place of the address of other users.
+- Users see the address of the server in place of the address of other users. An
+  [ActiveList](#activelists) is the exception.
 - Messages reach a user behind a firewall or a router. A chat or a file transfer
   fails when the user who accepts it can't be reached, unless the client of the
   other user then asks for a connection in the opposite direction.
@@ -197,6 +198,35 @@ Open the port range in the firewall. With the relay:
 Users with one public address behind the same router work too. In Docker, a proxy
 that hides the source address of connections prevents the relay from recognizing
 the users; run the container with `network_mode: host` in this case.
+
+### ActiveLists
+
+ICQ 99b and 2000a have ActiveLists: moderated groups with a member list, messages
+to all members and news. A list runs on the computer of its owner, in the separate
+program ICQ ActiveList Server. This server keeps the directory of the lists and
+reports which of them are online.
+
+- The owner registers the list in ICQ ActiveList Server with their UIN and
+  password. The list gets a number of its own. This needs
+  `ICQ_LEGACY_AUTO_REGISTRATION=true`.
+- Set the server address in ICQ ActiveList Server as in the ICQ client. When its
+  installer was not run, the values `DefaultHost` and `DefaultPort` must be created
+  in the registry key `HKEY_CURRENT_USER\Software\Mirabilis\ActiveList\DefaultPrefs`.
+- Users find lists with **Services > ICQ ActiveList > Find/Add an ICQ ActiveList**. A
+  search by title finds only the exact title; add `*` for titles that begin with a text.
+- Members connect to the computer of the owner over UDP. Its port must be reachable
+  from the internet, so choose a static port in the program.
+- Members see the IP address of the owner's computer and the owner sees theirs, also
+  when the relay is on.
+- When an existing list is registered on another computer, ICQ ActiveList Server gets
+  its details from the directory, but not the member requirements, members and news.
+  Enter the requirements again.
+- ICQ 2000a Alpha shows the description and homepage of a list only after joining it.
+
+```shell
+curl http://localhost:8080/icq/activelist
+curl -X DELETE http://localhost:8080/icq/activelist/100020
+```
 
 ### Usage Statistics
 

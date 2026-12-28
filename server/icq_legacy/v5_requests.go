@@ -90,8 +90,7 @@ var v5StoreReplies = map[uint16]uint16{
 // does not offer. They are always refused.
 var v5RefusedReplies = map[uint16]uint16{
 	v5ReqPluginStatus:  0x026C,
-	v5ReqMailAddresses: 0x035C, v5ReqListDetails: 0x03BC,
-	v5ReqListSearch: 0x03D6, v5ReqListByNumber: 0x03D6, v5ReqListSearchAny: 0x03D6, v5ReqOtherProgram: 0x1392,
+	v5ReqMailAddresses: 0x035C, v5ReqOtherProgram: 0x1392,
 }
 
 // v5Numbers99a are the request numbers of the 99a client that differ from those
@@ -229,6 +228,10 @@ func (h *V5Handler) handleRequest(session *LegacySession, pkt *v5Packet) error {
 		return h.handleSearch(session, req, v5ReplyFound, v5ReplyLastFound)
 	case v5ReqWhitePages, v5ReqWhitePagesAny:
 		return h.handleSearch(session, req, v5ReplyWhiteFound, v5ReplyWhiteLast)
+	case v5ReqListDetails:
+		return h.handleListDetails(session, req)
+	case v5ReqListSearch, v5ReqListSearchAny, v5ReqListByNumber:
+		return h.handleListSearch(session, req)
 	case v5ReqUsageStatistics:
 		// The 99a client also reports for users who refused to take part in the
 		// survey. Later clients have no such question.
@@ -720,6 +723,12 @@ func (h *V5Handler) handleSearch(session *LegacySession, req *v5Request, found, 
 		}
 		results = append(results, page.data)
 	}
+	return h.sendResults(session, req, found, last, results, more)
+}
+
+// sendResults sends the results of a search. The last reply has the number of
+// matches that were not sent, or a failure when there are no results.
+func (h *V5Handler) sendResults(session *LegacySession, req *v5Request, found, last uint16, results [][]byte, more uint32) error {
 	if len(results) == 0 {
 		return h.sendReply(session, req, last, v5ResultFail, nil)
 	}

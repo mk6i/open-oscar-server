@@ -261,3 +261,11 @@ type LegacyUserSearchResult struct {
 	// Lang3 is the user's tertiary language code.
 	Lang3 uint8
 }
+
+// ActiveListRegistration is a request for a new ActiveList.
+type ActiveListRegistration struct {
+	Owner         uint32
+	OwnerPassword string
+	Password      string // of the list
+	Random        uint32 // the same in repeated requests
+}
