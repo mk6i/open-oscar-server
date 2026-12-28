@@ -72,14 +72,10 @@ func (s *ICQLegacyService) charsetFor(ctx context.Context, uin uint32) encoding.
 	return s.charset
 }
 
-// storeOption returns the TLV that lets the server store a message. Its value
-// names the code page of the text when that is not the server default.
-func storeOption(charset, serverDefault encoding.Encoding) wire.TLV {
-	name := ""
-	if charset != serverDefault {
-		name = config.LegacyCharsetName(charset)
-	}
-	return wire.NewTLVBE(wire.ICBMTLVStore, []byte(name))
+// storeOption returns the TLV that lets the server store a message of a legacy
+// client. Its value names the code page of the text.
+func storeOption(charset encoding.Encoding) wire.TLV {
+	return wire.NewTLVBE(wire.ICBMTLVStore, []byte(config.LegacyCharsetName(charset)))
 }
 
 // messageCharset returns the code page that storeOption has written.
@@ -196,14 +192,14 @@ func (s *LegacySession) textCharset(serverDefault encoding.Encoding) encoding.En
 	return s.charset
 }
 
-// setCharset sets the code page of the client. The OSCAR session of a user with
-// a code page of their own asks for messages in Unicode, because messages in the
-// server default have lost the characters that only the user's code page has.
+// setCharset sets the code page of the client. The OSCAR session of the user asks
+// for messages in Unicode, because messages in the server default have lost the
+// characters that this code page does not have.
 func (s *LegacySession) setCharset(charset encoding.Encoding) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.charset = charset
-	if charset != nil && s.Instance != nil {
+	if s.Instance != nil {
 		s.Instance.SetCaps([][16]byte{wire.CapUTF8Messages})
 	}
 }

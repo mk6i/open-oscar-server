@@ -99,10 +99,10 @@ func TestMessageBetweenCharsets(t *testing.T) {
 		wantOption string
 	}{
 		{"both Greek", greek, greek, "Καλημέρα", "Καλημέρα", "Windows1253"},
-		{"Greek to the default", greek, nil, "Καλημέρα", "Kalimera", ""},
+		{"Greek to the default", greek, nil, "Καλημέρα", "Kalimera", "Windows1251"},
 		{"default to Western", nil, western, "Привіт", "Pryvit", "Windows1252"},
-		{"both default", nil, nil, "Привіт", "Привіт", ""},
-		{"ASCII", greek, western, "Hello", "Hello", ""},
+		{"both default", nil, nil, "Привіт", "Привіт", "Windows1251"},
+		{"ASCII", greek, western, "Hello", "Hello", "Windows1251"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -136,7 +136,7 @@ func TestMessageBetweenCharsets(t *testing.T) {
 			assert.Equal(t, tt.wantOption, string(option))
 
 			live := wire.SNAC_0x04_0x07_ICBMChannelMsgToClient{TLVRestBlock: wire.TLVRestBlock{TLVList: sent.TLVList[:1]}}
-			bridge := NewLegacyMessageBridge(sessions, nil, cyrillic, slog.Default())
+			bridge := NewLegacyMessageBridge(sessions, nil, &ICQLegacyService{}, cyrillic, slog.Default())
 			assert.Equal(t, recipient.textCharset(cyrillic), bridge.charsetOfMessage(recipient, from, live))
 
 			watches.EXPECT().ICQSignupMatches(mock.Anything, uint32(to)).Return(nil, nil)
@@ -154,7 +154,7 @@ func TestMessageFromOSCAR(t *testing.T) {
 	recipient := newTestLegacySession(to)
 	recipient.charset = charmap.Windows1253
 	sessions := &LegacySessionManager{sessions: map[uint32]*LegacySession{to: recipient}}
-	bridge := NewLegacyMessageBridge(sessions, nil, charmap.Windows1251, slog.Default())
+	bridge := NewLegacyMessageBridge(sessions, nil, &ICQLegacyService{}, charmap.Windows1251, slog.Default())
 
 	assert.Equal(t, charmap.Windows1251, bridge.charsetOfMessage(recipient, from, wire.SNAC_0x04_0x07_ICBMChannelMsgToClient{}))
 	frags, err := wire.ICBMFragmentListUnicode("Καλημέρα")
@@ -219,31 +219,48 @@ func TestSessionCharset(t *testing.T) {
 	assert.Equal(t, "αα", decodeLegacyText(session.textCharset(charmap.Windows1251), r.string()))
 }
 
-// TestMessageToOSCAR sends to a user without a legacy session: the text gets the
-// code page of the profile, and the stored copy names it.
+// TestMessageToOSCAR sends to a user without a legacy session. The stored copy
+// has the code page of the profile and names it, an OSCAR client that is online
+// gets the server default.
 func TestMessageToOSCAR(t *testing.T) {
 	const from, to = 100001, 100002
-	sender := newTestLegacySession(from, legacySessionOptOSCARSess)
-	users := newMockUserManager(t)
-	users.EXPECT().User(mock.Anything, uinScreenName(to)).
-		Return(&state.User{ICQInfo: state.ICQInfo{Basic: state.ICQBasicInfo{CountryCode: 30}}}, nil)
-	var sent wire.SNAC_0x04_0x06_ICBMChannelMsgToHost
-	icbm := newMockICBMService(t)
-	icbm.EXPECT().ChannelMsgToHost(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Run(func(_ context.Context, _ *state.SessionInstance, _ wire.SNACFrame, body wire.SNAC_0x04_0x06_ICBMChannelMsgToHost) {
-			sent = body
-		}).Return(nil, nil)
-	service := &ICQLegacyService{
-		icbmService: icbm, userManager: users, charset: charmap.Windows1251, logger: slog.Default(),
-		legacySessionManager: &LegacySessionManager{sessions: map[uint32]*LegacySession{from: sender}},
+	tests := []struct {
+		name       string
+		online     *state.Session
+		want       string
+		wantOption string
+	}{
+		{"stored", nil, "Yulia", "Windows1253"},
+		{"online", newTestOSCARInstance("100002").Session(), inCharset(t, charmap.Windows1251, "Юля"), "Windows1251"},
 	}
-	require.NoError(t, service.ProcessMessage(context.Background(), sender, MessageRequest{
-		FromUIN: from, ToUIN: to, MsgType: ICQLegacyMsgText, Message: inCharset(t, charmap.Windows1251, "Юля"),
-	}))
-	payload, _ := sent.Bytes(wire.ICBMTLVData)
-	_, got, err := parseICQMessage(payload)
-	require.NoError(t, err)
-	assert.Equal(t, "Yulia", got)
-	option, _ := sent.Bytes(wire.ICBMTLVStore)
-	assert.Equal(t, "Windows1253", string(option))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sender := newTestLegacySession(from, legacySessionOptOSCARSess)
+			users := newMockUserManager(t)
+			users.EXPECT().User(mock.Anything, uinScreenName(to)).
+				Return(&state.User{ICQInfo: state.ICQInfo{Basic: state.ICQBasicInfo{CountryCode: 30}}}, nil).Maybe()
+			retriever := newMockSessionRetriever(t)
+			retriever.EXPECT().RetrieveSession(uinScreenName(to)).Return(tt.online)
+			var sent wire.SNAC_0x04_0x06_ICBMChannelMsgToHost
+			icbm := newMockICBMService(t)
+			icbm.EXPECT().ChannelMsgToHost(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				Run(func(_ context.Context, _ *state.SessionInstance, _ wire.SNACFrame, body wire.SNAC_0x04_0x06_ICBMChannelMsgToHost) {
+					sent = body
+				}).Return(nil, nil)
+			service := &ICQLegacyService{
+				icbmService: icbm, userManager: users, sessionRetriever: retriever,
+				charset: charmap.Windows1251, logger: slog.Default(),
+				legacySessionManager: &LegacySessionManager{sessions: map[uint32]*LegacySession{from: sender}},
+			}
+			require.NoError(t, service.ProcessMessage(context.Background(), sender, MessageRequest{
+				FromUIN: from, ToUIN: to, MsgType: ICQLegacyMsgText, Message: inCharset(t, charmap.Windows1251, "Юля"),
+			}))
+			payload, _ := sent.Bytes(wire.ICBMTLVData)
+			_, got, err := parseICQMessage(payload)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+			option, _ := sent.Bytes(wire.ICBMTLVStore)
+			assert.Equal(t, tt.wantOption, string(option))
+		})
+	}
 }

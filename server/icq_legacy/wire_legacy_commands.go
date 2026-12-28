@@ -255,7 +255,7 @@ const (
 // Status Flags (can be combined with status)
 const (
 	ICQLegacyStatusFlagWebAware uint32 = 0x00010000 // Web aware
-	ICQLegacyStatusFlagShowIP   uint32 = 0x00020000 // Show IP address
+	ICQLegacyStatusFlagHideIP   uint32 = 0x00020000 // Own IP address hidden from others
 	ICQLegacyStatusFlagBirthday uint32 = 0x00080000 // Birthday flag
 	ICQLegacyStatusFlagWebFront uint32 = 0x00200000 // Web front
 	ICQLegacyStatusFlagDCAuth   uint32 = 0x10000000 // DC requires auth

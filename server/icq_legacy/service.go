@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"slices"
 	"strconv"
@@ -483,7 +484,7 @@ func (s *ICQLegacyService) IsBlocked(ctx context.Context, uin1, uin2 uint32) (bo
 func oscarSessionStatus(session *state.Session) uint32 {
 	userInfo := session.TLVUserInfo()
 	status, _ := userInfo.Uint32BE(wire.OServiceUserInfoStatus)
-	return mapOSCARStatusToLegacy(status)
+	return oscarStatusToLegacy(status)
 }
 
 // countOnlineContacts counts the number of online contacts in a ContactStatus slice.
@@ -599,14 +600,23 @@ func (s *ICQLegacyService) ProcessMessage(ctx context.Context, session *LegacySe
 		}
 	}
 
-	if req.MsgType&^multiRecipientFlag == ICQLegacyMsgPlugin &&
-		s.legacySessionManager.GetSession(req.ToUIN) == nil && s.sessionRetriever.RetrieveSession(to) != nil {
-		req.MsgType, req.Message = ICQLegacyMsgText, pluginText(req.Message)
+	if peerOnlyMessage(req.MsgType &^ multiRecipientFlag) {
+		return nil
+	}
+	toOSCAR := s.legacySessionManager.GetSession(req.ToUIN) == nil && s.sessionRetriever.RetrieveSession(to) != nil
+	if toOSCAR || req.MsgType&^multiRecipientFlag > math.MaxUint8 {
+		var ok bool
+		if req.MsgType, req.Message, ok = oscarMessage(req.MsgType, req.Message); !ok {
+			return nil
+		}
 	}
 
 	charset := s.charset
 	if !isASCII(req.Message) {
-		charset = s.charsetFor(ctx, req.ToUIN)
+		// OSCAR clients expect ICQ messages in the server default.
+		if !toOSCAR {
+			charset = s.charsetFor(ctx, req.ToUIN)
+		}
 		req.Message = convertMessage(session.textCharset(s.charset), charset, req.MsgType, req.Message)
 	}
 
@@ -625,7 +635,7 @@ func (s *ICQLegacyService) ProcessMessage(ctx context.Context, session *LegacySe
 					Flags:       icqMessageFlags(req.MsgType),
 					Message:     req.Message,
 				}),
-				storeOption(charset, s.charset),
+				storeOption(charset),
 			},
 		},
 	}
@@ -746,6 +756,8 @@ func (s *ICQLegacyService) GetOfflineMessages(ctx context.Context, uin uint32) (
 					}
 					legacyMsg.Message = convertMessage(from, s.charsetFor(ctx, uin), msgType, text)
 				}
+				legacyMsg.MsgType, legacyMsg.Message = s.CompleteMessage(
+					ctx, legacyMsg.FromUIN, s.charsetFor(ctx, uin), legacyMsg.MsgType, legacyMsg.Message)
 			}
 		}
 
@@ -810,7 +822,7 @@ func (s *ICQLegacyService) storeMessageOf(ctx context.Context, account uint32, m
 						Flags:       icqMessageFlags(msg.MsgType),
 						Message:     msg.Message,
 					}),
-					storeOption(charset, s.charset),
+					storeOption(charset),
 				},
 			},
 		},
@@ -1368,40 +1380,28 @@ func setOSCARStatus(instance *state.SessionInstance, status uint32) {
 // mapLegacyStatusToOSCAR converts a legacy ICQ status value to the equivalent
 // OSCAR status flags used by the AIM/OSCAR protocol.
 func mapLegacyStatusToOSCAR(legacyStatus uint32) uint32 {
-	var oscarStatus uint32
-
-	// Map base status to OSCAR combined values that ICQ 2003b expects.
-	// Legacy V5 clients also send combined values:
-	//   Available=0x00, FFC=0x20, Away=0x01, N/A=0x05, Occupied=0x11, DND=0x13
-	switch legacyStatus & 0xFF {
-	case 0x00: // Online
-		oscarStatus = wire.OServiceUserStatusAvailable // 0x00
-	case 0x01: // Away
-		oscarStatus = wire.OServiceUserStatusAway // 0x01
-	case 0x02: // DND (single bit)
+	oscarStatus := wire.OServiceUserStatusAvailable
+	switch {
+	case legacyStatus&ICQLegacyStatusDND != 0:
 		oscarStatus = wire.OServiceUserStatusAway | wire.OServiceUserStatusDND | wire.OServiceUserStatusBusy
-	case 0x04: // N/A (single bit)
-		oscarStatus = wire.OServiceUserStatusAway | wire.OServiceUserStatusOut
-	case 0x05: // N/A (Away|Out combined from V5 client)
-		oscarStatus = wire.OServiceUserStatusAway | wire.OServiceUserStatusOut
-	case 0x10: // Occupied (single bit)
+	case legacyStatus&ICQLegacyStatusOccupied != 0:
 		oscarStatus = wire.OServiceUserStatusAway | wire.OServiceUserStatusBusy
-	case 0x11: // Occupied (Away|Busy combined from V5 client)
-		oscarStatus = wire.OServiceUserStatusAway | wire.OServiceUserStatusBusy
-	case 0x13: // DND (Away|DND|Busy combined from V5 client)
-		oscarStatus = wire.OServiceUserStatusAway | wire.OServiceUserStatusDND | wire.OServiceUserStatusBusy
-	case 0x20: // Free for Chat
-		oscarStatus = wire.OServiceUserStatusChat // 0x20
-	default:
-		oscarStatus = wire.OServiceUserStatusAvailable
+	case legacyStatus&ICQLegacyStatusNA != 0:
+		oscarStatus = wire.OServiceUserStatusAway | wire.OServiceUserStatusOut
+	case legacyStatus&ICQLegacyStatusAway != 0:
+		oscarStatus = wire.OServiceUserStatusAway
+	case legacyStatus&ICQLegacyStatusFFC != 0:
+		oscarStatus = wire.OServiceUserStatusChat
 	}
 
-	// Map flags (upper word)
 	if legacyStatus&ICQLegacyStatusInvisible != 0 {
 		oscarStatus |= wire.OServiceUserStatusInvisible
 	}
 	if legacyStatus&ICQLegacyStatusFlagWebAware != 0 {
 		oscarStatus |= wire.OServiceUserStatusWebAware
+	}
+	if legacyStatus&ICQLegacyStatusFlagHideIP != 0 {
+		oscarStatus |= wire.OServiceUserStatusHideIP
 	}
 	if legacyStatus&ICQLegacyStatusFlagBirthday != 0 {
 		oscarStatus |= wire.OServiceUserStatusBirthday
@@ -1411,67 +1411,4 @@ func mapLegacyStatusToOSCAR(legacyStatus uint32) uint32 {
 	}
 
 	return oscarStatus
-}
-
-// mapOSCARStatusToLegacy converts OSCAR status flags to the equivalent
-// legacy ICQ status value.
-func mapOSCARStatusToLegacy(oscarStatus uint32) uint32 {
-	var legacyStatus uint32
-
-	// Map base status. ICQ 2003b sends combined status bits:
-	//   Available=0x00, FFC=0x20, Away=0x01, N/A=0x05, Occupied=0x11, DND=0x13
-	statusByte := oscarStatus & 0xFF
-	switch statusByte {
-	case 0x00:
-		legacyStatus = ICQLegacyStatusOnline
-	case 0x01:
-		legacyStatus = ICQLegacyStatusAway
-	case 0x02:
-		legacyStatus = ICQLegacyStatusDND
-	case 0x04:
-		legacyStatus = ICQLegacyStatusNA
-	case 0x05: // Away|Out -> N/A
-		legacyStatus = ICQLegacyStatusNA
-	case 0x10:
-		legacyStatus = ICQLegacyStatusOccupied
-	case 0x11: // Away|Busy -> Occupied
-		legacyStatus = ICQLegacyStatusOccupied
-	case 0x13: // Away|DND|Busy -> DND
-		legacyStatus = ICQLegacyStatusDND
-	case 0x20:
-		legacyStatus = ICQLegacyStatusFFC
-	default:
-		switch {
-		case statusByte&0x20 != 0:
-			legacyStatus = ICQLegacyStatusFFC
-		case statusByte&0x02 != 0 && statusByte&0x10 != 0:
-			legacyStatus = ICQLegacyStatusDND
-		case statusByte&0x10 != 0:
-			legacyStatus = ICQLegacyStatusOccupied
-		case statusByte&0x04 != 0:
-			legacyStatus = ICQLegacyStatusNA
-		case statusByte&0x02 != 0:
-			legacyStatus = ICQLegacyStatusDND
-		case statusByte&0x01 != 0:
-			legacyStatus = ICQLegacyStatusAway
-		default:
-			legacyStatus = ICQLegacyStatusOnline
-		}
-	}
-
-	// Map flags (upper word)
-	if oscarStatus&wire.OServiceUserStatusInvisible != 0 {
-		legacyStatus |= ICQLegacyStatusInvisible
-	}
-	if oscarStatus&wire.OServiceUserStatusWebAware != 0 {
-		legacyStatus |= ICQLegacyStatusFlagWebAware
-	}
-	if oscarStatus&wire.OServiceUserStatusBirthday != 0 {
-		legacyStatus |= ICQLegacyStatusFlagBirthday
-	}
-	if oscarStatus&wire.OServiceUserStatusDirectRequireAuth != 0 {
-		legacyStatus |= ICQLegacyStatusFlagDCAuth
-	}
-
-	return legacyStatus
 }

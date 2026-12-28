@@ -104,7 +104,7 @@ func (s *ICQLegacyService) deliverSignupNotice(ctx context.Context, match state.
 		if stored {
 			return true, s.storeMessage(ctx, msg)
 		}
-		return session.Instance.RelayMessageToInstance(icqMessageToClient(msg, storeOption(charset, s.charset))) == state.SessSendOK, nil
+		return session.Instance.RelayMessageToInstance(icqMessageToClient(msg, storeOption(charset))) == state.SessSendOK, nil
 	}
 
 	if match.Notify {

@@ -1,6 +1,7 @@
 package icq_legacy
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -23,16 +24,23 @@ import (
 type LegacyMessageBridge struct {
 	sessions   *LegacySessionManager
 	dispatcher *ProtocolDispatcher
+	completer  messageCompleter
 	charset    encoding.Encoding
 	logger     *slog.Logger
 }
 
+// messageCompleter adds the fields that OSCAR clients leave out of a message.
+type messageCompleter interface {
+	CompleteMessage(ctx context.Context, fromUIN uint32, charset encoding.Encoding, msgType uint16, text string) (uint16, string)
+}
+
 // NewLegacyMessageBridge creates a new bridge for OSCAR->legacy message delivery.
 // The charset is the code page of the legacy clients.
-func NewLegacyMessageBridge(sessions *LegacySessionManager, dispatcher *ProtocolDispatcher, charset encoding.Encoding, logger *slog.Logger) *LegacyMessageBridge {
+func NewLegacyMessageBridge(sessions *LegacySessionManager, dispatcher *ProtocolDispatcher, completer messageCompleter, charset encoding.Encoding, logger *slog.Logger) *LegacyMessageBridge {
 	return &LegacyMessageBridge{
 		sessions:   sessions,
 		dispatcher: dispatcher,
+		completer:  completer,
 		charset:    charset,
 		logger:     logger,
 	}
@@ -262,8 +270,9 @@ func (b *LegacyMessageBridge) handleICBMMessage(session *LegacySession, msg wire
 		payload, hasPayload := clientMsg.Bytes(wire.ICBMTLVData)
 		if hasPayload {
 			if parsedType, parsedText, err := parseICQMessage(payload); err == nil {
-				msgType = parsedType
-				text = convertMessage(b.charsetOfMessage(session, fromUIN, clientMsg), session.textCharset(b.charset), msgType, parsedText)
+				charset := session.textCharset(b.charset)
+				text = convertMessage(b.charsetOfMessage(session, fromUIN, clientMsg), charset, parsedType, parsedText)
+				msgType, text = b.completer.CompleteMessage(context.Background(), fromUIN, charset, parsedType, text)
 			}
 		}
 	} else {
@@ -395,6 +404,9 @@ func oscarStatusToLegacy(oscarStatus uint32) uint32 {
 	}
 	if oscarStatus&wire.OServiceUserStatusWebAware != 0 {
 		legacyStatus |= ICQLegacyStatusFlagWebAware
+	}
+	if oscarStatus&wire.OServiceUserStatusHideIP != 0 {
+		legacyStatus |= ICQLegacyStatusFlagHideIP
 	}
 	if oscarStatus&wire.OServiceUserStatusBirthday != 0 {
 		legacyStatus |= ICQLegacyStatusFlagBirthday

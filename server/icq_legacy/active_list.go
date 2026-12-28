@@ -177,7 +177,7 @@ func (s *ICQLegacyService) SendActiveListAnswer(ctx context.Context, list, to ui
 		Message: convertMessage(charset, target, msgType, text),
 	}
 	if session := s.legacySessionManager.GetSession(to); session != nil && session.Instance != nil {
-		if session.Instance.RelayMessageToInstance(icqMessageToClient(msg, storeOption(target, s.charset))) == state.SessSendOK {
+		if session.Instance.RelayMessageToInstance(icqMessageToClient(msg, storeOption(target))) == state.SessSendOK {
 			return nil
 		}
 	}

@@ -122,10 +122,11 @@ func MakeCommonDeps() (Container, error) {
 		c.inMemorySessionManager,
 	)
 
+	oscarInbox := icq_legacy.NewOSCARInbox(c.sqLiteUserStore, c.legacyCharset)
 	c.icbmSvc = foodgroup.NewICBMService(
 		c.sqLiteUserStore,
 		c.inMemorySessionManager,
-		c.sqLiteUserStore,
+		oscarInbox,
 		c.sqLiteUserStore,
 		c.inMemorySessionManager,
 		c.sqLiteUserStore,
@@ -143,7 +144,7 @@ func MakeCommonDeps() (Container, error) {
 		c.sqLiteUserStore,
 		c.logger,
 		c.inMemorySessionManager,
-		c.sqLiteUserStore,
+		oscarInbox,
 		c.legacyCharset,
 	)
 
@@ -710,7 +711,7 @@ func ICQLegacy(deps Container) (*icq_legacy.LegacyServer, *icq_legacy.PeerRelay,
 
 	// Wire up OSCAR->legacy message bridge so OSCAR status notifications
 	// reach legacy clients via the session message pump
-	legacyBridge := icq_legacy.NewLegacyMessageBridge(sessionManager, dispatcher, deps.legacyCharset, logger)
+	legacyBridge := icq_legacy.NewLegacyMessageBridge(sessionManager, dispatcher, icqLegacyService, deps.legacyCharset, logger)
 
 	// Set the bridge on the session manager so it can start the OSCAR message
 	// pump for each new legacy session (converts BuddyArrived/Departed SNACs

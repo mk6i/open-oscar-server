@@ -121,7 +121,7 @@ func v5PalmMessages(msgType uint16, text string) []v5Message {
 // The flags for web presence, a hidden IP address, a birthday and an own web
 // server are kept.
 func v5Status(status uint32) uint32 {
-	flags := status & (ICQLegacyStatusFlagWebAware | ICQLegacyStatusFlagShowIP |
+	flags := status & (ICQLegacyStatusFlagWebAware | ICQLegacyStatusFlagHideIP |
 		ICQLegacyStatusFlagBirthday | ICQLegacyStatusFlagWebFront)
 	switch {
 	case status&ICQLegacyStatusDND != 0:
@@ -136,6 +136,16 @@ func v5Status(status uint32) uint32 {
 		return flags | ICQLegacyStatusFFC
 	}
 	return flags
+}
+
+// v5PeerStatus is v5Status for a user at an address. The flag for an own web
+// server is left out when others can't reach that server.
+func v5PeerStatus(status uint32, peer v5PeerAddress) uint32 {
+	status = v5Status(status)
+	if peer.webPort == 0 {
+		status &^= ICQLegacyStatusFlagWebFront
+	}
+	return status
 }
 
 // v5MacCharset returns the Macintosh code page for the languages of a Windows

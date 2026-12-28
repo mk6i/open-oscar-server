@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -317,7 +316,7 @@ func TestICQLegacyService_AuthenticateUser(t *testing.T) {
 
 func TestICQLegacyService_ProcessMessage(t *testing.T) {
 	const from, to = uint32(11111), uint32(22222)
-	card := "\x00" + strings.Join([]string{"plugin", "data"}, "\x00")
+	card := pluginSeparator + string(v3Bytes(t, v5Card))
 	errStore := errors.New("store")
 
 	tests := []struct {
@@ -337,6 +336,7 @@ func TestICQLegacyService_ProcessMessage(t *testing.T) {
 		{name: "plugin message to a legacy recipient", legacy: true, msgType: ICQLegacyMsgPlugin, text: card, wantType: 26, wantText: card},
 		{name: "plugin message to an OSCAR recipient", oscar: true, msgType: ICQLegacyMsgPlugin, text: card, wantType: 1, wantText: pluginText(card)},
 		{name: "plugin message that is stored", msgType: ICQLegacyMsgPlugin, text: card, wantType: 26, wantText: card},
+		{name: "unknown type", legacy: true, msgType: 300, text: "a\xfeb", wantType: 1, wantText: "a\r\nb"},
 		{name: "blocked", legacy: true, msgType: ICQLegacyMsgText, text: "hello", wantType: 1, wantText: "hello",
 			reply: &wire.SNACMessage{Body: wire.SNACError{Code: wire.ErrorCodeInLocalPermitDeny}}},
 		{name: "error", msgType: ICQLegacyMsgText, text: "hello", wantType: 1, wantText: "hello", err: errStore},
@@ -354,6 +354,8 @@ func TestICQLegacyService_ProcessMessage(t *testing.T) {
 			}
 			retriever := newMockSessionRetriever(t)
 			retriever.EXPECT().RetrieveSession(uinScreenName(to)).Return(oscarSession).Maybe()
+			users := newMockUserManager(t)
+			users.EXPECT().User(mock.Anything, uinScreenName(to)).Return(&state.User{}, nil).Maybe()
 			icbm := newMockICBMService(t)
 			icbm.EXPECT().ChannelMsgToHost(mock.Anything, sender.Instance, wire.SNACFrame{
 				FoodGroup: wire.ICBM,
@@ -372,6 +374,7 @@ func TestICQLegacyService_ProcessMessage(t *testing.T) {
 			svc := &ICQLegacyService{
 				icbmService:          icbm,
 				sessionRetriever:     retriever,
+				userManager:          users,
 				legacySessionManager: &LegacySessionManager{sessions: sessions},
 				logger:               slog.Default(),
 			}

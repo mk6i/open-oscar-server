@@ -29,7 +29,7 @@ func TestLegacyMessageBridge_channel1Text(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			b := NewLegacyMessageBridge(nil, nil, charmap.Windows1251, slog.Default())
+			b := NewLegacyMessageBridge(nil, nil, &ICQLegacyService{}, charmap.Windows1251, slog.Default())
 			got := b.channel1Text(&LegacySession{}, wire.SNAC_0x04_0x07_ICBMChannelMsgToClient{
 				TLVRestBlock: wire.TLVRestBlock{
 					TLVList: wire.TLVList{wire.NewTLVBE(wire.ICBMTLVAOLIMData, tc.frags)},
@@ -69,7 +69,7 @@ func TestLegacyMessageBridge_Presence(t *testing.T) {
 			if tt.legacy {
 				e.online(100213, 1)
 			}
-			bridge := NewLegacyMessageBridge(e.sessions, e.v4.dispatcher.(*ProtocolDispatcher), charmap.Windows1251, slog.Default())
+			bridge := NewLegacyMessageBridge(e.sessions, e.v4.dispatcher.(*ProtocolDispatcher), &ICQLegacyService{}, charmap.Windows1251, slog.Default())
 			for _, message := range tt.messages {
 				bridge.handleOSCARMessage(session, message)
 			}
@@ -104,7 +104,7 @@ func TestLegacyMessageBridge_ICQMessage(t *testing.T) {
 
 			f := newV5Env(t)
 			petro = f.online(testV5Petro, v5Family99b)
-			bridge := NewLegacyMessageBridge(f.sessions, NewProtocolDispatcher(nil, nil, nil, nil, nil, f.v5, config.ICQLegacyConfig{}, slog.Default()), charmap.Windows1251, slog.Default())
+			bridge := NewLegacyMessageBridge(f.sessions, NewProtocolDispatcher(nil, nil, nil, nil, nil, f.v5, config.ICQLegacyConfig{}, slog.Default()), &ICQLegacyService{}, charmap.Windows1251, slog.Default())
 			bridge.handleICBMMessage(petro, wire.SNACMessage{Body: wire.SNAC_0x04_0x07_ICBMChannelMsgToClient{
 				ChannelID:   wire.ICBMChannelICQ,
 				TLVUserInfo: wire.TLVUserInfo{ScreenName: uinScreenName(testV5Olena).String()},

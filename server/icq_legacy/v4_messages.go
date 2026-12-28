@@ -83,7 +83,7 @@ func v4ShowsBroadcast(fields []string) bool {
 // (1), N/A (5), Occupied (0x11), Do Not Disturb (0x13) and Free For Chat (0x20).
 // The flags for web presence and for a hidden IP address are kept.
 func v4Status(status uint32) uint32 {
-	flags := status & (ICQLegacyStatusFlagWebAware | ICQLegacyStatusFlagShowIP)
+	flags := status & (ICQLegacyStatusFlagWebAware | ICQLegacyStatusFlagHideIP)
 	switch {
 	case status&ICQLegacyStatusDND != 0:
 		return flags | 0x13

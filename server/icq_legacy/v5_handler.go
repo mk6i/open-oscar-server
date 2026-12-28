@@ -749,8 +749,9 @@ func (h *V5Handler) sendAuthNeeded(session *LegacySession, uin uint32) error {
 // sendUserOnline reports a contact as online.
 func (h *V5Handler) sendUserOnline(session *LegacySession, uin uint32, status uint32) error {
 	session.MarkContactOnline(uin)
+	peer := h.peerAddress(uin)
 	return h.send(session, ICQLegacySrvUserOnline, v5UserOnlineBody(
-		session.v5Client().family, uin, v5Status(status), h.peerAddress(uin), h.peerKey(session.UIN, uin)))
+		session.v5Client().family, uin, v5PeerStatus(status, peer), peer, h.peerKey(session.UIN, uin)))
 }
 
 // sendUserOffline reports a contact as offline.
@@ -765,7 +766,7 @@ func (h *V5Handler) sendUserStatus(session *LegacySession, uin uint32, status ui
 	if !session.MarkContactOnline(uin) {
 		return h.sendUserOnline(session, uin, status)
 	}
-	return h.send(session, ICQLegacySrvUserStatus, v5StatusBody(uin, v5Status(status)))
+	return h.send(session, ICQLegacySrvUserStatus, v5StatusBody(uin, v5PeerStatus(status, h.peerAddress(uin))))
 }
 
 // peerAddress returns the address at which V5 clients reach a user. A user who
@@ -791,10 +792,14 @@ func (h *V5Handler) peerAddress(uin uint32) v5PeerAddress {
 	endpoint := h.sessions.endpointOf(peer)
 	peer.mu.RLock()
 	defer peer.mu.RUnlock()
+	webPort := peer.v5.webPort
+	if h.sessions.relay != nil {
+		webPort = 0 // the relay does not carry connections to the web server of a user
+	}
 	return v5PeerAddress{
 		ip: endpoint.ip, port: endpoint.port, localIP: endpoint.localIP, mode: endpoint.mode,
 		version: peer.DCVersion, subver: peer.DCSubversion,
-		webPort: peer.v5.webPort, features: peer.v5.features, infoTime: peer.v5.infoTime,
+		webPort: webPort, features: peer.v5.features, infoTime: peer.v5.infoTime,
 		moreInfoTime: peer.v5.moreInfoTime, moreStatusTime: peer.v5.moreStatusTime,
 	}
 }
@@ -848,11 +853,12 @@ func (h *V5Handler) handleSetStatus(session *LegacySession, pkt *v5Packet) error
 // same client (0x01A4). The details start with their kind and date.
 func (h *V5Handler) sendDetails(session *LegacySession, details []byte) error {
 	var errs error
+	status := v5PeerStatus(session.GetStatus(), h.peerAddress(session.UIN))
 	for _, watcher := range h.sessions.VisibleWatchers(session) {
 		if watcher.Version != ICQLegacyVersionV5 || watcher.v5Client().family != v5Family2000a {
 			continue
 		}
-		body := append(v5StatusBody(session.UIN, v5Status(session.GetStatus())), details...)
+		body := append(v5StatusBody(session.UIN, status), details...)
 		errs = errors.Join(errs, h.send(watcher, ICQLegacySrvUserStatus, body))
 	}
 	return errs
@@ -968,8 +974,9 @@ func (h *V5Handler) handleRandomFind(session *LegacySession, pkt *v5Packet) erro
 	family := session.v5Client().family
 	body := v5RandomBody(family, 0, 0, v5PeerAddress{}, 0)
 	if partner := h.randomPartner(session, group); partner != nil {
-		body = v5RandomBody(family, partner.UIN, v5Status(partner.GetStatus()),
-			h.peerAddress(partner.UIN), h.peerKey(session.UIN, partner.UIN))
+		peer := h.peerAddress(partner.UIN)
+		body = v5RandomBody(family, partner.UIN, v5PeerStatus(partner.GetStatus(), peer),
+			peer, h.peerKey(session.UIN, partner.UIN))
 	}
 	return h.reply(session, pkt.RequestID, ICQLegacySrvRandomFound, body)
 }
