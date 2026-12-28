@@ -11,17 +11,16 @@ import (
 	"github.com/mk6i/open-oscar-server/state"
 )
 
-func TestICQLegacyService_CanBroadcast(t *testing.T) {
+func TestICQLegacyService_GroupwareAccount(t *testing.T) {
 	for _, tc := range []struct{ enabled, right, want bool }{{true, true, true}, {true, false, false}, {false, true, false}} {
+		user := &state.User{ICQInfo: state.ICQInfo{CanBroadcast: tc.right, MustChangePassword: true}}
 		users := newMockUserManager(t)
-		if tc.enabled {
-			user := &state.User{ICQInfo: state.ICQInfo{CanBroadcast: tc.right}}
-			users.EXPECT().User(mock.Anything, state.NewIdentScreenName("100001")).Return(user, nil).Once()
-		}
+		users.EXPECT().User(mock.Anything, state.NewIdentScreenName("100001")).Return(user, nil).Once()
 		service := &ICQLegacyService{userManager: users, broadcastEnabled: tc.enabled, legacySessionManager: newTestLegacySessionManager()}
-		got, err := service.CanBroadcast(t.Context(), 100001)
+		mustChangePassword, canBroadcast, err := service.GroupwareAccount(t.Context(), 100001)
 		require.NoError(t, err)
-		assert.Equal(t, tc.want, got)
+		assert.True(t, mustChangePassword)
+		assert.Equal(t, tc.want, canBroadcast)
 	}
 }
 

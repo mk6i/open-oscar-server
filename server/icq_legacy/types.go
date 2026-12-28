@@ -471,6 +471,12 @@ type BroadcastStore interface {
 	SaveICQBroadcast(ctx context.Context, broadcast state.ICQBroadcast) (state.ICQBroadcast, error)
 }
 
+// RegistrationRequestStore stores the requests for an account that Groupware
+// clients send to the administrator.
+type RegistrationRequestStore interface {
+	SaveICQRegistrationRequest(ctx context.Context, request state.ICQRegistrationRequest) error
+}
+
 // SignupWatchStore stores the requests of users about people who are not
 // registered yet.
 type SignupWatchStore interface {
@@ -545,6 +551,8 @@ type ICQUserFinder interface {
 
 // ICQUserUpdater provides profile update capabilities for legacy ICQ operations.
 type ICQUserUpdater interface {
+	// ClearICQPasswordChange notes that a user has changed the password.
+	ClearICQPasswordChange(ctx context.Context, name state.IdentScreenName) error
 	SetBasicInfo(ctx context.Context, name state.IdentScreenName, data state.ICQBasicInfo) error
 	// SetICQOtherEmails sets the second and the old email address of a user.
 	SetICQOtherEmails(ctx context.Context, name state.IdentScreenName, second, old string) error

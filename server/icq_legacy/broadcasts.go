@@ -9,16 +9,14 @@ import (
 	"github.com/mk6i/open-oscar-server/state"
 )
 
-// CanBroadcast reports whether a user may send broadcasts.
-func (s *ICQLegacyService) CanBroadcast(ctx context.Context, uin uint32) (bool, error) {
-	if !s.broadcastEnabled {
-		return false, nil
-	}
+// GroupwareAccount reports whether a user has to change the password and whether
+// the user may send broadcasts.
+func (s *ICQLegacyService) GroupwareAccount(ctx context.Context, uin uint32) (mustChangePassword, canBroadcast bool, err error) {
 	user, err := s.userManager.User(ctx, s.nameOf(uin))
 	if err != nil || user == nil {
-		return false, err
+		return false, false, err
 	}
-	return user.ICQInfo.CanBroadcast, nil
+	return user.ICQInfo.MustChangePassword, user.ICQInfo.CanBroadcast && s.broadcastEnabled, nil
 }
 
 // StoreBroadcast stores a broadcast and returns it with its time.

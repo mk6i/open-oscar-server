@@ -163,6 +163,9 @@ type ICQInfo struct {
 	// Charset is the code page of the user's legacy client, as a value of
 	// ICBM_LEGACY_CHARSET. When it is empty, the server chooses one.
 	Charset string
+	// MustChangePassword means that ICQ Groupware asks the user for a new password
+	// at the next login.
+	MustChangePassword bool
 	// CanBroadcast means that the user may send broadcasts with ICQ Groupware.
 	CanBroadcast bool
 }

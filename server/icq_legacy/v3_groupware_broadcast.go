@@ -63,7 +63,7 @@ func (h *GroupwareHandler) handleBroadcast(session *LegacySession, pkt *v3Packet
 	}
 	broadcast.Sender, broadcast.Department = session.UIN, department
 
-	allowed, err := h.service.CanBroadcast(ctx, session.UIN)
+	_, allowed, err := h.service.GroupwareAccount(ctx, session.UIN)
 	if err == nil && !allowed {
 		h.logger.Info("broadcast refused", "uin", session.UIN)
 		return nil

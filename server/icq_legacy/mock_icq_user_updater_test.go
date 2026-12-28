@@ -47,6 +47,63 @@ func (_m *mockICQUserUpdater) EXPECT() *mockICQUserUpdater_Expecter {
 	return &mockICQUserUpdater_Expecter{mock: &_m.Mock}
 }
 
+// ClearICQPasswordChange provides a mock function for the type mockICQUserUpdater
+func (_mock *mockICQUserUpdater) ClearICQPasswordChange(ctx context.Context, name state.IdentScreenName) error {
+	ret := _mock.Called(ctx, name)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ClearICQPasswordChange")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName) error); ok {
+		r0 = returnFunc(ctx, name)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockICQUserUpdater_ClearICQPasswordChange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ClearICQPasswordChange'
+type mockICQUserUpdater_ClearICQPasswordChange_Call struct {
+	*mock.Call
+}
+
+// ClearICQPasswordChange is a helper method to define mock.On call
+//   - ctx context.Context
+//   - name state.IdentScreenName
+func (_e *mockICQUserUpdater_Expecter) ClearICQPasswordChange(ctx any, name any) *mockICQUserUpdater_ClearICQPasswordChange_Call {
+	return &mockICQUserUpdater_ClearICQPasswordChange_Call{Call: _e.mock.On("ClearICQPasswordChange", ctx, name)}
+}
+
+func (_c *mockICQUserUpdater_ClearICQPasswordChange_Call) Run(run func(ctx context.Context, name state.IdentScreenName)) *mockICQUserUpdater_ClearICQPasswordChange_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.IdentScreenName
+		if args[1] != nil {
+			arg1 = args[1].(state.IdentScreenName)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *mockICQUserUpdater_ClearICQPasswordChange_Call) Return(err error) *mockICQUserUpdater_ClearICQPasswordChange_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockICQUserUpdater_ClearICQPasswordChange_Call) RunAndReturn(run func(ctx context.Context, name state.IdentScreenName) error) *mockICQUserUpdater_ClearICQPasswordChange_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // SetAffiliations provides a mock function for the type mockICQUserUpdater
 func (_mock *mockICQUserUpdater) SetAffiliations(ctx context.Context, name state.IdentScreenName, data state.ICQAffiliations) error {
 	ret := _mock.Called(ctx, name, data)

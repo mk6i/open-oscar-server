@@ -32,7 +32,6 @@ const (
 
 	groupwareOldBuild = "You are using a previous, non-updated version of ICQ.\r\n" +
 		"To update your version, contact your system administrator."
-	groupwareNoRegistration = "Ask the administrator of this server for an account."
 )
 
 // groupwareLoginWords are the last six 16-bit values of the login reply.
@@ -300,8 +299,7 @@ func (h *GroupwareHandler) replyBeforeLogin(addr *net.UDPAddr, pkt *v3Packet) er
 		case ICQLegacyCmdGetDeps:
 			return h.checkPassword(ctx, addr, pkt)
 		case ICQLegacyCmdRegNewUserInfo:
-			return buildV3Packet(ICQLegacySrvRegistrationOK, pkt.SeqNum, pkt.RequestID, 0,
-				appendString(nil, "Registration Denied"))
+			return h.handleRegistrationRequest(ctx, addr, pkt)
 		}
 		var refusal []byte
 		session, refusal = h.login(ctx, addr, pkt)
@@ -314,31 +312,6 @@ func (h *GroupwareHandler) replyBeforeLogin(addr *net.UDPAddr, pkt *v3Packet) er
 		return nil
 	}
 	return h.sender.SendPacket(addr, reply)
-}
-
-// sendRegistrationInfo tells a client that the server takes no requests for an
-// account (0x037A). The client accepts this packet only in parts.
-func (h *GroupwareHandler) sendRegistrationInfo(addr *net.UDPAddr, pkt *v3Packet) error {
-	notice := appendString(nil, groupwareNoRegistration)
-	notice = append(notice, 0) // requests are not accepted
-	notice = appendString(notice, groupwareNoCompany)
-
-	defaults := make([]byte, 8) // version and length of the department list
-	for range 4 {
-		defaults = appendString(defaults, "") // address, city, state and company
-	}
-	defaults = binary.LittleEndian.AppendUint32(defaults, 0) // zip code
-	defaults = binary.LittleEndian.AppendUint16(defaults, 0) // country
-	defaults = appendString(defaults, "")                    // web page
-
-	parts := groupwareParts(ICQLegacySrvRegisterInfo, pkt.RequestID, 0, [][]byte{notice, defaults})
-	for i, part := range parts {
-		packet := buildV3Packet(ICQLegacySrvMultipart, uint16(i), pkt.RequestID, 0, part)
-		if err := h.sender.SendPacket(addr, packet); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // checkPassword checks the password of an account (0x03F2) before the client
@@ -441,15 +414,16 @@ func (h *GroupwareHandler) completeLogin(session *LegacySession, requestID uint1
 		body = binary.LittleEndian.AppendUint16(body, id)
 	}
 	body = binary.LittleEndian.AppendUint32(body, h.departments(context.Background()).Version)
-	body = append(body, 0) // no change of the password needed
-	canBroadcast, err := h.service.CanBroadcast(context.Background(), session.UIN)
+	mustChangePassword, canBroadcast, err := h.service.GroupwareAccount(context.Background(), session.UIN)
 	if err != nil {
-		h.logger.Error("failed to get the right to broadcast", "uin", session.UIN, "err", err)
+		h.logger.Error("failed to get the account", "uin", session.UIN, "err", err)
 	}
-	if canBroadcast {
-		body = append(body, 1)
-	} else {
-		body = append(body, 0)
+	for _, flag := range []bool{mustChangePassword, canBroadcast} {
+		if flag {
+			body = append(body, 1)
+		} else {
+			body = append(body, 0)
+		}
 	}
 	for _, word := range groupwareLoginWords {
 		body = binary.LittleEndian.AppendUint16(body, word)

@@ -95,6 +95,26 @@ type ChatSessionRetriever interface {
 	AllSessions(cookie string) []*state.Session
 }
 
+// ICQRegistrationManager defines methods for managing the requests for an account
+// from ICQ Groupware clients.
+type ICQRegistrationManager interface {
+	// DeleteUser removes an account.
+	DeleteUser(ctx context.Context, screenName state.IdentScreenName) error
+
+	// ICQDepartments returns the current list of departments.
+	ICQDepartments(ctx context.Context) (state.ICQDepartmentList, error)
+
+	// DeleteICQRegistrationRequest removes a request. It returns
+	// state.ErrNoICQRegistrationRequest when there is no such request.
+	DeleteICQRegistrationRequest(ctx context.Context, id int64) error
+
+	// ICQRegistrationRequests returns the requests in the order of their arrival.
+	ICQRegistrationRequests(ctx context.Context) ([]state.ICQRegistrationRequest, error)
+
+	// SetICQInfo sets the whole ICQ profile of a user.
+	SetICQInfo(ctx context.Context, name state.IdentScreenName, info state.ICQInfo) error
+}
+
 // ICQBroadcastManager defines methods for managing the broadcasts to ICQ Groupware
 // clients.
 type ICQBroadcastManager interface {
@@ -487,9 +507,21 @@ type icqProfileHandle struct {
 	// Charset is the code page of the legacy client. An update without it keeps
 	// the stored one.
 	Charset *string `json:"charset,omitempty"`
+	// MustChangePassword makes ICQ Groupware ask the user for a new password at the
+	// next login. An update without it keeps the stored value.
+	MustChangePassword *bool `json:"must_change_password,omitempty"`
 	// CanBroadcast lets the user send broadcasts with ICQ Groupware. An update
 	// without it keeps the stored value.
 	CanBroadcast *bool `json:"can_broadcast,omitempty"`
+}
+
+// icqRegistrationRequest is a request for an account from an ICQ Groupware client.
+type icqRegistrationRequest struct {
+	ID       int64            `json:"id"`
+	Received time.Time        `json:"received"`
+	Address  string           `json:"address"`
+	Reason   string           `json:"reason"`
+	Profile  icqProfileHandle `json:"profile"`
 }
 
 type icqBasicInfoHandle struct {

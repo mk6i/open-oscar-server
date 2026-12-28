@@ -680,8 +680,16 @@ type LegacyService interface {
 	// message, in the given code page.
 	CompleteMessage(ctx context.Context, fromUIN uint32, charset encoding.Encoding, msgType uint16, text string) (uint16, string)
 
-	// CanBroadcast reports whether a user may send broadcasts.
-	CanBroadcast(ctx context.Context, uin uint32) (bool, error)
+	// GroupwareAccount reports whether a user has to change the password and
+	// whether the user may send broadcasts.
+	GroupwareAccount(ctx context.Context, uin uint32) (mustChangePassword, canBroadcast bool, err error)
+
+	// TakesRegistrationRequests reports whether users can ask the administrator
+	// for an account.
+	TakesRegistrationRequests() bool
+
+	// RequestRegistration stores a request for an account.
+	RequestRegistration(ctx context.Context, request state.ICQRegistrationRequest) error
 
 	// StoreBroadcast stores a broadcast and returns it with its time.
 	StoreBroadcast(ctx context.Context, broadcast state.ICQBroadcast) (state.ICQBroadcast, error)

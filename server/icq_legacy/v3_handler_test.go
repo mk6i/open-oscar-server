@@ -42,7 +42,8 @@ type v3Env struct {
 	// departments is the list of departments of the server.
 	departments state.ICQDepartmentList
 	// broadcaster is the UIN of the user who may broadcast.
-	broadcaster uint32
+	broadcaster   uint32
+	takesRequests bool
 }
 
 func newV3Env(t *testing.T, groupware bool) *v3Env {
@@ -53,9 +54,10 @@ func newV3Env(t *testing.T, groupware bool) *v3Env {
 	e.service.EXPECT().Departments(mock.Anything).RunAndReturn(func(context.Context) (state.ICQDepartmentList, error) {
 		return e.departments, nil
 	}).Maybe()
-	e.service.EXPECT().CanBroadcast(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, uin uint32) (bool, error) {
-		return uin == e.broadcaster, nil
+	e.service.EXPECT().GroupwareAccount(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, uin uint32) (bool, bool, error) {
+		return false, uin == e.broadcaster, nil
 	}).Maybe()
+	e.service.EXPECT().TakesRegistrationRequests().RunAndReturn(func() bool { return e.takesRequests }).Maybe()
 	e.sessions = NewLegacySessionManager(newTestLegacySessionManager().sessionMgr,
 		config.ICQLegacyConfig{DirectConnections: []int{3}}, slog.Default())
 	record := func(addr *net.UDPAddr, packet []byte, groupware bool) {

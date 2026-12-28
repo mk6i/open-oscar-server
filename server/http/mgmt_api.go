@@ -23,7 +23,7 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
-func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, icqCatalogManager ICQCatalogManager, icqUsageReportManager ICQUsageReportManager, icqActiveListManager ICQActiveListManager, icqDepartmentManager ICQDepartmentManager, icqBroadcastManager ICQBroadcastManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
+func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, icqCatalogManager ICQCatalogManager, icqUsageReportManager ICQUsageReportManager, icqActiveListManager ICQActiveListManager, icqDepartmentManager ICQDepartmentManager, icqBroadcastManager ICQBroadcastManager, icqRegistrationManager ICQRegistrationManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
 	mux := http.NewServeMux()
 
 	// Handlers for '/user' route
@@ -166,6 +166,17 @@ func NewManagementAPI(bld config.Build, listener string, userManager UserManager
 	// Handlers for '/icq/activelist/{uin}' route
 	mux.HandleFunc("DELETE /icq/activelist/{uin}", func(w http.ResponseWriter, r *http.Request) {
 		deleteICQActiveListHandler(w, r, icqActiveListManager, logger)
+	})
+
+	// Handlers for '/icq/registration' route
+	mux.HandleFunc("GET /icq/registration", func(w http.ResponseWriter, r *http.Request) {
+		getICQRegistrationsHandler(w, r, icqRegistrationManager, logger)
+	})
+	mux.HandleFunc("POST /icq/registration/{id}/accept", func(w http.ResponseWriter, r *http.Request) {
+		acceptICQRegistrationHandler(w, r, icqRegistrationManager, icqActiveListManager, createAccount, logger)
+	})
+	mux.HandleFunc("DELETE /icq/registration/{id}", func(w http.ResponseWriter, r *http.Request) {
+		deleteICQRegistrationHandler(w, r, icqRegistrationManager, logger)
 	})
 
 	// Handlers for '/icq/broadcast' route
@@ -472,43 +483,53 @@ func postUserHandler(w http.ResponseWriter, r *http.Request, createAccount state
 		return
 	}
 
-	sn := state.DisplayScreenName(input.ScreenName)
-
-	if uin := sn.IdentScreenName().UIN(); uin != 0 {
-		used, err := activeListManager.IsICQActiveListNumber(r.Context(), uin)
-		if err != nil {
-			logger.Error("error looking up ActiveList in POST /user", "err", err.Error())
-			http.Error(w, "internal server error", http.StatusInternalServerError)
-			return
-		}
-		if used {
-			http.Error(w, "uin belongs to an ActiveList", http.StatusConflict)
-			return
-		}
-	}
-
-	err = createAccount(r.Context(), sn, input.Password)
-	switch {
-	case errors.Is(err, state.ErrDupUser):
-		http.Error(w, "user already exists", http.StatusConflict)
-		return
-	case errors.Is(err, state.ErrAIMHandleInvalidFormat), errors.Is(err, state.ErrAIMHandleLength):
-		http.Error(w, fmt.Sprintf("invalid screen name: %s", err), http.StatusBadRequest)
-		return
-	case errors.Is(err, state.ErrICQUINInvalidFormat):
-		http.Error(w, fmt.Sprintf("invalid uin: %s", err), http.StatusBadRequest)
-		return
-	case errors.Is(err, state.ErrPasswordInvalid):
-		http.Error(w, fmt.Sprintf("invalid password: %s", err), http.StatusBadRequest)
-		return
-	case err != nil:
-		logger.Error("error inserting user POST /user", "err", err.Error())
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+	if !createUser(w, r, state.DisplayScreenName(input.ScreenName), input.Password, createAccount, activeListManager, logger) {
 		return
 	}
 
 	w.WriteHeader(http.StatusCreated)
 	_, _ = fmt.Fprintln(w, "User account created successfully.")
+}
+
+// createUser creates an account. If that fails, it writes the response and returns
+// false.
+func createUser(
+	w http.ResponseWriter, r *http.Request, sn state.DisplayScreenName, password string,
+	createAccount state.CreateAccountFunc, activeListManager ICQActiveListManager, logger *slog.Logger,
+) bool {
+	if uin := sn.IdentScreenName().UIN(); uin != 0 {
+		used, err := activeListManager.IsICQActiveListNumber(r.Context(), uin)
+		if err != nil {
+			logger.Error("error looking up ActiveList when creating a user", "err", err.Error())
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return false
+		}
+		if used {
+			http.Error(w, "uin belongs to an ActiveList", http.StatusConflict)
+			return false
+		}
+	}
+
+	err := createAccount(r.Context(), sn, password)
+	switch {
+	case errors.Is(err, state.ErrDupUser):
+		http.Error(w, "user already exists", http.StatusConflict)
+		return false
+	case errors.Is(err, state.ErrAIMHandleInvalidFormat), errors.Is(err, state.ErrAIMHandleLength):
+		http.Error(w, fmt.Sprintf("invalid screen name: %s", err), http.StatusBadRequest)
+		return false
+	case errors.Is(err, state.ErrICQUINInvalidFormat):
+		http.Error(w, fmt.Sprintf("invalid uin: %s", err), http.StatusBadRequest)
+		return false
+	case errors.Is(err, state.ErrPasswordInvalid):
+		http.Error(w, fmt.Sprintf("invalid password: %s", err), http.StatusBadRequest)
+		return false
+	case err != nil:
+		logger.Error("error inserting user", "err", err.Error())
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return false
+	}
+	return true
 }
 
 func userFromBody(r *http.Request) (userWithPassword, error) {
@@ -1238,6 +1259,109 @@ func deleteICQUsageHandler(w http.ResponseWriter, r *http.Request, manager ICQUs
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// getICQRegistrationsHandler handles the GET /icq/registration endpoint.
+func getICQRegistrationsHandler(w http.ResponseWriter, r *http.Request, manager ICQRegistrationManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	requests, err := manager.ICQRegistrationRequests(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/registration", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	out := []icqRegistrationRequest{}
+	for _, request := range requests {
+		out = append(out, icqRegistrationRequest{ID: request.ID, Received: request.Received, Address: request.Address,
+			Reason: request.Reason, Profile: icqProfile(0, request.Profile)})
+	}
+	if err := json.NewEncoder(w).Encode(out); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// acceptICQRegistrationHandler handles the POST /icq/registration/{id}/accept
+// endpoint. It creates an account with the profile of the request and removes the
+// request. The user has to change the password at the first login.
+func acceptICQRegistrationHandler(
+	w http.ResponseWriter, r *http.Request, manager ICQRegistrationManager, activeListManager ICQActiveListManager,
+	createAccount state.CreateAccountFunc, logger *slog.Logger,
+) {
+	var input struct {
+		UIN      uint32 `json:"uin"`
+		Password string `json:"password"`
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		errorMsg(w, "invalid ID", http.StatusBadRequest)
+		return
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.UIN == 0 || input.Password == "" {
+		errorMsg(w, "uin and password are required", http.StatusBadRequest)
+		return
+	}
+	internalError := func(err error) {
+		logger.Error("error in POST /icq/registration/{id}/accept", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+	}
+	requests, err := manager.ICQRegistrationRequests(r.Context())
+	if err != nil {
+		internalError(err)
+		return
+	}
+	i := slices.IndexFunc(requests, func(request state.ICQRegistrationRequest) bool { return request.ID == id })
+	if i < 0 {
+		errorMsg(w, "request not found", http.StatusNotFound)
+		return
+	}
+
+	departments, err := manager.ICQDepartments(r.Context())
+	if err != nil {
+		internalError(err)
+		return
+	}
+	profile := requests[i].Profile
+	profile.MustChangePassword = true
+	department, ok := departments.Name(profile.Work.DepartmentCode)
+	profile.Work.Department = department
+	if !ok {
+		profile.Work.DepartmentCode = 0
+	}
+
+	name := state.DisplayScreenName(strconv.FormatUint(uint64(input.UIN), 10))
+	if !createUser(w, r, name, input.Password, createAccount, activeListManager, logger) {
+		return
+	}
+	if err := manager.SetICQInfo(r.Context(), name.IdentScreenName(), profile); err != nil {
+		internalError(errors.Join(err, manager.DeleteUser(r.Context(), name.IdentScreenName())))
+		return
+	}
+	if err := manager.DeleteICQRegistrationRequest(r.Context(), id); err != nil {
+		internalError(err)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+}
+
+// deleteICQRegistrationHandler handles the DELETE /icq/registration/{id} endpoint.
+func deleteICQRegistrationHandler(w http.ResponseWriter, r *http.Request, manager ICQRegistrationManager, logger *slog.Logger) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		errorMsg(w, "invalid ID", http.StatusBadRequest)
+		return
+	}
+	err = manager.DeleteICQRegistrationRequest(r.Context(), id)
+	if errors.Is(err, state.ErrNoICQRegistrationRequest) {
+		errorMsg(w, "request not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		logger.Error("error in DELETE /icq/registration/{id}", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // getICQBroadcastsHandler handles the GET /icq/broadcast endpoint.
 func getICQBroadcastsHandler(w http.ResponseWriter, r *http.Request, manager ICQBroadcastManager, logger *slog.Logger) {
 	w.Header().Set("Content-Type", "application/json")
@@ -1670,91 +1794,95 @@ func getICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 		return
 	}
 
-	out := icqProfileHandle{
-		UIN:          user.IdentScreenName.UIN(),
-		Charset:      &user.ICQInfo.Charset,
-		CanBroadcast: &user.ICQInfo.CanBroadcast,
+	if err := json.NewEncoder(w).Encode(icqProfile(user.IdentScreenName.UIN(), user.ICQInfo)); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// icqProfile returns the profile of a user in the form of the API.
+func icqProfile(uin uint32, info state.ICQInfo) icqProfileHandle {
+	return icqProfileHandle{
+		UIN:                uin,
+		Charset:            &info.Charset,
+		CanBroadcast:       &info.CanBroadcast,
+		MustChangePassword: &info.MustChangePassword,
 		BasicInfo: icqBasicInfoHandle{
-			Nickname:          user.ICQInfo.Basic.Nickname,
-			FirstName:         user.ICQInfo.Basic.FirstName,
-			LastName:          user.ICQInfo.Basic.LastName,
-			EmailAddress:      user.ICQInfo.Basic.EmailAddress,
-			SecondEmail:       &user.ICQInfo.Basic.SecondEmail,
-			OldEmail:          &user.ICQInfo.Basic.OldEmail,
-			City:              user.ICQInfo.Basic.City,
-			State:             user.ICQInfo.Basic.State,
-			Phone:             user.ICQInfo.Basic.Phone,
-			Fax:               user.ICQInfo.Basic.Fax,
-			Address:           user.ICQInfo.Basic.Address,
-			CellPhone:         user.ICQInfo.Basic.CellPhone,
-			ZIPCode:           user.ICQInfo.Basic.ZIPCode,
-			CountryCode:       user.ICQInfo.Basic.CountryCode,
-			GMTOffset:         user.ICQInfo.Basic.GMTOffset,
-			PublishEmail:      user.ICQInfo.Basic.PublishEmail,
-			OriginCity:        user.ICQInfo.Basic.OriginallyFromCity,
-			OriginState:       user.ICQInfo.Basic.OriginallyFromState,
-			OriginCountryCode: user.ICQInfo.Basic.OriginallyFromCountryCode,
+			Nickname:          info.Basic.Nickname,
+			FirstName:         info.Basic.FirstName,
+			LastName:          info.Basic.LastName,
+			EmailAddress:      info.Basic.EmailAddress,
+			SecondEmail:       &info.Basic.SecondEmail,
+			OldEmail:          &info.Basic.OldEmail,
+			City:              info.Basic.City,
+			State:             info.Basic.State,
+			Phone:             info.Basic.Phone,
+			Fax:               info.Basic.Fax,
+			Address:           info.Basic.Address,
+			CellPhone:         info.Basic.CellPhone,
+			ZIPCode:           info.Basic.ZIPCode,
+			CountryCode:       info.Basic.CountryCode,
+			GMTOffset:         info.Basic.GMTOffset,
+			PublishEmail:      info.Basic.PublishEmail,
+			OriginCity:        info.Basic.OriginallyFromCity,
+			OriginState:       info.Basic.OriginallyFromState,
+			OriginCountryCode: info.Basic.OriginallyFromCountryCode,
 		},
 		MoreInfo: icqMoreInfoHandle{
-			Gender:       user.ICQInfo.More.Gender,
-			HomePageAddr: user.ICQInfo.More.HomePageAddr,
-			BirthYear:    user.ICQInfo.More.BirthYear,
-			BirthMonth:   user.ICQInfo.More.BirthMonth,
-			BirthDay:     user.ICQInfo.More.BirthDay,
-			Lang1:        user.ICQInfo.More.Lang1,
-			Lang2:        user.ICQInfo.More.Lang2,
-			Lang3:        user.ICQInfo.More.Lang3,
+			Gender:       info.More.Gender,
+			HomePageAddr: info.More.HomePageAddr,
+			BirthYear:    info.More.BirthYear,
+			BirthMonth:   info.More.BirthMonth,
+			BirthDay:     info.More.BirthDay,
+			Lang1:        info.More.Lang1,
+			Lang2:        info.More.Lang2,
+			Lang3:        info.More.Lang3,
 		},
 		WorkInfo: icqWorkInfoHandle{
-			Company:        user.ICQInfo.Work.Company,
-			Department:     user.ICQInfo.Work.Department,
-			DepartmentCode: &user.ICQInfo.Work.DepartmentCode,
-			Pager:          &user.ICQInfo.Work.Pager,
-			Position:       user.ICQInfo.Work.Position,
-			OccupationCode: user.ICQInfo.Work.OccupationCode,
-			Address:        user.ICQInfo.Work.Address,
-			City:           user.ICQInfo.Work.City,
-			State:          user.ICQInfo.Work.State,
-			ZIPCode:        user.ICQInfo.Work.ZIPCode,
-			CountryCode:    user.ICQInfo.Work.CountryCode,
-			Phone:          user.ICQInfo.Work.Phone,
-			Fax:            user.ICQInfo.Work.Fax,
-			WebPage:        user.ICQInfo.Work.WebPage,
+			Company:        info.Work.Company,
+			Department:     info.Work.Department,
+			DepartmentCode: &info.Work.DepartmentCode,
+			Pager:          &info.Work.Pager,
+			Position:       info.Work.Position,
+			OccupationCode: info.Work.OccupationCode,
+			Address:        info.Work.Address,
+			City:           info.Work.City,
+			State:          info.Work.State,
+			ZIPCode:        info.Work.ZIPCode,
+			CountryCode:    info.Work.CountryCode,
+			Phone:          info.Work.Phone,
+			Fax:            info.Work.Fax,
+			WebPage:        info.Work.WebPage,
 		},
-		Notes: user.ICQInfo.Notes.Notes,
+		Notes: info.Notes.Notes,
 		Interests: icqInterestsHandle{
-			Code1:    user.ICQInfo.Interests.Code1,
-			Keyword1: user.ICQInfo.Interests.Keyword1,
-			Code2:    user.ICQInfo.Interests.Code2,
-			Keyword2: user.ICQInfo.Interests.Keyword2,
-			Code3:    user.ICQInfo.Interests.Code3,
-			Keyword3: user.ICQInfo.Interests.Keyword3,
-			Code4:    user.ICQInfo.Interests.Code4,
-			Keyword4: user.ICQInfo.Interests.Keyword4,
+			Code1:    info.Interests.Code1,
+			Keyword1: info.Interests.Keyword1,
+			Code2:    info.Interests.Code2,
+			Keyword2: info.Interests.Keyword2,
+			Code3:    info.Interests.Code3,
+			Keyword3: info.Interests.Keyword3,
+			Code4:    info.Interests.Code4,
+			Keyword4: info.Interests.Keyword4,
 		},
 		Affiliations: icqAffiliationsHandle{
-			PastCode1:       user.ICQInfo.Affiliations.PastCode1,
-			PastKeyword1:    user.ICQInfo.Affiliations.PastKeyword1,
-			PastCode2:       user.ICQInfo.Affiliations.PastCode2,
-			PastKeyword2:    user.ICQInfo.Affiliations.PastKeyword2,
-			PastCode3:       user.ICQInfo.Affiliations.PastCode3,
-			PastKeyword3:    user.ICQInfo.Affiliations.PastKeyword3,
-			CurrentCode1:    user.ICQInfo.Affiliations.CurrentCode1,
-			CurrentKeyword1: user.ICQInfo.Affiliations.CurrentKeyword1,
-			CurrentCode2:    user.ICQInfo.Affiliations.CurrentCode2,
-			CurrentKeyword2: user.ICQInfo.Affiliations.CurrentKeyword2,
-			CurrentCode3:    user.ICQInfo.Affiliations.CurrentCode3,
-			CurrentKeyword3: user.ICQInfo.Affiliations.CurrentKeyword3,
+			PastCode1:       info.Affiliations.PastCode1,
+			PastKeyword1:    info.Affiliations.PastKeyword1,
+			PastCode2:       info.Affiliations.PastCode2,
+			PastKeyword2:    info.Affiliations.PastKeyword2,
+			PastCode3:       info.Affiliations.PastCode3,
+			PastKeyword3:    info.Affiliations.PastKeyword3,
+			CurrentCode1:    info.Affiliations.CurrentCode1,
+			CurrentKeyword1: info.Affiliations.CurrentKeyword1,
+			CurrentCode2:    info.Affiliations.CurrentCode2,
+			CurrentKeyword2: info.Affiliations.CurrentKeyword2,
+			CurrentCode3:    info.Affiliations.CurrentCode3,
+			CurrentKeyword3: info.Affiliations.CurrentKeyword3,
 		},
 		Permissions: icqPermissionsHandle{
-			AuthRequired: user.ICQInfo.Permissions.AuthRequired,
-			WebAware:     user.ICQInfo.Permissions.WebAware,
-			AllowSpam:    user.ICQInfo.Permissions.AllowSpam,
+			AuthRequired: info.Permissions.AuthRequired,
+			WebAware:     info.Permissions.WebAware,
+			AllowSpam:    info.Permissions.AllowSpam,
 		},
-	}
-
-	if err := json.NewEncoder(w).Encode(out); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
@@ -2047,6 +2175,9 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 		}
 	}
 	merged.ICQInfo.Charset = charset
+	if input.MustChangePassword != nil {
+		merged.ICQInfo.MustChangePassword = *input.MustChangePassword
+	}
 	if input.CanBroadcast != nil {
 		merged.ICQInfo.CanBroadcast = *input.CanBroadcast
 	}

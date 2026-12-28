@@ -19,6 +19,7 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 	"github.com/patrickmn/go-cache"
 	"golang.org/x/text/encoding"
+	"golang.org/x/time/rate"
 )
 
 // firstUIN is the lowest number that a new user gets.
@@ -57,11 +58,13 @@ type ICQLegacyService struct {
 	activeListStore       ActiveListStore // nil without ActiveLists
 	departmentStore       DepartmentStore
 	// departmentsEnabled tells whether clients get the list of departments.
-	departmentsEnabled bool
-	broadcastStore     BroadcastStore
-	broadcastEnabled   bool
-	activeListUpdate   sync.Mutex        // held while an entry is changed
-	charset            encoding.Encoding // code page of the legacy clients
+	departmentsEnabled  bool
+	broadcastStore      BroadcastStore
+	broadcastEnabled    bool
+	registrationStore   RegistrationRequestStore // nil when requests are not taken
+	registrationLimiter *IPRateLimiter           // limits the requests per client IP
+	activeListUpdate    sync.Mutex               // held while an entry is changed
+	charset             encoding.Encoding        // code page of the legacy clients
 	// legacySessionManager tracks legacy ICQ UDP sessions for presence, messaging,
 	// and contact notifications (shared with protocol handlers).
 	legacySessionManager *LegacySessionManager
@@ -104,6 +107,7 @@ func NewICQLegacyService(
 	departmentsEnabled bool,
 	broadcastStore BroadcastStore,
 	broadcastEnabled bool,
+	registrationStore RegistrationRequestStore,
 	charset encoding.Encoding,
 	legacySessionManager *LegacySessionManager,
 	loginLimiter *IPRateLimiter,
@@ -133,6 +137,8 @@ func NewICQLegacyService(
 		departmentsEnabled:    departmentsEnabled,
 		broadcastStore:        broadcastStore,
 		broadcastEnabled:      broadcastEnabled,
+		registrationStore:     registrationStore,
+		registrationLimiter:   NewIPRateLimiter(rate.Every(10*time.Minute), 5),
 		charset:               charset,
 		legacySessionManager:  legacySessionManager,
 		loginLimiter:          loginLimiter,
@@ -705,6 +711,24 @@ func (s *ICQLegacyService) RegisterNewUser(ctx context.Context, nickname, firstN
 	)
 
 	return newUIN, nil
+}
+
+// TakesRegistrationRequests reports whether users can ask the administrator for an
+// account.
+func (s *ICQLegacyService) TakesRegistrationRequests() bool {
+	return s.registrationStore != nil
+}
+
+// RequestRegistration stores a request for an account.
+func (s *ICQLegacyService) RequestRegistration(ctx context.Context, request state.ICQRegistrationRequest) error {
+	if s.registrationStore == nil {
+		return errRegistrationDisabled
+	}
+	if !s.registrationLimiter.Allow(request.Address) {
+		return errors.New("too many registration requests from one address")
+	}
+	request.Received = s.timeNow()
+	return s.registrationStore.SaveICQRegistrationRequest(ctx, request)
 }
 
 // nextFreeUIN returns the lowest number above the given one that no user
@@ -1320,6 +1344,10 @@ func (s *ICQLegacyService) SetPassword(ctx context.Context, uin uint32, oldPassw
 			"err", err,
 		)
 		return fmt.Errorf("updating password: %w", err)
+	}
+
+	if err := s.userUpdater.ClearICQPasswordChange(ctx, screenName); err != nil {
+		return err
 	}
 
 	s.logger.Info("SetPassword: password updated successfully",

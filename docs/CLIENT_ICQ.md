@@ -321,6 +321,27 @@ user. Read the profile of the user with `GET /user/{screenname}/icq`, set
 
 `ICQ_LEGACY_BROADCAST_ENABLED=false` switches broadcasts off.
 
+### Requests for an Account
+
+ICQ Groupware cannot create an account. Its users can only ask the administrator for
+one, which has to be switched on:
+
+```shell
+export ICQ_LEGACY_REGISTRATION_REQUESTS=true
+```
+
+`GET /icq/registration` lists the requests. Create the account with a number and a
+first password, and tell both to the user:
+
+```shell
+curl -X POST http://localhost:8080/icq/registration/1/accept \
+  -d '{"uin":100050,"password":"secret"}'
+```
+
+The client asks the user for a new password at the first login. To refuse a request,
+send `DELETE /icq/registration/1`. Requests are deleted after 30 days. The server takes
+at most five at once from one address and keeps up to 1000.
+
 ### Future Users
 
 When a search by email finds nobody, a client can ask to be told as soon as the

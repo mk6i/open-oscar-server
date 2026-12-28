@@ -104,6 +104,9 @@ packages:
       ICQActiveListManager:
         config:
           filename: "mock_icq_active_list_manager_test.go"
+      ICQRegistrationManager:
+        config:
+          filename: "mock_icq_registration_manager_test.go"
       ICQBroadcastManager:
         config:
           filename: "mock_icq_broadcast_manager_test.go"
@@ -285,6 +288,9 @@ packages:
       ScreenNameNumberStore:
         config:
           filename: "mock_screen_name_number_store_test.go"
+      RegistrationRequestStore:
+        config:
+          filename: "mock_registration_request_store_test.go"
       BroadcastStore:
         config:
           filename: "mock_broadcast_store_test.go"

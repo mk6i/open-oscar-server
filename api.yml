@@ -407,6 +407,11 @@ paths:
                       Windows code page of a client before ICQ 2002, one of the values of
                       ICBM_LEGACY_CHARSET. Empty means that the server chooses it from the
                       country of the user. An update without this field keeps the stored one.
+                  must_change_password:
+                    type: boolean
+                    description: |
+                      Makes ICQ Groupware ask the user for a new password at the next login. An
+                      update without this field keeps the stored value.
                   can_broadcast:
                     type: boolean
                     description: |
@@ -592,6 +597,11 @@ paths:
                     Windows code page of a client before ICQ 2002, one of the values of
                     ICBM_LEGACY_CHARSET. Empty means that the server chooses it from the
                     country of the user. An update without this field keeps the stored one.
+                must_change_password:
+                  type: boolean
+                  description: |
+                    Makes ICQ Groupware ask the user for a new password at the next login. An
+                    update without this field keeps the stored value.
                 can_broadcast:
                   type: boolean
                   description: |
@@ -1640,6 +1650,106 @@ paths:
           description: List replaced.
         '400':
           description: Malformed input, a code used twice, a wrong name, or a list too long for the clients.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+  /icq/registration:
+    get:
+      summary: Get the requests for an account.
+      description: |
+        Users of ICQ Groupware can send them if `ICQ_LEGACY_REGISTRATION_REQUESTS` is set.
+        A request is deleted after 30 days.
+      responses:
+        '200':
+          description: The requests in the order of their arrival.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                    received:
+                      type: string
+                      format: date-time
+                    address:
+                      type: string
+                      description: IP address of the client.
+                    reason:
+                      type: string
+                      description: Text to the administrator.
+                    profile:
+                      type: object
+                      description: The details of the user in the form of `/user/{screenname}/icq`, with `uin` 0.
+  /icq/registration/{id}/accept:
+    post:
+      summary: Create an account from a request.
+      description: |
+        The account gets the details of the request, and the request is deleted. ICQ
+        Groupware asks the user for a new password at the first login. The user has to
+        learn the number and the password in another way, for example by email.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uin, password]
+              properties:
+                uin:
+                  type: integer
+                password:
+                  type: string
+      responses:
+        '201':
+          description: Account created.
+        '400':
+          description: Invalid ID, UIN or password.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '404':
+          description: Request not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '409':
+          description: The UIN is in use.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+  /icq/registration/{id}:
+    delete:
+      summary: Delete a request for an account.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Request deleted.
+        '400':
+          description: Invalid ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '404':
+          description: Request not found.
           content:
             application/json:
               schema:

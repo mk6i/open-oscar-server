@@ -324,23 +324,6 @@ func TestGroupwareHandler_ReverseConnectOffline(t *testing.T) {
 		v3Hex(ICQLegacySrvUserOffline, 0, 7, testIryna, "e9 03 00 00"))
 }
 
-func TestGroupwareHandler_RegistrationInfo(t *testing.T) {
-	e := newV3Env(t, true)
-	e.receive(nil, ICQLegacyCmdRegRequestInfo, 2, 3, 0, "7a 00 00 00")
-	packets := e.sent[testV3ClientAddr.String()]
-	require.Len(t, packets, 3)
-	joiner := newFragmentJoiner()
-	for i, packet := range packets[1:] {
-		part, err := parseV3Packet(v3Bytes(t, packet))
-		require.NoError(t, err)
-		assert.Equal(t, uint16(i), part.SeqNum)
-		if whole := joiner.join(testV3ClientAddr, part); i == 1 {
-			require.NotNil(t, whole)
-			assert.Equal(t, uint16(ICQLegacySrvRegisterInfo), whole.Command)
-		}
-	}
-}
-
 func TestGroupwareHandler_Departments(t *testing.T) {
 	list := state.ICQDepartmentList{Version: 3, Departments: []state.ICQDepartment{{Code: 2, Name: "Sales"}, {Code: 5, Name: "Їжа"}}}
 	const body = "03 00 00 00 02 00 00 00 02 00 00 00 06 00 53 61 6c 65 73 00 05 00 00 00 04 00 af e6 e0 00 02 00 2a 00"
