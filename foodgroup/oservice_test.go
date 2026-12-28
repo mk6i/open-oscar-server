@@ -3040,7 +3040,7 @@ func TestOServiceService_ClientVersions(t *testing.T) {
 		{
 			name: "Buddy List picture is set, client is not AIM, MOTD only",
 			cfg: config.Config{
-				BuddyListPicturePath: "picture.gif",
+				BuddyListPictureHash: "d41d8cd98f00b204e9800998ecf8427e",
 			},
 			clientID:     "ICQBasic",
 			expectOutput: want,
@@ -3048,7 +3048,7 @@ func TestOServiceService_ClientVersions(t *testing.T) {
 		{
 			name: "Buddy List picture is set, client is AIM, client settings follow the MOTD",
 			cfg: config.Config{
-				BuddyListPicturePath: "picture.gif",
+				BuddyListPictureHash: "d41d8cd98f00b204e9800998ecf8427e",
 			},
 			clientID: "AOL Instant Messenger, version 5.9.3702/WIN32",
 			expectOutput: append(want, wire.SNACMessage{
@@ -3071,7 +3071,7 @@ func TestOServiceService_ClientVersions(t *testing.T) {
 			name: "both are set, client is AIM, one message has both settings",
 			cfg: config.Config{
 				DisableAIMToday:      true,
-				BuddyListPicturePath: "picture.gif",
+				BuddyListPictureHash: "d41d8cd98f00b204e9800998ecf8427e",
 			},
 			clientID: "AOL Instant Messenger, version 5.9.3702/WIN32",
 			expectOutput: append(want, wire.SNACMessage{

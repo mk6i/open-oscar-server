@@ -1666,7 +1666,7 @@ components:
 
     BARTType:
       type: integer
-      enum: [ 0, 1, 2, 3, 4, 5, 6, 12, 13, 15, 96, 129, 131, 136, 137, 1024, 1026, 1027, 1028 ]
+      enum: [ 0, 1, 2, 3, 4, 5, 6, 12, 13, 15, 96, 129, 131, 136, 137, 257, 1024, 1026, 1027, 1028 ]
       description: |
         BART (Buddy ART) type identifier. Valid type IDs and their corresponding names.
         The buddy icon limits apply to uploads from OSCAR and Web API clients, which
@@ -1686,6 +1686,7 @@ components:
         - 131: im_sound (WAV/MP3, <= 10K)
         - 136: im_chrome_xml (XML)
         - 137: im_chrome_immers (Immersive Expressions)
+        - 257: buddylist_image (GIF, <= 120 pixels wide and 65,000 bytes)
         - 1024: emoticon_set (Set of default Emoticons)
         - 1026: encr_cert_chain (Cert chain for encryption certs)
         - 1027: sign_cert_chain (Cert chain for signing certs)

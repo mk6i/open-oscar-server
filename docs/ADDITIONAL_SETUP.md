@@ -194,21 +194,28 @@ AIM 5.9 can show a picture at the top of the Buddy List window, where AOL's ads 
    Use a GIF file, which can be animated. It can be at most 120 pixels wide and 65,000 bytes. The box takes the height
    of the picture, so a tall picture leaves less room for the buddy list. AOL's ads were 60 to 90 pixels high.
 
-2. **Set the Path**
+2. **Upload the Picture**
+
+   Get the MD5 hash of the file with `md5sum picture.gif`, or `md5 picture.gif` on macOS. Then upload the file under
+   that hash as BART type 257:
+
+   ```bash
+   curl --data-binary @picture.gif "http://localhost:8080/bart/<hash>?type=257"
+   ```
+
+   The server doesn't check the file, so make sure that it is within the limits above.
+
+3. **Set the Hash**
 
    Add this line to `settings.env`:
 
    ```bash
-   export BUDDY_LIST_PICTURE_PATH=/full/path/to/picture.gif
+   export BUDDY_LIST_PICTURE_HASH=<hash>
    ```
 
-   A relative path starts from the folder the server runs in, and `~` is not expanded. With Docker, put the file in the
-   project folder and use a path relative to it.
+4. **Restart the Server**
 
-3. **Restart the Server**
-
-   The server reads the file at startup, and doesn't start if the file is missing or can't be used. Users who had AIM
-   open when you first set a picture must exit AIM and start it again.
+   Users who had AIM open when you first set a picture must exit AIM and start it again.
 
 To remove the picture, delete the line and restart the server. Old pictures stay in the database until you delete them
 with `DELETE /bart/{hash}` (see the [API Spec](../api.yml)).

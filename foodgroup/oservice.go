@@ -139,7 +139,7 @@ func (s OServiceService) ClientVersions(ctx context.Context, instance *state.Ses
 	if s.cfg.DisableAIMToday && isAIM(instance) {
 		settings.Append(wire.NewTLVBE(wire.OServiceTLVTagsMOTDNoAIMToday, []byte{}))
 	}
-	if s.cfg.BuddyListPicturePath != "" && isAIM(instance) {
+	if s.cfg.BuddyListPictureHash != "" && isAIM(instance) {
 		settings.Append(wire.NewTLVBE(wire.OServiceTLVTagsMOTDAdBox, wire.OServiceMOTDAdBoxImage))
 	}
 	if len(settings) > 0 {
