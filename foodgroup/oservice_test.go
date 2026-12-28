@@ -2992,11 +2992,6 @@ func TestOServiceService_HostOnline(t *testing.T) {
 }
 
 func TestOServiceService_ClientVersions(t *testing.T) {
-	svc := OServiceService{
-		cfg:    config.Config{},
-		logger: slog.Default(),
-	}
-
 	want := []wire.SNACMessage{
 		{
 			Frame: wire.SNACFrame{
@@ -3025,14 +3020,70 @@ func TestOServiceService_ClientVersions(t *testing.T) {
 		},
 	}
 
-	instance := newTestInstance("me")
-	have := svc.ClientVersions(context.Background(), instance, wire.SNACFrame{
-		RequestID: 1234,
-	}, wire.SNAC_0x01_0x17_OServiceClientVersions{
-		Versions: []uint16{5, 6, 7, 8},
-	})
+	cases := []struct {
+		// name is the unit test name
+		name string
+		// cfg is the app configuration
+		cfg config.Config
+		// clientID is the client identity sent at login
+		clientID string
+		// expectOutput is the list of SNACs sent from the server to the client
+		expectOutput []wire.SNACMessage
+	}{
+		{
+			name:         "DisableAIMToday is false, MOTD only",
+			clientID:     "AOL Instant Messenger, version 5.9.3702/WIN32",
+			expectOutput: want,
+		},
+		{
+			name: "DisableAIMToday is true, client is not AIM, MOTD only",
+			cfg: config.Config{
+				DisableAIMToday: true,
+			},
+			clientID:     "ICQBasic",
+			expectOutput: want,
+		},
+		{
+			name: "DisableAIMToday is true, client is AIM, client settings follow the MOTD",
+			cfg: config.Config{
+				DisableAIMToday: true,
+			},
+			clientID: "AOL Instant Messenger, version 5.9.3702/WIN32",
+			expectOutput: append(want, wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.OService,
+					SubGroup:  wire.OServiceMotd,
+					RequestID: wire.ReqIDFromServer,
+				},
+				Body: wire.SNAC_0x01_0x13_OServiceMOTD{
+					MessageType: 0x0005,
+					TLVRestBlock: wire.TLVRestBlock{
+						TLVList: wire.TLVList{
+							wire.NewTLVBE(0x01, []byte{}),
+						},
+					},
+				},
+			}),
+		},
+	}
 
-	assert.Equal(t, want, have)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := OServiceService{
+				cfg:    tc.cfg,
+				logger: slog.Default(),
+			}
+
+			instance := newTestInstance("me", sessClientID(tc.clientID))
+			have := svc.ClientVersions(context.Background(), instance, wire.SNACFrame{
+				RequestID: 1234,
+			}, wire.SNAC_0x01_0x17_OServiceClientVersions{
+				Versions: []uint16{5, 6, 7, 8},
+			})
+
+			assert.Equal(t, tc.expectOutput, have)
+		})
+	}
 }
 
 // userInfoBlocks returns the user info blocks UserInfoQuery reports for instance.

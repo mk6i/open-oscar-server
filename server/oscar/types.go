@@ -40,6 +40,13 @@ type ChatSessionManager interface {
 	RemoveUserFromAllChats(user state.IdentScreenName)
 }
 
+// SessionRetriever looks up the sessions of signed-on users.
+type SessionRetriever interface {
+	// RetrieveSession returns screenName's session, or nil if the user has no
+	// instance that has completed signon.
+	RetrieveSession(screenName state.IdentScreenName) *state.Session
+}
+
 // RateLimitUpdater runs the per-account rate limit monitor that broadcasts rate
 // limit transitions to every instance in a session.
 type RateLimitUpdater interface {

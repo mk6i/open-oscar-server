@@ -115,3 +115,5 @@ other sources.
   `if dep != nil` guards around those calls; that implies an optional dependency and duplicates an invariant already
   enforced by construction. (Optional pointers, slices, maps, and values from external input still need normal nil/empty
   checks.)
+- **Always handle errors** — Check every error a call returns, and return it (wrapped with context) or log it. Do not
+  test `err == nil` to run the success path and let the failure pass in silence.

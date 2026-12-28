@@ -1,11 +1,14 @@
 package config
 
 import (
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
 )
@@ -21,6 +24,8 @@ func TestParseListenersCfg(t *testing.T) {
 		wantErr                bool
 		errContains            string
 		bosListenersSSL        []string
+		arsEnabled             bool
+		arsAdvertisedIPs       []string
 	}{
 		{
 			name:                   "valid single listener with kerberos",
@@ -618,6 +623,161 @@ func TestParseListenersCfg(t *testing.T) {
 			},
 			wantErr: false,
 		},
+		{
+			name:                   "ARS advertised IP for a listener",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://aim.example.com:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10"},
+			want: []ListenerGroup{
+				{
+					Name:                   "lan",
+					BOSListenAddress:       "0.0.0.0:5190",
+					BOSAdvertisedHostPlain: "aim.example.com:5190",
+					ARSAdvertisedIP:        netip.MustParseAddr("192.168.1.10"),
+				},
+			},
+		},
+		{
+			name:                   "ARS advertised IPs for two listeners",
+			bosListeners:           []string{"WAN://0.0.0.0:5190", "LAN://0.0.0.0:5191"},
+			bosAdvertisedListeners: []string{"WAN://aim.example.com:5190", "LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{" WAN://203.0.113.5 ", "", "LAN://192.168.1.10"},
+			want: []ListenerGroup{
+				{
+					Name:                   "lan",
+					BOSListenAddress:       "0.0.0.0:5191",
+					BOSAdvertisedHostPlain: "192.168.1.10:5190",
+					ARSAdvertisedIP:        netip.MustParseAddr("192.168.1.10"),
+				},
+				{
+					Name:                   "wan",
+					BOSListenAddress:       "0.0.0.0:5190",
+					BOSAdvertisedHostPlain: "aim.example.com:5190",
+					ARSAdvertisedIP:        netip.MustParseAddr("203.0.113.5"),
+				},
+			},
+		},
+		{
+			name:                   "ARS enabled: a listener without an advertised IP",
+			bosListeners:           []string{"WAN://0.0.0.0:5190", "LAN://0.0.0.0:5191"},
+			bosAdvertisedListeners: []string{"WAN://aim.example.com:5190", "LAN://192.168.1.10:5191"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"WAN://203.0.113.5"},
+			wantErr:                true,
+			errContains:            "missing ARS_ADVERTISED_IPS entry for listener `lan://`",
+		},
+		{
+			name:                   "ARS enabled: an advertised host on another port",
+			bosListeners:           []string{"LAN://0.0.0.0:5191"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5191"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10"},
+			wantErr:                true,
+			errContains:            `OSCAR_ADVERTISED_LISTENERS_PLAIN entry for listener ` + "`lan://`" + ` is "192.168.1.10:5191": ARS clients always connect on port 5190`,
+		},
+		{
+			name:                   "ARS disabled: an advertised host on another port",
+			bosListeners:           []string{"LAN://0.0.0.0:5191"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5191"},
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10"},
+			want: []ListenerGroup{
+				{
+					Name:                   "lan",
+					BOSListenAddress:       "0.0.0.0:5191",
+					BOSAdvertisedHostPlain: "192.168.1.10:5191",
+				},
+			},
+		},
+		{
+			name:                   "ARS enabled: no advertised IPs",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			wantErr:                true,
+			errContains:            "missing ARS_ADVERTISED_IPS entry for listener `lan://`",
+		},
+		{
+			name:                   "ARS advertised IP with a port",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10:5190"},
+			wantErr:                true,
+			errContains:            `invalid ARS_ADVERTISED_IPS entry "LAN://192.168.1.10:5190": unexpected port; clients always connect on 5190`,
+		},
+		{
+			name:                   "ARS advertised hostname",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://aim.example.com"},
+			wantErr:                true,
+			errContains:            "host must be an IPv4 address",
+		},
+		{
+			name:                   "ARS advertised IPv6 address",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://[2001:db8::1]"},
+			wantErr:                true,
+			errContains:            "host must be an IPv4 address",
+		},
+		{
+			name:                   "ARS advertised IP with parameters",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10?client_addr=proxy_protocol"},
+			wantErr:                true,
+			errContains:            "only a name and an IPv4 address are allowed",
+		},
+		{
+			name:                   "ARS advertised IP for an undefined listener",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"WAN://203.0.113.5"},
+			wantErr:                true,
+			errContains:            "ARS_ADVERTISED_IPS names listener `wan://`, which OSCAR_LISTENERS doesn't define",
+		},
+		{
+			name:                   "ARS advertised IP listed twice",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10", "LAN://192.168.1.11"},
+			wantErr:                true,
+			errContains:            "duplicate listener definition",
+		},
+		{
+			name:                   "ARS disabled: advertised IPs are ignored",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.20"},
+			want: []ListenerGroup{
+				{
+					Name:                   "lan",
+					BOSListenAddress:       "0.0.0.0:5190",
+					BOSAdvertisedHostPlain: "192.168.1.10:5190",
+				},
+			},
+		},
+		{
+			name:                   "ARS disabled: an entry for an undefined listener is not an error",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsAdvertisedIPs:       []string{"LOCAL://127.0.0.1"},
+			want: []ListenerGroup{
+				{
+					Name:                   "lan",
+					BOSListenAddress:       "0.0.0.0:5190",
+					BOSAdvertisedHostPlain: "192.168.1.10:5190",
+				},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -628,6 +788,8 @@ func TestParseListenersCfg(t *testing.T) {
 				BOSAdvertisedHostsPlain: tt.bosAdvertisedListeners,
 				BOSAdvertisedHostsSSL:   tt.bosAdvertisedHostsSSL,
 				KerberosListeners:       tt.kerberosListeners,
+				ARSEnabled:              tt.arsEnabled,
+				ARSAdvertisedIPs:        tt.arsAdvertisedIPs,
 			}
 			got, err := config.ParseListenersCfg()
 
@@ -1238,6 +1400,56 @@ func TestConfigValidate(t *testing.T) {
 			if err != nil {
 				t.Errorf("Config.Validate() unexpected error = %v", err)
 			}
+		})
+	}
+}
+
+func TestConfigValidate_ARSDetectTimeout(t *testing.T) {
+	tests := []struct {
+		name    string
+		enabled bool
+		timeout time.Duration
+		wantErr string
+	}{
+		{name: "enabled, positive", enabled: true, timeout: 500 * time.Millisecond},
+		{name: "enabled, zero", enabled: true, timeout: 0, wantErr: "invalid ARS_DETECT_TIMEOUT 0s: a positive duration such as 500ms is required when ARS_ENABLED is true"},
+		{name: "enabled, negative", enabled: true, timeout: -time.Second, wantErr: "invalid ARS_DETECT_TIMEOUT -1s"},
+		{name: "disabled, zero", enabled: false, timeout: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{APIListener: "127.0.0.1:8080", ARSEnabled: tt.enabled, ARSDetectTimeout: tt.timeout}
+			err := cfg.Validate()
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestConfigValidate_ARSDailyLimitMB(t *testing.T) {
+	tests := []struct {
+		name    string
+		enabled bool
+		limit   int
+		wantErr string
+	}{
+		{name: "enabled, positive", enabled: true, limit: 1024},
+		{name: "enabled, zero", enabled: true, limit: 0},
+		{name: "enabled, negative", enabled: true, limit: -1, wantErr: "invalid ARS_DAILY_LIMIT_MB -1: a number of megabytes, or 0 for no limit, is required when ARS_ENABLED is true"},
+		{name: "disabled, negative", enabled: false, limit: -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{APIListener: "127.0.0.1:8080", ARSEnabled: tt.enabled, ARSDetectTimeout: time.Second, ARSDailyLimitMB: tt.limit}
+			err := cfg.Validate()
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
 		})
 	}
 }

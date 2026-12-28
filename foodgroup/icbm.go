@@ -3,6 +3,7 @@ package foodgroup
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -32,7 +33,7 @@ const (
 )
 
 // NewICBMService returns a new instance of ICBMService.
-func NewICBMService(bartItemManager BARTItemManager, messageRelayer MessageRelayer, offlineMessageSaver OfflineMessageManager, relationshipFetcher RelationshipFetcher, sessionRetriever SessionRetriever, userManager UserManager, feedbagManager FeedbagManager, contactPreAuthorizer ContactPreAuthorizer, snacRateLimits wire.SNACRateLimits, legacyCharset encoding.Encoding, logger *slog.Logger) *ICBMService {
+func NewICBMService(bartItemManager BARTItemManager, messageRelayer MessageRelayer, offlineMessageSaver OfflineMessageManager, relationshipFetcher RelationshipFetcher, sessionRetriever SessionRetriever, userManager UserManager, feedbagManager FeedbagManager, contactPreAuthorizer ContactPreAuthorizer, arsRecipientLinker ARSRecipientLinker, snacRateLimits wire.SNACRateLimits, legacyCharset encoding.Encoding, logger *slog.Logger) *ICBMService {
 	return &ICBMService{
 		relationshipFetcher:   relationshipFetcher,
 		buddyBroadcaster:      newBuddyNotifier(bartItemManager, relationshipFetcher, messageRelayer, sessionRetriever),
@@ -42,6 +43,7 @@ func NewICBMService(bartItemManager BARTItemManager, messageRelayer MessageRelay
 		userManager:           userManager,
 		feedbagManager:        feedbagManager,
 		contactPreAuthorizer:  contactPreAuthorizer,
+		arsRecipientLinker:    arsRecipientLinker,
 		timeNow:               time.Now,
 		sessionRetriever:      sessionRetriever,
 		snacRateLimits:        snacRateLimits,
@@ -75,6 +77,7 @@ type ICBMService struct {
 	interval              time.Duration
 	offlineMessageManager OfflineMessageManager
 	rendezvousBroker      RendezvousBroker
+	arsRecipientLinker    ARSRecipientLinker
 	forwardICQAuthEvents  func(ctx context.Context, sender state.IdentScreenName, recipient state.IdentScreenName, authMsg wire.ICBMCh4Message) error
 }
 
@@ -435,16 +438,36 @@ func (s *ICBMService) sendOfflineMessage(ctx context.Context, instance *state.Se
 	return nil, nil
 }
 
-// errRendezvousHeld means the broker kept a rendezvous message back.
+// errRendezvousHeld means a rendezvous message goes no further.
 var errRendezvousHeld = errors.New("rendezvous message held")
 
 // rendezvousTLV returns the rendezvous data to relay to the recipient.
 func (s *ICBMService) rendezvousTLV(instance *state.SessionInstance, recip state.IdentScreenName, tlv wire.TLV) (wire.TLV, error) {
-	if s.rendezvousBroker != nil {
-		frag := wire.ICBMCh2Fragment{}
-		if err := wire.UnmarshalBE(&frag, bytes.NewReader(tlv.Value)); err != nil {
-			return tlv, fmt.Errorf("wire.UnmarshalBE: %w", err)
+	frag := wire.ICBMCh2Fragment{}
+	if err := wire.UnmarshalBE(&frag, bytes.NewReader(tlv.Value)); err != nil {
+		return tlv, fmt.Errorf("wire.UnmarshalBE: %w", err)
+	}
+	if frag.HasTag(wire.ICBMRdvTLVTagsUseARS) {
+		if frag.Type != wire.ICBMRdvMessagePropose {
+			return tlv, nil
 		}
+		// the proposal sends the recipient to a proxy session, which only the
+		// server's own ARS can vouch for
+		if !s.arsRecipientLinker.LinkARSRecipient(instance, recip, frag) {
+			return tlv, errRendezvousHeld
+		}
+		if s.rendezvousBroker != nil {
+			// The clients have moved this rendezvous to ARS, which carries it
+			// instead of the broker. Ending the broker's session for the
+			// cookie keeps it from holding the ARS session's accepts.
+			s.rendezvousBroker.RefuseRendezvous(binary.BigEndian.Uint64(frag.Cookie[:]))
+		}
+		// the sender holds an ARS session: RequesterIP and RdvIP carry the
+		// proxy's IP and Port carries the PIN, which the recipient needs
+		// unchanged to join it
+		return tlv, nil
+	}
+	if s.rendezvousBroker != nil {
 		if s.rendezvousBroker.HoldRendezvous(instance, recip, frag) {
 			return tlv, errRendezvousHeld
 		}

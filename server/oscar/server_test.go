@@ -87,9 +87,10 @@ func TestServer_ListenAndServeAndShutdown(t *testing.T) {
 		groups,
 		func(ctx context.Context, instance *state.SessionInstance) error { return nil },
 		func(ctx context.Context, instance *state.SessionInstance) {},
+		NewARSServer(slog.Default(), false, testARSDetectTimeout, 0, nil),
 	)
 
-	server.handler = func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error {
+	server.handler = func(ctx context.Context, conn bufferedConn, endpointCfg config.Endpoint) error {
 		go func() {
 			<-ctx.Done()
 			_ = conn.Close()
@@ -317,11 +318,12 @@ func TestServer_handleConnection_ProxyHeader(t *testing.T) {
 				wire.DefaultSNACRateLimits(), nil, nil,
 				func(ctx context.Context, instance *state.SessionInstance) error { return nil },
 				func(ctx context.Context, instance *state.SessionInstance) {},
+				NewARSServer(slog.Default(), false, testARSDetectTimeout, 0, nil),
 			)
 
 			handled := false
 			var gotRemote, gotCtxIP, gotRead string
-			server.handler = func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error {
+			server.handler = func(ctx context.Context, conn bufferedConn, endpointCfg config.Endpoint) error {
 				handled = true
 				gotRemote = conn.RemoteAddr().String()
 				gotCtxIP, _ = middleware.IPFromContext(ctx)
@@ -366,9 +368,10 @@ func TestServer_handleConnection_silentProxyProtocolClient(t *testing.T) {
 		wire.DefaultSNACRateLimits(), nil, nil,
 		func(ctx context.Context, instance *state.SessionInstance) error { return nil },
 		func(ctx context.Context, instance *state.SessionInstance) {},
+		NewARSServer(slog.Default(), false, testARSDetectTimeout, 0, nil),
 	)
 	handled := false
-	server.handler = func(context.Context, net.Conn, config.Endpoint) error {
+	server.handler = func(context.Context, bufferedConn, config.Endpoint) error {
 		handled = true
 		return nil
 	}
@@ -939,7 +942,7 @@ func TestServer_handleConnection_ProxyHeaderSessionAddr(t *testing.T) {
 			}
 
 			server := NewServer(nil, nil, nil, nil, slog.Default(), nil, nil, nil,
-				wire.DefaultSNACRateLimits(), nil, nil, nil, nil)
+				wire.DefaultSNACRateLimits(), nil, nil, nil, nil, NewARSServer(slog.Default(), false, testARSDetectTimeout, 0, nil))
 			server.handler = rt.routeConnection
 
 			sslEndpoint, _ := config.ListenerGroup{
@@ -1753,6 +1756,7 @@ func newServeConnTestServer(group config.ListenerGroup) *Server {
 		[]config.ListenerGroup{group},
 		func(ctx context.Context, instance *state.SessionInstance) error { return nil },
 		func(ctx context.Context, instance *state.SessionInstance) {},
+		NewARSServer(slog.Default(), false, testARSDetectTimeout, 0, nil),
 	)
 }
 
@@ -1766,7 +1770,7 @@ func TestServer_ServeConn(t *testing.T) {
 	}
 	servedCh := make(chan served, 1)
 	release := make(chan struct{})
-	server.handler = func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error {
+	server.handler = func(ctx context.Context, conn bufferedConn, endpointCfg config.Endpoint) error {
 		servedCh <- served{endpoint: endpointCfg, remote: conn.RemoteAddr()}
 		<-release
 		return nil
@@ -1825,7 +1829,7 @@ func TestServer_ServeConn_proxyProtocolListener(t *testing.T) {
 		remote   net.Addr
 	}
 	servedCh := make(chan served, 1)
-	server.handler = func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error {
+	server.handler = func(ctx context.Context, conn bufferedConn, endpointCfg config.Endpoint) error {
 		servedCh <- served{endpoint: endpointCfg, remote: conn.RemoteAddr()}
 		return nil
 	}
@@ -1851,7 +1855,7 @@ func TestServer_ServeConn_afterShutdown(t *testing.T) {
 	server := newServeConnTestServer(config.ListenerGroup{Name: "LOCAL"})
 
 	called := false
-	server.handler = func(ctx context.Context, conn net.Conn, endpointCfg config.Endpoint) error {
+	server.handler = func(ctx context.Context, conn bufferedConn, endpointCfg config.Endpoint) error {
 		called = true
 		return nil
 	}
