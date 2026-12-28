@@ -6,7 +6,9 @@ import (
 	"math"
 	"net/mail"
 	"os"
+	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +21,42 @@ import (
 )
 
 const testFile string = "aim_test.db"
+
+// migratedDB returns the contents of an empty, fully migrated database.
+var migratedDB = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "oscar-state-test")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	dbFile := filepath.Join(dir, "template.db")
+	store, err := NewSQLiteUserStore(dbFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.db.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(dbFile)
+})
+
+// newTestStore returns an empty store that is closed when the test ends. It
+// starts from a copy of migratedDB, since running every migration for each
+// store takes most of a second under the race detector.
+func newTestStore(t *testing.T) *SQLiteUserStore {
+	t.Helper()
+
+	db, err := migratedDB()
+	require.NoError(t, err)
+	dbFile := filepath.Join(t.TempDir(), testFile)
+	require.NoError(t, os.WriteFile(dbFile, db, 0o600))
+
+	store, err := NewSQLiteUserStore(dbFile)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.db.Close()) })
+	return store
+}
 
 func TestSQLiteUserStore_FeedbagUpsert(t *testing.T) {
 	t.Run("buddy screen name is converted to ident screen name", func(t *testing.T) {
@@ -2119,16 +2157,6 @@ func TestSQLiteUserStore_FindByDirectoryInfo(t *testing.T) {
 }
 
 func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
-	newStore := func(t *testing.T) (*SQLiteUserStore, string) {
-		t.Helper()
-
-		dbFile := fmt.Sprintf("icq_search_test_%s.db", uuid.NewString())
-
-		f, err := NewSQLiteUserStore(dbFile)
-		require.NoError(t, err)
-		return f, dbFile
-	}
-
 	seedUsers := func(t *testing.T, f *SQLiteUserStore) (User, User) {
 		t.Helper()
 
@@ -2218,8 +2246,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by nickname substring", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		user1, _ := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2231,8 +2258,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by city+state", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		_, user2 := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2245,8 +2271,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by keyword", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		user1, _ := seedUsers(t, f)
 		kw := "knit"
@@ -2259,8 +2284,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by interests node", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		_, user2 := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2273,8 +2297,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by UIN", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		user1, _ := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2286,8 +2309,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by first and last name", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		user1, _ := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2300,8 +2322,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by email substring", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		_, user2 := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2313,8 +2334,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by email skips users who hide their email", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		_, user2 := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2332,8 +2352,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by gender", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		_, user2 := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2345,8 +2364,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by spoken language", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		user1, _ := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2358,8 +2376,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by minimum age", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		user1, _ := seedUsers(t, f)
 		min := uint16(35)
@@ -2372,8 +2389,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by maximum age", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		_, user2 := seedUsers(t, f)
 		max := uint16(25)
@@ -2386,8 +2402,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by home country code", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		user1, _ := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2399,8 +2414,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by work country code", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		_, user2 := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2412,8 +2426,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by company", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		_, user2 := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2425,8 +2438,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by department", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		user1, _ := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2438,8 +2450,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by position", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		user1, _ := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2451,8 +2462,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by occupation code", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		_, user2 := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2464,8 +2474,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by affiliations node", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		user1, _ := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2478,8 +2487,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by past affiliations node", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		user1, _ := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2492,8 +2500,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by homepage category index", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		_, user2 := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{
@@ -2505,8 +2512,7 @@ func TestSQLiteUserStore_SearchICQUsers(t *testing.T) {
 	})
 
 	t.Run("Search by homepage keywords", func(t *testing.T) {
-		f, dbFile := newStore(t)
-		defer func() { assert.NoError(t, os.Remove(dbFile)) }()
+		f := newTestStore(t)
 
 		_, user2 := seedUsers(t, f)
 		users, err := f.SearchICQUsers(context.Background(), ICQUserSearchCriteria{

@@ -89,8 +89,15 @@ func (c HMACCookieBaker) Issue(data []byte, ttl time.Duration) ([]byte, error) {
 }
 
 // Crack verifies a token and returns its payload along with the instant it
-// stops being valid, so callers can report how much life it has left.
+// stops being valid, so callers can report how much life it has left. The
+// token's trailing zero bytes may be omitted.
 func (c HMACCookieBaker) Crack(data []byte) ([]byte, time.Time, error) {
+	// a signature can itself end in zeros, so restore any that were trimmed
+	// along with the padding
+	if len(data) < authCookieLen {
+		data = append(bytes.Clone(data), make([]byte, authCookieLen-len(data))...)
+	}
+
 	hmacTok := hmacToken{}
 	if err := wire.UnmarshalBE(&hmacTok, bytes.NewBuffer(data)); err != nil {
 		return nil, time.Time{}, fmt.Errorf("unable to unmarshal HMAC cookie: %w", err)

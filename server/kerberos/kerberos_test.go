@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 func TestKerberosLoginHandler(t *testing.T) {
@@ -221,6 +222,10 @@ func TestKerberosLoginHandler(t *testing.T) {
 		},
 	}
 
+	// Each case serves on the same port, so a connection kept alive from one
+	// case would be dead in the next.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -279,8 +284,8 @@ func TestKerberosLoginHandler(t *testing.T) {
 					assert.NoError(t, wire.MarshalBE(tt.request, b))
 				}
 
-				resp, err := http.Post(fmt.Sprintf("http://localhost:%s", listener.KerberosListenAddress[1:]), "application/x-snac", b)
-				assert.NoError(t, err)
+				resp, err := client.Post(fmt.Sprintf("http://localhost:%s", listener.KerberosListenAddress[1:]), "application/x-snac", b)
+				require.NoError(t, err)
 				defer func() { _ = resp.Body.Close() }()
 
 				assert.Equal(t, tt.wantStatus, resp.StatusCode, "listener %d at %s", i, listener.KerberosListenAddress)

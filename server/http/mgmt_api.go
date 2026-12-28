@@ -2462,19 +2462,18 @@ func announceUserInfo(ctx context.Context, session *state.Session, me state.Iden
 }
 
 func randItemID(randInt func(n int) int, items []wire.FeedbagItem) uint16 {
+	used := make(map[uint16]struct{}, len(items))
+	for _, item := range items {
+		used[item.GroupID] = struct{}{}
+		used[item.ItemID] = struct{}{}
+	}
+
 	num := uint16(randInt(math.MaxUint16))
 	for itemID := num; itemID != num-1; itemID++ {
 		if itemID == 0 {
 			continue
 		}
-		exists := false
-		for _, item := range items {
-			if item.GroupID == itemID || item.ItemID == itemID {
-				exists = true
-				break
-			}
-		}
-		if !exists {
+		if _, ok := used[itemID]; !ok {
 			return itemID
 		}
 	}

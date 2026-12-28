@@ -3692,12 +3692,7 @@ func TestSQLiteUserStore_AllRelationships(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				_ = os.Remove(testFile)
-			}()
-
-			feedbagStore, err := NewSQLiteUserStore(testFile)
-			assert.NoError(t, err)
+			feedbagStore := newTestStore(t)
 
 			for sn, list := range tt.clientSideLists {
 				assert.NoError(t, feedbagStore.SetPDMode(context.Background(), sn, list.privacyMode))
@@ -4074,12 +4069,7 @@ func TestSQLiteUserStore_Relationship(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				_ = os.Remove(testFile)
-			}()
-
-			store, err := NewSQLiteUserStore(testFile)
-			assert.NoError(t, err)
+			store := newTestStore(t)
 
 			for _, u := range tt.users {
 				if !u.useFeedbag {
