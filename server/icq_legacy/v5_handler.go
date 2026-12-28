@@ -622,6 +622,7 @@ func (h *V5Handler) messagesFor(session *LegacySession, fromUIN uint32, msgType 
 	client := session.v5Client()
 	switch client.family {
 	case v5FamilyPalm:
+		msgType, text = v5SystemText(fromUIN, msgType, text)
 		plainType := msgType &^ multiRecipientFlag
 		if plainType == ICQLegacyMsgWWP || plainType == ICQLegacyMsgEmailPager {
 			fromUIN = v5PalmGatewayUIN

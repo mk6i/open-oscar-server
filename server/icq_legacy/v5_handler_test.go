@@ -433,6 +433,22 @@ func TestV5Messages(t *testing.T) {
 	assert.Len(t, long[0].text, v5MaxText)
 }
 
+func TestV5Handler_messagesFor_systemMessage(t *testing.T) {
+	e := newV5Env(t)
+	system := strings.Join([]string{"Iryna", "", "", "", "0", "Noon"}, fieldSeparator)
+	for family, want := range map[v5Family]v5Message{
+		v5Family98a:   {msgType: 9, text: system},
+		v5Family99b:   {msgType: 9, text: system},
+		v5Family2000a: {msgType: 1, text: "Noon"},
+		v5FamilyPalm:  {msgType: 1, text: "Noon\r"},
+	} {
+		session := e.online(testV5Petro, family)
+		_, messages := e.v5.messagesFor(session, testIryna, 9, system)
+		assert.Equal(t, []v5Message{want}, messages)
+		e.sessions.expire([]*LegacySession{session})
+	}
+}
+
 func TestV5SystemText(t *testing.T) {
 	fields := func(parts ...string) string { return strings.Join(parts, fieldSeparator) }
 	system := fields("Iryna", "", "", "", "0", "Noon\r\nSoup")

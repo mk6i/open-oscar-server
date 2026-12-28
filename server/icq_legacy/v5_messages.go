@@ -91,7 +91,8 @@ func v5Messages(family v5Family, msgType uint16, text string) []v5Message {
 }
 
 // v5SystemText turns a system message or a broadcast from a user into a text
-// message. The 2000a client shows system messages only from the administrator.
+// message, without the sender fields. The 2000a client shows system messages only
+// from the administrator, and the Palm client has no window for them.
 func v5SystemText(fromUIN uint32, msgType uint16, text string) (uint16, string) {
 	fields := strings.Split(text, fieldSeparator)
 	switch msgType &^ multiRecipientFlag {
