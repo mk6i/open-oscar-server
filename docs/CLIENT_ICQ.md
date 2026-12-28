@@ -313,7 +313,7 @@ user. Read the profile of the user with `GET /user/{screenname}/icq`, set
 `can_broadcast` to `true` and send it back with `PUT`.
 
 - **Online User Only** reaches the users who are online. Clients of other ICQ
-  versions show it as a system message. AIM and ICQ 2000b or later don't get it.
+  versions show it as a system message, and ICQ 2000a Alpha as an ordinary message. AIM and ICQ 2000b or later don't get it.
 - **Offline or Online Users** is also stored for a year. Groupware clients fetch
   missed broadcasts after the login, but only if they have already shown one before.
 - The administrator can store a broadcast with `POST /icq/broadcast`. Groupware

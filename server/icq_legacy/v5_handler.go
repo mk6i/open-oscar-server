@@ -629,6 +629,8 @@ func (h *V5Handler) messagesFor(session *LegacySession, fromUIN uint32, msgType 
 		if plainType == ICQLegacyMsgAuthReq && client.build == v5PalmBuild {
 			msgType, text = h.palm.addRequest(session.UIN, fromUIN, text)
 		}
+	case v5Family2000a:
+		msgType, text = v5SystemText(fromUIN, msgType, text)
 	case v5FamilyMac:
 		text = convertMessage(session.textCharset(h.charset), h.charsetOf(session), msgType, text)
 	}

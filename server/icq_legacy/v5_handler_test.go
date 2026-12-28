@@ -433,6 +433,31 @@ func TestV5Messages(t *testing.T) {
 	assert.Len(t, long[0].text, v5MaxText)
 }
 
+func TestV5SystemText(t *testing.T) {
+	fields := func(parts ...string) string { return strings.Join(parts, fieldSeparator) }
+	system := fields("Iryna", "", "", "", "0", "Noon\r\nSoup")
+	for _, tc := range []struct {
+		name     string
+		fromUIN  uint32
+		msgType  uint16
+		text     string
+		wantType uint16
+		wantText string
+	}{
+		{"broadcast", testIryna, 23, fields("Iryna", "", "", "", "0", "Noon", "Soup", "http://a", "Menu"), 1, "Noon\r\nSoup\r\nhttp://a"},
+		{"system message", testIryna, 0x8009, system, 0x8001, "Noon\r\nSoup"},
+		{"from the administrator", 1, 9, system, 9, system},
+		{"other type", testIryna, 12, system, 12, system},
+		{"without text", testIryna, 9, "Iryna", 9, "Iryna"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msgType, text := v5SystemText(tc.fromUIN, tc.msgType, tc.text)
+			assert.Equal(t, tc.wantType, msgType)
+			assert.Equal(t, tc.wantText, text)
+		})
+	}
+}
+
 func TestV5Handler_ReverseConnect(t *testing.T) {
 	const ports = "93 10 00 00 92 10 00 00"
 	request := "7b 87 01 00 ac 1c 00 2d d2 73 00 00 04 92 10 00 00 93 10 00 00 06 00"

@@ -3,6 +3,8 @@ package icq_legacy
 import (
 	"strings"
 
+	"github.com/mk6i/open-oscar-server/state"
+
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
 )
@@ -86,6 +88,23 @@ func v5Messages(family v5Family, msgType uint16, text string) []v5Message {
 		messages = append(messages, v5Message{msgType: part.msgType | flag, text: part.text})
 	}
 	return messages
+}
+
+// v5SystemText turns a system message or a broadcast from a user into a text
+// message. The 2000a client shows system messages only from the administrator.
+func v5SystemText(fromUIN uint32, msgType uint16, text string) (uint16, string) {
+	fields := strings.Split(text, fieldSeparator)
+	switch msgType &^ multiRecipientFlag {
+	case ICQLegacyMsgBroadcast:
+		fields = strings.Split(broadcastText(fields), fieldSeparator)
+	case ICQLegacyMsgServer:
+	default:
+		return msgType, text
+	}
+	if fromUIN == state.ICQAdministrator || len(fields) <= 5 {
+		return msgType, text
+	}
+	return msgType&multiRecipientFlag | ICQLegacyMsgText, joinNonEmpty(fields[5:], "\r\n")
 }
 
 // v5PalmMessages converts a message for the Palm client, which displays only a
