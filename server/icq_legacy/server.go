@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -45,10 +46,12 @@ type LegacyServer struct {
 	dispatcher *ProtocolDispatcher
 	logger     *slog.Logger
 
+	queue    *packetQueue
 	stopChan chan struct{}
 	wg       sync.WaitGroup
 	mu       sync.RWMutex
 	running  bool
+	proxied  map[netip.AddrPort]func(packet []byte) error // clients of the SOCKS proxy
 }
 
 // NewLegacyServer creates a new legacy ICQ server
@@ -58,13 +61,16 @@ func NewLegacyServer(
 	dispatcher *ProtocolDispatcher,
 	logger *slog.Logger,
 ) *LegacyServer {
-	return &LegacyServer{
+	server := &LegacyServer{
 		config:     cfg,
 		sessions:   sessions,
 		dispatcher: dispatcher,
 		logger:     logger,
 		stopChan:   make(chan struct{}),
+		proxied:    make(map[netip.AddrPort]func(packet []byte) error),
 	}
+	server.queue = newPacketQueue(server.handlePacket)
+	return server
 }
 
 // Start begins listening for legacy ICQ connections
@@ -187,7 +193,6 @@ func (s *LegacyServer) Stop() error {
 
 // receiveLoop handles incoming UDP packets
 func (s *LegacyServer) receiveLoop(ctx context.Context) {
-	queue := newPacketQueue(s.handlePacket)
 	buf := make([]byte, MaxPacketSize)
 
 	for {
@@ -225,11 +230,16 @@ func (s *LegacyServer) receiveLoop(ctx context.Context) {
 			continue
 		}
 
+		if s.proxyOf(addr) != nil {
+			s.logger.Debug("dropping packet that bypasses the proxy", "addr", addr)
+			continue
+		}
+
 		// Copy packet data to avoid buffer reuse issues
 		packet := make([]byte, n)
 		copy(packet, buf[:n])
 
-		if !queue.add(addr, packet) {
+		if !s.queue.add(addr, packet) {
 			s.logger.Debug("too many packets waiting, dropping packet", "addr", addr)
 		}
 	}
@@ -293,7 +303,12 @@ func (s *LegacyServer) SendPacket(addr *net.UDPAddr, packet []byte) error {
 		"hex", fmt.Sprintf("%X", packet),
 	)
 
-	_, err := conn.WriteToUDP(packet, addr)
+	var err error
+	if reply := s.proxyOf(addr); reply != nil {
+		err = reply(packet)
+	} else {
+		_, err = conn.WriteToUDP(packet, addr)
+	}
 	if err != nil {
 		s.logger.Debug("failed to send packet",
 			"err", err,

@@ -256,6 +256,10 @@ type ICQLegacyConfig struct {
 	RelayEnabled       bool          `envconfig:"ICQ_LEGACY_RELAY_ENABLED" required:"false" basic:"false" ssl:"false" description:"Carry the direct messages, chats and file transfers of legacy ICQ clients through this server. It hides the IP addresses of the users from each other, except in ActiveLists, reaches users behind a firewall for messages, and converts text between clients with different code pages. It replaces ICQ_LEGACY_DIRECT_CONNECTIONS, except between ICQ Groupware clients. External programs such as NetMeeting cannot connect through the relay."`
 	RelayAdvertisedIP  string        `envconfig:"ICQ_LEGACY_RELAY_ADVERTISED_IP" required:"false" basic:"127.0.0.1" ssl:"127.0.0.1" description:"IPv4 address at which clients reach the relay for legacy ICQ clients. Required when ICQ_LEGACY_RELAY_ENABLED is true."`
 	RelayPorts         string        `envconfig:"ICQ_LEGACY_RELAY_PORTS" required:"false" basic:"41000-41999" ssl:"41000-41999" description:"Range of TCP ports for the relay for legacy ICQ clients. Each user needs one port, and each chat and file transfer needs another one. Clients must reach them directly."`
+	SocksEnabled       bool          `envconfig:"ICQ_LEGACY_SOCKS_ENABLED" required:"false" basic:"false" ssl:"false" description:"Run a SOCKS5 proxy for legacy ICQ clients. It leads only to this server. The server notices at once when a client is gone, and forging packets of a user is harder. It does not encrypt the connection. Needs ICQ_LEGACY_RELAY_ENABLED."`
+	SocksListener      string        `envconfig:"ICQ_LEGACY_SOCKS_LISTENER" required:"false" basic:"0.0.0.0:1080" ssl:"0.0.0.0:1080" description:"TCP listener address of the SOCKS5 proxy for legacy ICQ clients."`
+	SocksAdvertisedIP  string        `envconfig:"ICQ_LEGACY_SOCKS_ADVERTISED_IP" required:"false" basic:"127.0.0.1" ssl:"127.0.0.1" description:"IPv4 address at which clients reach the SOCKS5 proxy for legacy ICQ clients. Required when ICQ_LEGACY_SOCKS_ENABLED is true."`
+	SocksPorts         string        `envconfig:"ICQ_LEGACY_SOCKS_PORTS" required:"false" basic:"42000-42999" ssl:"42000-42999" description:"Range of UDP ports for the SOCKS5 proxy for legacy ICQ clients. Each user needs one port. Clients must reach them directly."`
 }
 
 // DefaultICQLegacyConfig returns the default configuration for ICQ legacy protocol
@@ -286,15 +290,26 @@ func (c *ICQLegacyConfig) DirectConnectionEnabled(version int) bool {
 // ParseRelay returns the address and the first and last port of the relay for
 // legacy clients.
 func (c *ICQLegacyConfig) ParseRelay() (address netip.Addr, first, last uint16, err error) {
-	address, err = netip.ParseAddr(c.RelayAdvertisedIP)
+	return parseAdvertised("ICQ_LEGACY_RELAY", c.RelayAdvertisedIP, c.RelayPorts)
+}
+
+// ParseSocks returns the address and the first and last UDP port of the SOCKS5
+// proxy for legacy clients.
+func (c *ICQLegacyConfig) ParseSocks() (address netip.Addr, first, last uint16, err error) {
+	return parseAdvertised("ICQ_LEGACY_SOCKS", c.SocksAdvertisedIP, c.SocksPorts)
+}
+
+// parseAdvertised parses the settings PREFIX_ADVERTISED_IP and PREFIX_PORTS.
+func parseAdvertised(prefix, ip, ports string) (address netip.Addr, first, last uint16, err error) {
+	address, err = netip.ParseAddr(ip)
 	if err != nil || !address.Is4() || address.IsUnspecified() {
-		return address, 0, 0, fmt.Errorf("invalid ICQ_LEGACY_RELAY_ADVERTISED_IP %q: an IPv4 address is required", c.RelayAdvertisedIP)
+		return address, 0, 0, fmt.Errorf("invalid %s_ADVERTISED_IP %q: an IPv4 address is required", prefix, ip)
 	}
-	from, to, _ := strings.Cut(c.RelayPorts, "-")
+	from, to, _ := strings.Cut(ports, "-")
 	low, lowErr := strconv.ParseUint(strings.TrimSpace(from), 10, 16)
 	high, highErr := strconv.ParseUint(strings.TrimSpace(to), 10, 16)
 	if lowErr != nil || highErr != nil || low == 0 || low > high {
-		return address, 0, 0, fmt.Errorf("invalid ICQ_LEGACY_RELAY_PORTS %q: a range such as 41000-41999 is required", c.RelayPorts)
+		return address, 0, 0, fmt.Errorf("invalid %s_PORTS %q: a range such as 41000-41999 is required", prefix, ports)
 	}
 	return address, uint16(low), uint16(high), nil
 }
@@ -692,6 +707,19 @@ func (c *Config) Validate() error {
 	if c.ICQLegacy.Enabled && c.ICQLegacy.RelayEnabled {
 		if _, _, _, err := c.ICQLegacy.ParseRelay(); err != nil {
 			return err
+		}
+	}
+	if c.ICQLegacy.Enabled && c.ICQLegacy.SocksEnabled {
+		// Clients behind a proxy open their direct connections through it, and the
+		// proxy leads only to the relay.
+		if !c.ICQLegacy.RelayEnabled {
+			return errors.New("ICQ_LEGACY_SOCKS_ENABLED needs ICQ_LEGACY_RELAY_ENABLED")
+		}
+		if _, _, _, err := c.ICQLegacy.ParseSocks(); err != nil {
+			return err
+		}
+		if _, _, err := net.SplitHostPort(c.ICQLegacy.SocksListener); err != nil {
+			return fmt.Errorf("invalid ICQ_LEGACY_SOCKS_LISTENER: %w", err)
 		}
 	}
 	if c.RelayEnabled {

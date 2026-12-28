@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/mk6i/open-oscar-server/server/relay"
+	"github.com/mk6i/open-oscar-server/server/socks"
 	"github.com/mk6i/open-oscar-server/server/webapi"
 )
 
@@ -102,6 +103,14 @@ func main() {
 			g.Go(func() error { return icqRelay.Run(ctx) })
 		}
 	}
+	var icqSocks *socks.Server
+	if deps.cfg.ICQLegacy.Enabled && deps.cfg.ICQLegacy.SocksEnabled {
+		if icqSocks, err = ICQLegacySocks(deps, icqLegacy); err != nil {
+			fmt.Printf("startup failed: %s\n", err)
+			os.Exit(1)
+		}
+		g.Go(icqSocks.ListenAndServe)
+	}
 
 	<-ctx.Done()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -112,6 +121,9 @@ func main() {
 	_ = toc.Shutdown(shutdownCtx)
 	if deps.cfg.WebAPIEnabled {
 		_ = webAPI.Shutdown(shutdownCtx)
+	}
+	if icqSocks != nil {
+		_ = icqSocks.Shutdown(shutdownCtx)
 	}
 	if deps.cfg.ICQLegacy.Enabled {
 		_ = icqLegacy.Shutdown(shutdownCtx)

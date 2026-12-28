@@ -16,7 +16,7 @@ import (
 const (
 	peerCancel    uint16 = 0x07D0
 	peerReply     uint16 = 0x07DA
-	peerReverse   uint16 = 0x07E4 // first frame of a version 1 client that was asked to connect
+	peerReverse   uint16 = 0x07E4 // first frame between a version 1 client and a client that was asked to connect
 	peerRequest   uint16 = 0x07EE
 	peerKeepalive uint16 = 0x0802
 	peerFirewall  uint16 = 0x080C

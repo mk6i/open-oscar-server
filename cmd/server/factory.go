@@ -25,6 +25,7 @@ import (
 	oscarmiddleware "github.com/mk6i/open-oscar-server/server/oscar/middleware"
 	"github.com/mk6i/open-oscar-server/server/oscarclient"
 	"github.com/mk6i/open-oscar-server/server/relay"
+	"github.com/mk6i/open-oscar-server/server/socks"
 	"github.com/mk6i/open-oscar-server/server/toc"
 	"github.com/mk6i/open-oscar-server/server/webapi"
 	"github.com/mk6i/open-oscar-server/state"
@@ -750,4 +751,18 @@ func ICQLegacy(deps Container) (*icq_legacy.LegacyServer, *icq_legacy.PeerRelay,
 	}
 	sessionManager.SetPeerRelay(relay)
 	return server, relay, nil
+}
+
+// ICQLegacySocks creates the SOCKS5 proxy that leads to the legacy ICQ server.
+func ICQLegacySocks(deps Container, server *icq_legacy.LegacyServer) (*socks.Server, error) {
+	address, first, last, err := deps.cfg.ICQLegacy.ParseSocks()
+	if err != nil {
+		return nil, err
+	}
+	return socks.NewServer(socks.Config{
+		Listener:     deps.cfg.ICQLegacy.SocksListener,
+		AdvertisedIP: address,
+		FirstPort:    first,
+		LastPort:     last,
+	}, server, deps.logger.With("svc", "ICQLegacySocks")), nil
 }

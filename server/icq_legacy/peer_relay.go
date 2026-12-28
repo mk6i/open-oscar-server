@@ -294,12 +294,32 @@ func (r *PeerRelay) accept(port *relayPort) {
 			_ = conn.Close()
 			continue
 		}
-		r.wg.Go(func() {
-			defer r.untrack(conn, port)
-			if err := r.serve(conn, port); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-				r.logger.Debug("connection between legacy clients ended", "owner", port.owner, "remote", conn.RemoteAddr(), "err", err)
-			}
-		})
+		r.wg.Go(func() { r.serveTracked(conn, port) })
+	}
+}
+
+func (r *PeerRelay) serveTracked(conn net.Conn, port *relayPort) {
+	defer r.untrack(conn, port)
+	if err := r.serve(conn, port); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+		r.logger.Debug("connection between legacy clients ended", "owner", port.owner, "remote", conn.RemoteAddr(), "err", err)
+	}
+}
+
+// server returns the function that serves connections to a port of the relay
+// which did not come through its listener, or nil when the port is not open.
+func (r *PeerRelay) server(number uint16) func(conn net.Conn) {
+	r.mu.Lock()
+	port := r.byPort[number]
+	r.mu.Unlock()
+	if port == nil {
+		return nil
+	}
+	return func(conn net.Conn) {
+		if !r.track(conn, port) {
+			_ = conn.Close()
+			return
+		}
+		r.serveTracked(conn, port)
 	}
 }
 
@@ -333,9 +353,12 @@ func (r *PeerRelay) untrack(conn net.Conn, port *relayPort) {
 // before the relay knew the other side.
 type relayConn struct {
 	net.Conn
-	first  []byte
-	user   peerUser
-	paired chan struct{} // closed when the relay no longer uses the connection
+	first []byte
+	user  peerUser
+	// reverse means that the client connected on request and announced itself
+	// without a hello.
+	reverse bool
+	paired  chan struct{} // closed when the relay no longer uses the connection
 }
 
 // readFrame returns the next frame without its length.
@@ -389,6 +412,8 @@ func (r *PeerRelay) serve(conn net.Conn, port *relayPort) error {
 	partner := port.partner
 	r.mu.Unlock()
 	uin, ok := firstFrameUIN(client.first, port.kind, partner)
+	header, _ := parsePeerFrame(client.first)
+	client.reverse = port.kind == peerPortMain && header.command == peerReverse
 	address, loggedIn := r.addressOf(uin)
 	if !ok || !loggedIn || address != remote.Addr().Unmap() {
 		return errPeerUser
@@ -439,7 +464,7 @@ func firstFrameUIN(frame []byte, kind peerPortKind, partner uint32) (uint32, boo
 	switch kind {
 	case peerPortMain:
 		header, ok := parsePeerFrame(frame)
-		return header.uin, ok && header.version == 1
+		return header.uin, ok && (header.version == 1 || header.command == peerReverse)
 	case peerPortChat:
 		hello, ok := parseChatHello(frame)
 		return hello.uin, ok
@@ -677,7 +702,7 @@ func (l *relayLink) greet(side int, w peerRewriter) ([]byte, error) {
 				err = out.writeFrame(frame)
 			}
 		default:
-			if side == 0 && !greeted && w.from.version == 1 && w.to.version >= 6 {
+			if side == 0 && !greeted && w.from.version == 1 && w.to.version >= 6 && !out.reverse {
 				err = out.writeFrame(w.newHello(l.kind))
 			}
 			return frame, err

@@ -199,6 +199,35 @@ Users with one public address behind the same router work too. In Docker, a prox
 that hides the source address of connections prevents the relay from recognizing
 the users; run the container with `network_mode: host` in this case.
 
+### SOCKS5 Proxy
+
+The server can run a SOCKS5 proxy for legacy clients. It leads only to this server
+and needs the [relay](#relay-for-direct-connections):
+
+```shell
+ICQ_LEGACY_SOCKS_ENABLED=true
+ICQ_LEGACY_SOCKS_LISTENER=0.0.0.0:1080
+# IPv4 address at which clients reach the server
+ICQ_LEGACY_SOCKS_ADVERTISED_IP=192.0.2.10
+ICQ_LEGACY_SOCKS_PORTS=42000-42999
+```
+
+Open the TCP port of the listener and the range of UDP ports in the firewall. In the
+client, choose the firewall option with a **SOCKS5** proxy and enter the address of
+the server and port 1080. A user name and password are not needed.
+
+- The server notices at once when a client is gone. Without the proxy it takes
+  until `ICQ_LEGACY_SESSION_TIMEOUT`.
+- Packets in the name of a user are accepted only from the address and port of that
+  user's client, at the port that the proxy opened for it.
+- The proxy **does not encrypt** anything, not even passwords. Use a VPN for that.
+- After a restart of the server, users of the proxy have to connect again themselves.
+  Most clients show "Can't connect to SOCKS server". ICQ 1.02 and 2000a Alpha still
+  show "Online" and get nothing; restart ICQ 1.02.
+- Clients can connect directly to the relay for chats and files, so its ports must
+  stay open. Connections to ActiveLists do not use the proxy.
+- The proxy does not carry direct connections between ICQ Groupware clients.
+
 ### ActiveLists
 
 ICQ 99b and 2000a have ActiveLists: moderated groups with a member list, messages

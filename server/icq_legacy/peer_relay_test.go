@@ -2,6 +2,7 @@ package icq_legacy
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/rand/v2"
@@ -185,10 +186,16 @@ func errorsAsTimeout(err error, target *net.Error) bool {
 }
 
 func TestPeerRelay_Firewall(t *testing.T) {
+	for _, version := range []uint16{1, 3, 6} {
+		t.Run(fmt.Sprintf("version 1 to %d", version), func(t *testing.T) { testReverse(t, version) })
+	}
+}
+
+func testReverse(t *testing.T, version uint16) {
 	const olena, petro = 100001, 100002
 	e := newRelayEnv(t)
 	e.user(olena, 1, 4, nil)
-	e.user(petro, 1, 1, nil)
+	e.user(petro, version, 1, nil)
 	asked := make(chan PeerRequest, 1)
 	e.dispatcher.EXPECT().SendPeerRequest(e.sessions.sessions[petro], mock.Anything).
 		Run(func(_ *LegacySession, request PeerRequest) { asked <- request }).Return(nil)
@@ -200,7 +207,7 @@ func TestPeerRelay_Firewall(t *testing.T) {
 	assert.EqualValues(t, olena, request.FromUIN)
 	assert.EqualValues(t, 0x0100007F, request.IP)
 	b := e.dial(uint16(request.Port))
-	reverse := binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, petro), 0x07E40001)
+	reverse := binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, petro), 0x07E40000|uint32(version))
 	require.NoError(t, b.writeFrame(append(append(reverse, 0, 0), make([]byte, 8)...)))
 	got, err := b.readFrame()
 	require.NoError(t, err)

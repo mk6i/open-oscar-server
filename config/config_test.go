@@ -1610,3 +1610,22 @@ func TestICQLegacyConfig_ParseRelay(t *testing.T) {
 		assert.Error(t, (&Config{ICQLegacy: cfg}).Validate())
 	}
 }
+
+func TestICQLegacyConfig_ParseSocks(t *testing.T) {
+	cfg := ICQLegacyConfig{SocksAdvertisedIP: "192.0.2.1", SocksPorts: "42000-42999"}
+	address, first, last, err := cfg.ParseSocks()
+	assert.NoError(t, err)
+	assert.Equal(t, "192.0.2.1", address.String())
+	assert.Equal(t, []uint16{42000, 42999}, []uint16{first, last})
+	for _, cfg := range []ICQLegacyConfig{
+		{SocksPorts: "1-2", SocksListener: "0.0.0.0:1080"},
+		{SocksAdvertisedIP: "192.0.2.1", SocksPorts: "9-5", SocksListener: "0.0.0.0:1080"},
+		{SocksAdvertisedIP: "192.0.2.1", SocksPorts: "1-2", SocksListener: "1080"},
+	} {
+		cfg.Enabled, cfg.SocksEnabled, cfg.RelayEnabled = true, true, true
+		cfg.RelayAdvertisedIP, cfg.RelayPorts = "192.0.2.1", "41000-41999"
+		assert.ErrorContains(t, (&Config{ICQLegacy: cfg}).Validate(), "ICQ_LEGACY_SOCKS")
+	}
+	cfg.Enabled, cfg.SocksEnabled, cfg.SocksListener = true, true, "0.0.0.0:1080"
+	assert.ErrorContains(t, (&Config{ICQLegacy: cfg}).Validate(), "ICQ_LEGACY_RELAY_ENABLED")
+}
