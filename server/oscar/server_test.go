@@ -16,6 +16,7 @@ import (
 	"github.com/pires/go-proxyproto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	"github.com/mk6i/open-oscar-server/config"
 	"github.com/mk6i/open-oscar-server/server/oscar/middleware"
@@ -23,22 +24,32 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
+// freeAddr returns a loopback address with a port that is free right now.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close())
+	return addr
+}
+
 func TestServer_ListenAndServeAndShutdown(t *testing.T) {
 	var mu sync.Mutex
 	var received []string
 
 	var msgWg sync.WaitGroup
 
-	// the second group terminates SSL, so it binds :15001 and :15002, and a
-	// proxy forwards to its SSL listener
+	// the second group terminates SSL, so it binds two ports, and a proxy
+	// forwards to its SSL listener
 	groups := []config.ListenerGroup{
 		{
-			BOSListenAddress:       ":15000",
+			BOSListenAddress:       freeAddr(t),
 			BOSAdvertisedHostPlain: "localhost",
 		},
 		{
-			BOSListenAddress:          ":15001",
-			BOSListenAddressSSL:       ":15002",
+			BOSListenAddress:          freeAddr(t),
+			BOSListenAddressSSL:       freeAddr(t),
 			BOSAdvertisedHostPlain:    "localhost",
 			BOSAdvertisedHostSSL:      "localhost",
 			BOSListenProxyProtocolSSL: true,
@@ -100,7 +111,7 @@ func TestServer_ListenAndServeAndShutdown(t *testing.T) {
 		backoff := 5 * time.Millisecond
 
 		for attempt := range maxRetries {
-			conn, err := net.Dial("tcp", "localhost"+endpoints[i].ListenAddress)
+			conn, err := net.Dial("tcp", endpoints[i].ListenAddress)
 			if err == nil {
 				_ = conn.Close()
 				break
@@ -116,7 +127,7 @@ func TestServer_ListenAndServeAndShutdown(t *testing.T) {
 	for i := 0; i < len(endpoints); i++ {
 		msgWg.Add(1)
 		// Connect and send message
-		conn, err := net.Dial("tcp", "localhost"+endpoints[i].ListenAddress)
+		conn, err := net.Dial("tcp", endpoints[i].ListenAddress)
 		assert.NoError(t, err)
 
 		if endpoints[i].ProxyProtocol {
