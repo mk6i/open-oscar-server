@@ -453,6 +453,78 @@ func (_c *mockLegacyService_GetOfflineMessages_Call) RunAndReturn(run func(ctx c
 	return _c
 }
 
+// IsBlocked provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) IsBlocked(ctx context.Context, uin1 uint32, uin2 uint32) (bool, error) {
+	ret := _mock.Called(ctx, uin1, uin2)
+
+	if len(ret) == 0 {
+		panic("no return value specified for IsBlocked")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32) (bool, error)); ok {
+		return returnFunc(ctx, uin1, uin2)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, uint32) bool); ok {
+		r0 = returnFunc(ctx, uin1, uin2)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32, uint32) error); ok {
+		r1 = returnFunc(ctx, uin1, uin2)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_IsBlocked_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'IsBlocked'
+type mockLegacyService_IsBlocked_Call struct {
+	*mock.Call
+}
+
+// IsBlocked is a helper method to define mock.On call
+//   - ctx context.Context
+//   - uin1 uint32
+//   - uin2 uint32
+func (_e *mockLegacyService_Expecter) IsBlocked(ctx any, uin1 any, uin2 any) *mockLegacyService_IsBlocked_Call {
+	return &mockLegacyService_IsBlocked_Call{Call: _e.mock.On("IsBlocked", ctx, uin1, uin2)}
+}
+
+func (_c *mockLegacyService_IsBlocked_Call) Run(run func(ctx context.Context, uin1 uint32, uin2 uint32)) *mockLegacyService_IsBlocked_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint32
+		if args[1] != nil {
+			arg1 = args[1].(uint32)
+		}
+		var arg2 uint32
+		if args[2] != nil {
+			arg2 = args[2].(uint32)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_IsBlocked_Call) Return(b bool, err error) *mockLegacyService_IsBlocked_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *mockLegacyService_IsBlocked_Call) RunAndReturn(run func(ctx context.Context, uin1 uint32, uin2 uint32) (bool, error)) *mockLegacyService_IsBlocked_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // IsOnlineFor provides a mock function for the type mockLegacyService
 func (_mock *mockLegacyService) IsOnlineFor(ctx context.Context, viewerUIN uint32, uin uint32) bool {
 	ret := _mock.Called(ctx, viewerUIN, uin)

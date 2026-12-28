@@ -27,7 +27,7 @@ UDP).
 
 | Version | Clients                                                                                                       | Status                                                     |
 |---------|---------------------------------------------------------------------------------------------------------------|------------------------------------------------------------|
-| V5      | ICQ 99a, ICQ 99b                                                                                              | Supported (default)                                        |
+| V5      | ICQ 99a, ICQ 99b, ICQ 2000a Alpha                                                                             | Supported (default)                                        |
 | V4      | ICQ 98a (some builds; later builds use V5)                                                                    | Supported (enable with `ICQ_LEGACY_VERSIONS=2,3,4,5`)      |
 | V3      | ICQ Groupware                                                                                                 | Supported (enable with `ICQ_LEGACY_VERSIONS=2,3,4,5`)      |
 | V2      | ICQ 1.111 Beta (1997, Win95/NT4 only), ICQ 1.111 Beta for Windows 3.11, open-source Centericq/CenterIM client | Supported (enable with `ICQ_LEGACY_VERSIONS=2,3,4,5`)      |
@@ -158,8 +158,8 @@ updates automatically is on. See `api.yml` for the fields of each list.
 Legacy clients report once a day how many messages, files, chats and other events
 the user sent and received. Set `ICQ_LEGACY_USAGE_STATISTICS=true` to store the
 reports with the UIN for up to a year. Reports of users who refused to take part
-in the anonymous survey of their client are not stored. ICQ 99b and 2000a have no
-such question, so all their reports are. ICQ 1.02 sends none.
+in the anonymous survey of their client are not stored. ICQ 99b has no such
+question, so all its reports are. ICQ 1.02 and 2000a send none.
 
 ```shell
 curl http://localhost:8080/icq/usage          # totals by day
@@ -175,6 +175,13 @@ these requests for up to a year. It delivers the notices only to legacy clients.
 The clients can also ask the server to email an invitation. The server sends no
 email, although the client reports success.
 
+### Random Chat
+
+Users who make themselves available for random chat are found by others in the
+same group. The clients connect to each other directly, so
+`ICQ_LEGACY_DIRECT_CONNECTIONS` must contain the versions of both. Users of
+ICQ 2000a Alpha find only each other.
+
 ### Docker
 
 If running via Docker, ensure UDP port 4000 is mapped in `docker-compose.yaml`:
@@ -188,6 +195,8 @@ This mapping is included in the default `docker-compose.yaml`.
 
 ### Troubleshooting
 
+- **ICQ 2000a Alpha stays "Online" after a server restart but gets nothing**: It
+  doesn't log in again by itself. Choose **Offline/Disconnect**, then **Available/Connect**.
 - **Client connects but nothing happens**: Verify the server shows
   `legacy ICQ server started` in the logs with the correct port and versions.
 - **Connection timeout**: Check that UDP port 4000 is reachable from the client.

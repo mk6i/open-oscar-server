@@ -604,6 +604,9 @@ type LegacyService interface {
 	// registration, and with addMe the new user is asked to add this user.
 	SaveSignupWatch(ctx context.Context, uin uint32, email string, addMe bool) error
 
+	// IsBlocked reports whether one of two users blocks the other.
+	IsBlocked(ctx context.Context, uin1, uin2 uint32) (bool, error)
+
 	// Unregister closes the account of a user whose password is given.
 	Unregister(ctx context.Context, uin uint32, password string) error
 

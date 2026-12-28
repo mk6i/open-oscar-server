@@ -1112,8 +1112,8 @@ paths:
       description: |
         Sums up the daily usage reports of legacy ICQ clients. The server stores them
         only if `ICQ_LEGACY_USAGE_STATISTICS` is set, and not for users who refused to
-        take part in the anonymous survey of their client. ICQ 99b and 2000a have no such
-        question. ICQ 1.02 has no reports. Reports are kept for up to a year.
+        take part in the anonymous survey of their client. ICQ 99b has no such question.
+        ICQ 1.02 and 2000a send no reports. Reports are kept for up to a year.
       responses:
         '200':
           description: One item for each day (UTC) with reports.

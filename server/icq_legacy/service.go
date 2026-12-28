@@ -465,6 +465,15 @@ func (s *ICQLegacyService) IsOnlineFor(ctx context.Context, viewerUIN uint32, ui
 	return s.oscarUserVisibleTo(ctx, s.sessionRetriever.RetrieveSession(uinScreenName(uin)), uin, viewerUIN)
 }
 
+// IsBlocked reports whether one of two users blocks the other.
+func (s *ICQLegacyService) IsBlocked(ctx context.Context, uin1, uin2 uint32) (bool, error) {
+	rel, err := s.relationshipFetcher.Relationship(ctx, uinScreenName(uin1), uinScreenName(uin2))
+	if err != nil {
+		return false, fmt.Errorf("Relationship: %w", err)
+	}
+	return rel.BlocksYou || rel.YouBlock, nil
+}
+
 // oscarSessionStatus returns the status of an OSCAR session as a legacy status.
 func oscarSessionStatus(session *state.Session) uint32 {
 	userInfo := session.TLVUserInfo()

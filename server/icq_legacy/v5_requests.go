@@ -75,6 +75,7 @@ const (
 	v5ReplyLastFound    uint16 = 0x019A
 	v5ReplyWhiteFound   uint16 = 0x01A4
 	v5ReplyWhiteLast    uint16 = 0x01AE
+	v5ReplyRandomFound  uint16 = 0x0366
 )
 
 // v5StoreReplies are the replies to the requests that store something.
@@ -89,7 +90,7 @@ var v5StoreReplies = map[uint16]uint16{
 // does not offer. They are always refused.
 var v5RefusedReplies = map[uint16]uint16{
 	v5ReqPluginStatus:  0x026C,
-	v5ReqMailAddresses: 0x035C, v5ReqRandomFind: 0x0366, v5ReqListDetails: 0x03BC,
+	v5ReqMailAddresses: 0x035C, v5ReqListDetails: 0x03BC,
 	v5ReqListSearch: 0x03D6, v5ReqListByNumber: 0x03D6, v5ReqListSearchAny: 0x03D6, v5ReqOtherProgram: 0x1392,
 }
 
@@ -235,7 +236,15 @@ func (h *V5Handler) handleRequest(session *LegacySession, pkt *v5Packet) error {
 			h.saveUsageReport(session, req.body.data)
 		}
 		return nil
-	case v5ReqWebSearchUsed, v5ReqRandomSet, v5ReqServiceMessages,
+	case v5ReqRandomSet:
+		// the login data of the client follow, which the session has already
+		if group := req.body.uint16(); !req.body.failed {
+			session.setRandomChat(randomChat{available: group != 0, group: uint32(group)})
+		}
+		return nil
+	case v5ReqRandomFind:
+		return h.handleRandomRequest(session, req)
+	case v5ReqWebSearchUsed, v5ReqServiceMessages,
 		v5ReqServiceOpened, v5ReqServiceAdded, v5ReqServiceDeleted:
 		return nil
 	}
@@ -255,6 +264,19 @@ func (h *V5Handler) handleRequest(session *LegacySession, pkt *v5Packet) error {
 func (h *V5Handler) sendReply(session *LegacySession, req *v5Request, number uint16, result uint8, data []byte) error {
 	body := append(binary.LittleEndian.AppendUint16(nil, number), result)
 	return h.reply(session, req.id, ICQLegacySrvMetaUser, append(body, data...))
+}
+
+// handleRandomRequest answers a search of the 2000a client for a random chat
+// partner.
+func (h *V5Handler) handleRandomRequest(session *LegacySession, req *v5Request) error {
+	group := req.body.uint16()
+	if !req.body.failed {
+		if partner := h.randomPartner(session, uint32(group)); partner != nil {
+			return h.sendReply(session, req, v5ReplyRandomFound, v5ResultOK, v5RandomData(partner.UIN, group,
+				h.peerAddress(partner.UIN), h.peerKey(session.UIN, partner.UIN)))
+		}
+	}
+	return h.sendReply(session, req, v5ReplyRandomFound, v5ResultFail, nil)
 }
 
 // handleStore carries out a request that stores something and sends its result.

@@ -120,3 +120,14 @@ func TestParseV5Login(t *testing.T) {
 		assert.False(t, ok)
 	})
 }
+
+func TestParseV5Login_2000a(t *testing.T) {
+	login, ok := parseV5Login(v3Bytes(t, "0f a4 31 6b 8e 2d 00 00 09 00 70 61 73 73 31 32 33 34 00 a2 01 0c 00 ac 1c 00 27 "+
+		"04 00 00 03 00 07 00 00 00 00 00 00 00 02 00 a2 01 50 00 00 00 03 00 00 00 02 a3 31 6b e8 03 00 00 "+
+		"f8 a2 31 6b 00 00 00 00"))
+	assert.True(t, ok)
+	assert.Equal(t, v5Client{
+		family: v5Family2000a, build: 418, clock: 0x6b31a40f, webPort: 80, features: 3,
+		infoTime: 0x6b31a302, moreInfoTime: 0x6b31a2f8,
+	}, login.v5Client)
+}

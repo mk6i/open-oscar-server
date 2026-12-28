@@ -185,6 +185,8 @@ func (h *V5Handler) command(session *LegacySession, command uint16) func(*Legacy
 		return h.handleReverseConnect
 	case ICQLegacyCmdReconnectFail:
 		return h.handleReverseConnectFailed
+	case ICQLegacyCmdRandomSet:
+		return h.handleRandomSet
 	case ICQLegacyCmdRandomFind:
 		return h.handleRandomFind
 	case ICQLegacyCmdKeepAlive, ICQLegacyCmdKeepAlive2:
@@ -198,7 +200,7 @@ func (h *V5Handler) command(session *LegacySession, command uint16) func(*Legacy
 		return h.handleRequest
 	case ICQLegacyCmdPeerKey:
 		return h.handlePeerKey
-	case ICQLegacyCmdRandomSet, ICQLegacyCmdPeerCancel:
+	case ICQLegacyCmdPeerCancel:
 		return nil
 	}
 	return h.sendUnknownRequest
@@ -216,6 +218,20 @@ func (s *LegacySession) setV5InfoTime(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.v5.infoTime = uint32(now.Unix())
+}
+
+// setV5DetailsTime records when details of a 2000a user have changed.
+func (s *LegacySession) setV5DetailsTime(kind uint8, date uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch kind {
+	case v5DetailsInfo:
+		s.v5.infoTime = date
+	case v5DetailsMoreInfo:
+		s.v5.moreInfoTime = date
+	case v5DetailsMoreStatus:
+		s.v5.moreStatusTime = date
+	}
 }
 
 // charsetOf returns the code page of the client.
@@ -740,6 +756,7 @@ func (h *V5Handler) peerAddress(uin uint32) v5PeerAddress {
 		ip: peer.Addr.IP, port: peer.TCPPort, localIP: peer.InternalIP, mode: peer.DCType,
 		version: peer.DCVersion, subver: peer.DCSubversion,
 		webPort: peer.v5.webPort, features: peer.v5.features, infoTime: peer.v5.infoTime,
+		moreInfoTime: peer.v5.moreInfoTime, moreStatusTime: peer.v5.moreStatusTime,
 	}
 }
 
@@ -780,7 +797,26 @@ func (h *V5Handler) handleSetStatus(session *LegacySession, pkt *v5Packet) error
 	if status != session.GetStatus() {
 		h.changeStatus(session, status)
 	}
-	return nil
+	if session.v5Client().family != v5Family2000a || len(r.data) < 5 {
+		return nil
+	}
+	details := r.data
+	session.setV5DetailsTime(r.uint8(), r.uint32())
+	return h.sendDetails(session, details)
+}
+
+// sendDetails passes on changed details of a 2000a user to the contacts with the
+// same client (0x01A4). The details start with their kind and date.
+func (h *V5Handler) sendDetails(session *LegacySession, details []byte) error {
+	var errs error
+	for _, watcher := range h.sessions.VisibleWatchers(session) {
+		if watcher.Version != ICQLegacyVersionV5 || watcher.v5Client().family != v5Family2000a {
+			continue
+		}
+		body := append(v5StatusBody(session.UIN, v5Status(session.GetStatus())), details...)
+		errs = errors.Join(errs, h.send(watcher, ICQLegacySrvUserStatus, body))
+	}
+	return errs
 }
 
 // handlePrivacyList replaces the invisible (0x06A4) or the visible (0x06AE) list
@@ -827,7 +863,9 @@ func (h *V5Handler) handleReverseConnect(session *LegacySession, pkt *v5Packet) 
 		return nil
 	}
 	peer := h.sessions.directPeer(target, ICQLegacyVersionV5)
-	if peer != nil && len(extra) == 0 && h.sessions.isVisibleTo(peer, session.UIN) {
+	understood := len(extra) == 0 || peer != nil && peer.v5Client().family == v5Family2000a
+	if peer != nil && understood && h.sessions.isVisibleTo(peer, session.UIN) {
+		request.Extra = extra
 		err := h.dispatcher.SendPeerRequest(peer, request)
 		if err == nil {
 			return nil
@@ -845,7 +883,7 @@ func (h *V5Handler) handleReverseConnect(session *LegacySession, pkt *v5Packet) 
 
 // sendPeerRequest asks a client to open a peer connection (0x015E).
 func (h *V5Handler) sendPeerRequest(session *LegacySession, request PeerRequest) error {
-	if !session.v5Client().family.answersPeerRequests() {
+	if !session.v5Client().family.answersPeerRequests() && len(request.Extra) == 0 {
 		return errNoPeerRequests
 	}
 	return h.send(session, ICQLegacySrvReconnect, v5PeerRequestBody(request))
@@ -860,6 +898,10 @@ func (h *V5Handler) handleReverseConnectFailed(session *LegacySession, pkt *v5Pa
 	if r.failed || requester == nil {
 		return nil
 	}
+	if len(r.data) > 0 && requester.v5Client().family == v5Family2000a {
+		body := append(v5ReconnectFailBody(session.UIN, ownPort, targetPort), r.data...)
+		return h.send(requester, ICQLegacySrvReconnectFail, body)
+	}
 	return h.dispatcher.SendPeerRequestFailed(requester, session.UIN, ownPort, targetPort)
 }
 
@@ -868,8 +910,27 @@ func (h *V5Handler) sendPeerRequestFailed(session *LegacySession, fromUIN uint32
 	return h.send(session, ICQLegacySrvReconnectFail, v5ReconnectFailBody(fromUIN, ownPort, targetPort))
 }
 
-// handleRandomFind answers a search for a random chat partner (0x056E) with a
-// record of zeros, which means that nobody was found.
+// handleRandomSet stores the group in which others can find the user for a random
+// chat (0x0564).
+func (h *V5Handler) handleRandomSet(session *LegacySession, pkt *v5Packet) error {
+	setRandomGroup(session, pkt.Data)
+	return nil
+}
+
+// handleRandomFind answers a search for a random chat partner (0x056E). A record
+// of zeros means that nobody was found.
 func (h *V5Handler) handleRandomFind(session *LegacySession, pkt *v5Packet) error {
-	return h.reply(session, pkt.RequestID, ICQLegacySrvRandomFound, v5NobodyFoundBody(session.v5Client().family))
+	r := bodyReader{data: pkt.Data}
+	group := r.uint32()
+	if r.failed {
+		h.malformed(session, pkt)
+		return nil
+	}
+	family := session.v5Client().family
+	body := v5RandomBody(family, 0, 0, v5PeerAddress{}, 0)
+	if partner := h.randomPartner(session, group); partner != nil {
+		body = v5RandomBody(family, partner.UIN, v5Status(partner.GetStatus()),
+			h.peerAddress(partner.UIN), h.peerKey(session.UIN, partner.UIN))
+	}
+	return h.reply(session, pkt.RequestID, ICQLegacySrvRandomFound, body)
 }

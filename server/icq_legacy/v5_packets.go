@@ -186,7 +186,19 @@ type v5Client struct {
 	webPort  uint32
 	features uint32
 	infoTime uint32 // last change of the user's own details, in seconds since 1970
+
+	// Last changes of the details that only the 2000a client has: information
+	// and status from its plugins.
+	moreInfoTime   uint32
+	moreStatusTime uint32
 }
+
+// Kinds of details in a status change of the 2000a client.
+const (
+	v5DetailsInfo       uint8 = 1
+	v5DetailsMoreInfo   uint8 = 2
+	v5DetailsMoreStatus uint8 = 3
+)
 
 // v5Login is the body of a login request (0x03E8).
 type v5Login struct {
@@ -224,6 +236,10 @@ func parseV5Login(data []byte) (login *v5Login, ok bool) {
 		if len(r.data) >= 4 {
 			login.infoTime = r.uint32()
 		}
+		if login.family == v5Family2000a && len(r.data) >= 12 {
+			r.uint32() // always 1000
+			login.moreInfoTime, login.moreStatusTime = r.uint32(), r.uint32()
+		}
 	}
 	return login, true
 }
@@ -239,6 +255,9 @@ type v5PeerAddress struct {
 	webPort  uint32
 	features uint32
 	infoTime uint32
+
+	moreInfoTime   uint32
+	moreStatusTime uint32
 }
 
 // v5UINBody returns a body that starts with a UIN.
@@ -268,20 +287,35 @@ func v5UserOnlineBody(family v5Family, uin uint32, status uint32, peer v5PeerAdd
 		body = binary.LittleEndian.AppendUint32(body, value)
 	}
 	if family == v5Family2000a && peer.version >= 7 {
-		// times of additional details that only this client has, 0 = none
-		body = append(body, make([]byte, 8)...)
+		body = binary.LittleEndian.AppendUint32(body, peer.moreInfoTime)
+		body = binary.LittleEndian.AppendUint32(body, peer.moreStatusTime)
 	}
 	return body
 }
 
-// v5NobodyFoundBody returns the record of zeros that means that no random chat
-// partner was found.
-func v5NobodyFoundBody(family v5Family) []byte {
-	body := v5PeerBody(0, 0, v5PeerAddress{})
+// v5RandomBody returns the record of a random chat partner (0x024E).
+func v5RandomBody(family v5Family, uin uint32, status uint32, peer v5PeerAddress, key uint32) []byte {
+	body := v5PeerBody(uin, status, peer)
 	if family.hasNumberedRequests() {
-		body = append(body, make([]byte, 12)...)
+		for _, value := range []uint32{key, peer.webPort, peer.features} {
+			body = binary.LittleEndian.AppendUint32(body, value)
+		}
 	}
 	return body
+}
+
+// v5RandomData returns the record of a random chat partner for the 2000a client,
+// which has the group in place of the status.
+func v5RandomData(uin uint32, group uint16, peer v5PeerAddress, key uint32) []byte {
+	data := binary.LittleEndian.AppendUint16(v5UINBody(uin), group)
+	data = binary.LittleEndian.AppendUint32(append(data, ipv4Bytes(peer.ip)...), peer.port)
+	data = append(binary.LittleEndian.AppendUint32(data, peer.localIP), peer.mode)
+	data = binary.LittleEndian.AppendUint16(data, peer.version)
+	data = binary.LittleEndian.AppendUint16(data, peer.subver)
+	for _, value := range []uint32{key, peer.webPort, peer.features} {
+		data = binary.LittleEndian.AppendUint32(data, value)
+	}
+	return data
 }
 
 // v5StatusBody returns the body of the contact status packet.
@@ -306,7 +340,7 @@ func v5PeerRequestBody(request PeerRequest) []byte {
 	body = append(body, request.Mode)
 	body = binary.LittleEndian.AppendUint32(body, request.TargetPort)
 	body = binary.LittleEndian.AppendUint32(body, request.OwnPort)
-	return binary.LittleEndian.AppendUint16(body, request.Version)
+	return append(binary.LittleEndian.AppendUint16(body, request.Version), request.Extra...)
 }
 
 // v5ReconnectFailBody returns the body that ends a pending peer connection. The

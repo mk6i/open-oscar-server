@@ -85,9 +85,14 @@ type LegacySession struct {
 	DCSubversion uint16
 
 	// ClientBuild is the build number of a V2 client, with the client type in
-	surveyFlags uint32 // login flags with the answers to the usage survey
 	// the high word.
 	ClientBuild uint32
+
+	// surveyFlags holds the login flags with the answers to the usage survey.
+	surveyFlags uint32
+
+	// randomChat says whether other users may find this user for a random chat.
+	randomChat randomChat
 
 	// DCType is the direct connection type (normal, SOCKS, etc.).
 	DCType uint8
@@ -406,6 +411,7 @@ type PeerRequest struct {
 	TargetPort uint32 // port of the asked client that the request is about, 0 when not known
 	OwnPort    uint32 // port by which the requester recognizes the connection, 0 when not known
 	Version    uint16 // peer protocol version of the requester
+	Extra      []byte // further fields between two 2000a clients
 }
 
 // SetDirectConnectionInfo sets the direct connection parameters

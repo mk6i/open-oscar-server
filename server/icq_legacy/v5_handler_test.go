@@ -450,12 +450,50 @@ func TestV5Handler_ReverseConnect(t *testing.T) {
 		e.request(petro, ICQLegacyCmdReconnect, request,
 			v5Hex(ICQLegacySrvReconnectFail, 0, 0, testV5Petro, "7b 87 01 00"+ports))
 	})
-	t.Run("2000a Alpha", func(t *testing.T) {
+	t.Run("2000a Alpha to an older client", func(t *testing.T) {
 		e := newV5Env(t)
-		petro := e.online(testV5Petro, v5Family2000a)
-		e.request(petro, ICQLegacyCmdReconnect, request+"aa bb",
-			v5Hex(ICQLegacySrvReconnectFail, 0, 0, testV5Petro, "7b 87 01 00"+ports+"06 00 aa bb"))
+		petro, olena := e.online(testV5Petro, v5Family2000a), e.online(testV5Olena, v5Family99b)
+		olena.SetDirectConnectionInfo(1, 1, 6, 4)
+		e.request(petro, ICQLegacyCmdReconnect, request+"05 00 00 00",
+			v5Hex(ICQLegacySrvReconnectFail, 0, 0, testV5Petro, "7b 87 01 00"+ports+"06 00 05 00 00 00"))
+		e.assertSent(olena.Addr)
 	})
+	t.Run("between two 2000a Alpha", func(t *testing.T) {
+		e := newV5Env(t)
+		petro, olena := e.online(testV5Petro, v5Family2000a), e.online(testV5Olena, v5Family2000a)
+		for _, session := range []*LegacySession{petro, olena} {
+			session.SetDirectConnectionInfo(1, 1, 7, 4)
+		}
+		e.request(petro, ICQLegacyCmdReconnect, request+"05 00 00 00")
+		e.assertSent(olena.Addr, v5Hex(ICQLegacySrvReconnect, 0, 0, testV5Olena, forwarded+"05 00 00 00"))
+		delete(e.sent, petro.Addr.String())
+		petro.SeqNumServer = 0
+		e.request(olena, ICQLegacyCmdReconnectFail, "7c 87 01 00"+ports+"07 00 05 00 00 00")
+		e.assertSent(petro.Addr,
+			v5Hex(ICQLegacySrvReconnectFail, 0, 0, testV5Petro, "7b 87 01 00"+ports+"07 00 05 00 00 00"))
+	})
+}
+
+func TestV5Handler_Details2000a(t *testing.T) {
+	// a list of the information plugins without entries, as the client sends it
+	const details = "02 f8 a2 31 6b 01 00 f0 02 bf 71 43 71 d3 11 8d d2 00 10 4b 06 46 2e 00 00 f8 a2 31 6b 00"
+	e := newV5Env(t)
+	petro := e.online(testV5Petro, v5Family2000a)
+	olena, older := e.online(testV5Olena, v5Family2000a), e.online(100210, v5Family99b)
+	petro.SetStatus(0x30000)
+	petro.SetDirectConnectionInfo(1, 1, 7, 4)
+	for _, session := range []*LegacySession{olena, older} {
+		session.AddContacts([]uint32{testV5Petro})
+	}
+	e.request(petro, ICQLegacyCmdSetStatus, "00 00 03 00"+details)
+	e.assertSent(older.Addr)
+	e.assertSent(olena.Addr, v5Hex(ICQLegacySrvUserStatus, 0, 0, testV5Olena, "7c 87 01 00 00 00 03 00"+details))
+
+	address := e.v5.peerAddress(testV5Petro)
+	assert.Equal(t, uint32(0x6b31a2f8), address.moreInfoTime)
+	online := v5UserOnlineBody(v5Family2000a, testV5Petro, 0, address, 1)
+	assert.Equal(t, v3Bytes(t, "f8 a2 31 6b 00 00 00 00"), online[len(online)-8:])
+	assert.Len(t, v5UserOnlineBody(v5Family99b, testV5Petro, 0, address, 1), len(online)-8)
 }
 
 func TestV5Handler_Commands98a(t *testing.T) {

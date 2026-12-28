@@ -199,6 +199,8 @@ func (h *V4Handler) command(command uint16) func(*LegacySession, *v4Packet) erro
 		return h.handleAnnouncementsReq
 	case ICQLegacyCmdUsageReport:
 		return h.handleUsageReport
+	case ICQLegacyCmdRandomSet:
+		return h.handleRandomSet
 	case ICQLegacyCmdRandomFind:
 		return h.handleRandomFind
 	}
@@ -918,10 +920,27 @@ func (h *V4Handler) sendPeerRequestFailed(session *LegacySession, fromUIN uint32
 	return h.send(session, ICQLegacySrvReconnectFail, v4ReconnectFailBody(fromUIN, ownPort, targetPort))
 }
 
-// handleRandomFind answers a search for a random chat partner (0x056E) with a
-// record of zeros, which means that nobody was found.
+// handleRandomSet stores the group in which others can find the user for a random
+// chat (0x0564).
+func (h *V4Handler) handleRandomSet(session *LegacySession, pkt *v4Packet) error {
+	setRandomGroup(session, pkt.Data)
+	return nil
+}
+
+// handleRandomFind answers a search for a random chat partner (0x056E). A record
+// of zeros means that nobody was found.
 func (h *V4Handler) handleRandomFind(session *LegacySession, pkt *v4Packet) error {
-	return h.reply(session, pkt.RequestID, ICQLegacySrvRandomFound, v4UserOnlineBody(0, 0, v4PeerAddress{}))
+	r := bodyReader{data: pkt.Data}
+	group := r.uint32()
+	if r.failed {
+		h.malformed(session, pkt)
+		return nil
+	}
+	body := v4UserOnlineBody(0, 0, v4PeerAddress{})
+	if partner := h.randomPartner(session, group); partner != nil {
+		body = v4UserOnlineBody(partner.UIN, v4Status(partner.GetStatus()), h.peerAddress(partner.UIN))
+	}
+	return h.reply(session, pkt.RequestID, ICQLegacySrvRandomFound, body)
 }
 
 // handleCatalogReq sends the record after the version of the client from the
