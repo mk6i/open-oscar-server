@@ -3,7 +3,6 @@ package config
 import (
 	"net/netip"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -808,11 +807,6 @@ func TestParseListenersCfg(t *testing.T) {
 				t.Errorf("ParseListenersCfg() unexpected error = %v", err)
 				return
 			}
-
-			// groups come back in map order; want is listed by name
-			slices.SortFunc(got, func(a, b ListenerGroup) int {
-				return strings.Compare(a.Name, b.Name)
-			})
 
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("ParseListenersCfg() = %+v, want %+v", got, tt.want)
