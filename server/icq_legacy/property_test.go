@@ -11,6 +11,7 @@ import (
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
 	"github.com/stretchr/testify/mock"
+	"golang.org/x/text/encoding/charmap"
 )
 
 // TestProperty_UINScreenNameRoundTrip verifies Property 8: UIN↔ScreenName round trip.
@@ -69,18 +70,28 @@ func TestProperty_ServiceBehavioralEquivalence(t *testing.T) {
 			newMockAccountManager(t),
 			nil, // createAccount
 			newMockSessionRetriever(t),
-			newMockMessageRelayer(t),
 			newMockBuddyBroadcaster(t),
 			newMockOfflineMessageManager(t),
 			newMockICQUserFinder(t),
 			newMockICQUserUpdater(t),
-			newMockFeedbagManager(t),
-			newMockRelationshipFetcher(t),
 			newMockBuddyListRegistry(t),
 			newMockBuddyService(t),
 			newMockICBMService(t),
+			newMockContactPreAuthorizer(t),
+			newMockRelationshipFetcher(t),
+			newMockCatalogRetriever(t),
+			nil, // usageReportStore
+			newMockSignupWatchStore(t),
+			nil,   // activeListStore
+			nil,   // departmentStore
+			false, // departmentsEnabled
+			nil,   // broadcastStore
+			false, // broadcastEnabled
+			nil,   // registrationStore
+			charmap.Windows1251,
 			&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 			newUnlimitedLoginLimiter(),
+			true,
 			slog.Default(),
 		)
 

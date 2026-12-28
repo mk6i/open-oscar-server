@@ -95,6 +95,94 @@ type ChatSessionRetriever interface {
 	AllSessions(cookie string) []*state.Session
 }
 
+// ICQRegistrationManager defines methods for managing the requests for an account
+// from ICQ Groupware clients.
+type ICQRegistrationManager interface {
+	// DeleteUser removes an account.
+	DeleteUser(ctx context.Context, screenName state.IdentScreenName) error
+
+	// ICQDepartments returns the current list of departments.
+	ICQDepartments(ctx context.Context) (state.ICQDepartmentList, error)
+
+	// DeleteICQRegistrationRequest removes a request. It returns
+	// state.ErrNoICQRegistrationRequest when there is no such request.
+	DeleteICQRegistrationRequest(ctx context.Context, id int64) error
+
+	// ICQRegistrationRequests returns the requests in the order of their arrival.
+	ICQRegistrationRequests(ctx context.Context) ([]state.ICQRegistrationRequest, error)
+
+	// SetICQInfo sets the whole ICQ profile of a user.
+	SetICQInfo(ctx context.Context, name state.IdentScreenName, info state.ICQInfo) error
+}
+
+// ICQBroadcastManager defines methods for managing the broadcasts to ICQ Groupware
+// clients.
+type ICQBroadcastManager interface {
+	// DeleteICQBroadcast removes a broadcast. It returns state.ErrNoICQBroadcast
+	// when there is no such broadcast.
+	DeleteICQBroadcast(ctx context.Context, id int64) error
+
+	// ICQBroadcasts returns all broadcasts in the order of their times.
+	ICQBroadcasts(ctx context.Context) ([]state.ICQBroadcast, error)
+
+	// SaveICQBroadcast stores a broadcast and returns it with its ID and time. It
+	// returns state.ErrICQBroadcast for a broadcast that is not valid.
+	SaveICQBroadcast(ctx context.Context, broadcast state.ICQBroadcast) (state.ICQBroadcast, error)
+}
+
+// ICQDepartmentManager defines methods for managing the departments that ICQ
+// Groupware clients offer.
+type ICQDepartmentManager interface {
+	// ICQDepartments returns the departments in the order of their codes.
+	ICQDepartments(ctx context.Context) (state.ICQDepartmentList, error)
+
+	// SetICQDepartments replaces the list. It returns state.ErrICQDepartments for
+	// a list that is not valid.
+	SetICQDepartments(ctx context.Context, departments []state.ICQDepartment) error
+}
+
+// ICQActiveListManager defines methods for managing ActiveLists, the moderated
+// lists of legacy ICQ clients.
+type ICQActiveListManager interface {
+	// DeleteICQActiveList removes a list. It returns state.ErrNoICQActiveList
+	// when there is no such list.
+	DeleteICQActiveList(ctx context.Context, uin uint32) error
+
+	// ICQActiveLists returns all lists in the order of their numbers.
+	ICQActiveLists(ctx context.Context) ([]state.ICQActiveList, error)
+
+	// IsICQActiveListNumber reports whether a number belongs to a list, also to
+	// one that was removed.
+	IsICQActiveListNumber(ctx context.Context, uin uint32) (bool, error)
+}
+
+// ICQUsageReportManager defines methods for reading the usage reports of legacy
+// ICQ clients.
+type ICQUsageReportManager interface {
+	// DeleteICQUsageReports deletes all stored reports.
+	DeleteICQUsageReports(ctx context.Context) error
+
+	// ICQUsageReports returns the stored reports in the order of their arrival.
+	ICQUsageReports(ctx context.Context) ([]state.ICQUsageReport, error)
+}
+
+// ICQCatalogManager defines methods for managing the lists that legacy ICQ
+// clients load from the server.
+type ICQCatalogManager interface {
+	// AddICQCatalogEntry validates and stores an entry and returns it with its ID.
+	AddICQCatalogEntry(ctx context.Context, catalog state.ICQCatalog, entry state.ICQCatalogEntry) (state.ICQCatalogEntry, error)
+
+	// AddOriginalICQCatalog stores the entries that the first ICQ servers had, except
+	// those that the catalog already has, and returns the new ones.
+	AddOriginalICQCatalog(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error)
+
+	// DeleteICQCatalogEntry marks an entry as deleted.
+	DeleteICQCatalogEntry(ctx context.Context, catalog state.ICQCatalog, id uint16) error
+
+	// ICQCatalogEntries returns all entries of a catalog with the deleted ones.
+	ICQCatalogEntries(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error)
+}
+
 // DirectoryManager defines methods for managing interest categories and keywords
 // used in user profiles and directory listings.
 type DirectoryManager interface {
@@ -199,6 +287,9 @@ type UserManager interface {
 
 // ICQProfileManager defines methods for getting and setting ICQ user profile data.
 type ICQProfileManager interface {
+	// ICQDepartments returns the departments in the order of their codes.
+	ICQDepartments(ctx context.Context) (state.ICQDepartmentList, error)
+
 	// User returns all attributes for a user.
 	User(ctx context.Context, screenName state.IdentScreenName) (*state.User, error)
 
@@ -359,6 +450,33 @@ type directoryCategoryCreate struct {
 	Name string `json:"name"`
 }
 
+// icqCatalogEntry is an entry of a list for legacy ICQ clients with its ID.
+type icqCatalogEntry struct {
+	ID uint16 `json:"id"`
+	state.ICQCatalogEntry
+}
+
+// icqUsageDay sums up the usage reports of legacy ICQ clients of one day (UTC).
+type icqUsageDay struct {
+	Day              string                          `json:"day"`
+	Users            int                             `json:"users"`
+	Builds           map[string]int                  `json:"builds"` // users by build number of the client
+	Occupations      map[string]int                  `json:"occupations"`
+	UsedAt           map[string]int                  `json:"used_at"`
+	Events           map[string]state.ICQUsageCounts `json:"events"`
+	ChatWindows      int                             `json:"chat_windows"`
+	ChatSeconds      int                             `json:"chat_seconds"`
+	WindowSeconds    int                             `json:"window_seconds"`
+	ConnectedSeconds int                             `json:"connected_seconds"`
+}
+
+// icqUsageReport is a usage report of one user.
+type icqUsageReport struct {
+	Received    time.Time  `json:"received"`
+	PeriodStart *time.Time `json:"period_start,omitempty"`
+	state.ICQUsageReport
+}
+
 type directoryKeywordCreate struct {
 	CategoryID uint8  `json:"category_id"`
 	Name       string `json:"name"`
@@ -390,6 +508,24 @@ type icqProfileHandle struct {
 	Interests    icqInterestsHandle    `json:"interests"`
 	Affiliations icqAffiliationsHandle `json:"affiliations"`
 	Permissions  icqPermissionsHandle  `json:"permissions"`
+	// Charset is the code page of the legacy client. An update without it keeps
+	// the stored one.
+	Charset *string `json:"charset,omitempty"`
+	// MustChangePassword makes ICQ Groupware ask the user for a new password at the
+	// next login. An update without it keeps the stored value.
+	MustChangePassword *bool `json:"must_change_password,omitempty"`
+	// CanBroadcast lets the user send broadcasts with ICQ Groupware. An update
+	// without it keeps the stored value.
+	CanBroadcast *bool `json:"can_broadcast,omitempty"`
+}
+
+// icqRegistrationRequest is a request for an account from an ICQ Groupware client.
+type icqRegistrationRequest struct {
+	ID       int64            `json:"id"`
+	Received time.Time        `json:"received"`
+	Address  string           `json:"address"`
+	Reason   string           `json:"reason"`
+	Profile  icqProfileHandle `json:"profile"`
 }
 
 type icqBasicInfoHandle struct {
@@ -397,18 +533,22 @@ type icqBasicInfoHandle struct {
 	FirstName    string `json:"first_name"`
 	LastName     string `json:"last_name"`
 	EmailAddress string `json:"email"`
-	City         string `json:"city"`
-	State        string `json:"state"`
-	Phone        string `json:"phone"`
-	Fax          string `json:"fax"`
-	Address      string `json:"address"`
-	CellPhone    string `json:"cell_phone"`
-	ZIPCode      string `json:"zip"`
-	CountryCode  uint16 `json:"country_code"`
-	GMTOffset    uint8  `json:"gmt_offset"`
-	PublishEmail bool   `json:"publish_email"`
-	OriginCity   string `json:"origin_city"`
-	OriginState  string `json:"origin_state"`
+	// SecondEmail and OldEmail are other addresses of the user. An update without
+	// them keeps the stored ones.
+	SecondEmail  *string `json:"second_email,omitempty"`
+	OldEmail     *string `json:"old_email,omitempty"`
+	City         string  `json:"city"`
+	State        string  `json:"state"`
+	Phone        string  `json:"phone"`
+	Fax          string  `json:"fax"`
+	Address      string  `json:"address"`
+	CellPhone    string  `json:"cell_phone"`
+	ZIPCode      string  `json:"zip"`
+	CountryCode  uint16  `json:"country_code"`
+	GMTOffset    uint8   `json:"gmt_offset"`
+	PublishEmail bool    `json:"publish_email"`
+	OriginCity   string  `json:"origin_city"`
+	OriginState  string  `json:"origin_state"`
 	// OriginCountryCode is the ICQ country code for the user's original home.
 	OriginCountryCode uint16 `json:"origin_country_code"`
 }
@@ -425,18 +565,23 @@ type icqMoreInfoHandle struct {
 }
 
 type icqWorkInfoHandle struct {
-	Company        string `json:"company"`
-	Department     string `json:"department"`
-	Position       string `json:"position"`
-	OccupationCode uint16 `json:"occupation_code"`
-	Address        string `json:"address"`
-	City           string `json:"city"`
-	State          string `json:"state"`
-	ZIPCode        string `json:"zip"`
-	CountryCode    uint16 `json:"country_code"`
-	Phone          string `json:"phone"`
-	Fax            string `json:"fax"`
-	WebPage        string `json:"web_page"`
+	Company    string `json:"company"`
+	Department string `json:"department"`
+	// DepartmentCode is a code of the list of departments, or 0. A code sets
+	// Department to the name in the list. An update without DepartmentCode or
+	// Pager keeps the stored one.
+	DepartmentCode *uint32 `json:"department_code,omitempty"`
+	Pager          *string `json:"pager,omitempty"`
+	Position       string  `json:"position"`
+	OccupationCode uint16  `json:"occupation_code"`
+	Address        string  `json:"address"`
+	City           string  `json:"city"`
+	State          string  `json:"state"`
+	ZIPCode        string  `json:"zip"`
+	CountryCode    uint16  `json:"country_code"`
+	Phone          string  `json:"phone"`
+	Fax            string  `json:"fax"`
+	WebPage        string  `json:"web_page"`
 }
 
 type icqInterestsHandle struct {

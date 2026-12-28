@@ -1,0 +1,356 @@
+{
+  "programs": [
+    {
+      "program": {
+        "name": "Microsoft NetMeeting",
+        "kind": 1,
+        "extension": "cnf",
+        "home_page": "http://www.example.com/",
+        "command": "[ConferenceShortcut]\nConfName=%h\nAddress=%i\nCallFlags=65537\nTransport=1\n",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "VocalTec IPhone",
+        "kind": 1,
+        "extension": "ipu",
+        "home_page": "http://www.example.com/",
+        "command": "[Internet Phone User]\nName=%h\nAlias=yairgo\nComment=\nPhone=\nEMail=%e\nVCAddress=\nHOSAddress=\nHostName=%i\nFixedIP=1\n",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "VDOPhone",
+        "kind": 1,
+        "extension": "vdp",
+        "home_page": "http://www.example.com/",
+        "command": "callto://%i\n",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "Netscape CoolTalk",
+        "kind": 2,
+        "executable": "%s\\Netscape\\Navigator\\CoolTalk\\CoolTalk.EXE",
+        "home_page": "http://www.example.com/",
+        "command": "%i",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "Intel IPhone",
+        "kind": 1,
+        "extension": "iii",
+        "home_page": "http://www.example.com/",
+        "command": "[RES]\nHRESULT=0\nnapps=1\nipaddress=%i\nportnum=0\nappid=x-iphone\nappmime=application/x-iphone\nuserid=%h\nversion=01\nflags=1\nfile=\nQUERYURL=\n",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "Cu-Seeme",
+        "kind": 2,
+        "executable": "C:\\CUSEEME\\CUSEEM32.EXE",
+        "home_page": "http://www.example.com/",
+        "command": "%i",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "WebPhone",
+        "kind": 1,
+        "extension": "wpc",
+        "home_page": "http://www.example.com/",
+        "command": "%i\n",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "VidCall",
+        "kind": 2,
+        "executable": "C:\\VidCall\\Corp.EXE",
+        "home_page": "http://www.example.com/",
+        "command": "%i",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "Connectix VideoPhone",
+        "kind": 1,
+        "extension": "cvp",
+        "home_page": "http://www.example.com/",
+        "command": "/p:tcp /ac:%i",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "IRIS Phone",
+        "kind": 1,
+        "extension": "iru",
+        "home_page": "http://www.example.com/",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "CineVideo",
+        "kind": 3,
+        "extension": "cvd",
+        "executable": "C:\\CINVDIR\\CINTCP.EXE",
+        "home_page": "http://www.example.com/",
+        "command": "user\n%i\n",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "Speak Freely",
+        "kind": 3,
+        "extension": "sfx",
+        "executable": "C:\\SPEAKFRE.EXE",
+        "home_page": "http://www.example.com/",
+        "command": "[Host]\nName=%h\nNetwork_address=%i\nPortNumber=2074\n[Debug]\nDebugging=0\nLoopback=0\n[Multicast]\nScope=1\n[Encryption]\nSave_keys=0\nPGP_user_names=\n",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "H.323 Compliant",
+        "kind": 1,
+        "extension": "323",
+        "home_page": "http://www.example.com/",
+        "command": "[RES]\nnapps=1\nipaddress=%i\nportnum=0\nappid=x-iphone\nappmime=application/x-iphone\nuserid=%e\nusername=%h\nflags=1\nfile=tmp.323\nQUERYURL=\n",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "AudioVideo",
+        "kind": 1,
+        "extension": "smz",
+        "home_page": "http://www.example.com/",
+        "command": "ip=%i\nemail=%e\nname=%h\n",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "Quake",
+        "kind": 4,
+        "executable": "c:\\quake_sw\\Q95.bat",
+        "home_page": "http://www.example.com/",
+        "command": "-mpath +connect %i",
+        "server_executable": "c:\\quake_sw\\Q95.bat",
+        "server_command": "-mpath -listen",
+        "servers": [
+          "server1.example.com"
+        ],
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "Canasta",
+        "kind": 2,
+        "executable": "%s\\Canasta\\Canasta.exe",
+        "home_page": "http://www.example.com/",
+        "command": "/ip:%i",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "Microsoft VChat",
+        "kind": 6,
+        "extension": "vce",
+        "home_page": "http://www.example.com/",
+        "command": "1.1\\n-u %i -w %1 -a %2.png",
+        "servers": [
+          "server1.example.com"
+        ],
+        "params": [
+          {
+            "name": "World",
+            "changeable": false,
+            "values": [
+              "#Compass",
+              "#BugWorld",
+              "#Fishbowl",
+              "#Lodge",
+              "#Lunar",
+              "#Lodge",
+              "#Practice",
+              "#RedDen",
+              "#TableTop"
+            ]
+          },
+          {
+            "name": "Avatar",
+            "changeable": true,
+            "values": [
+              "Amani",
+              "Anderson",
+              "Brb",
+              "Cat",
+              "Crab",
+              "Dancer",
+              "Dred",
+              "Duggan",
+              "Joey",
+              "Lulu",
+              "Manny",
+              "Monty",
+              "Peppie",
+              "Rosa",
+              "sky",
+              "Taro",
+              "Unclmort",
+              "Violet",
+              "Yuko"
+            ]
+          }
+        ],
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "Microsoft Chat",
+        "kind": 6,
+        "extension": "ccr",
+        "home_page": "http://www.example.com/",
+        "command": "#CHATLOCATOR\nIRCSERVER: %i\nIRCCHANNEL: %1 \nCXPROMPT: 0\n",
+        "servers": [
+          "server1.example.com",
+          "server2.example.com",
+          "server3.example.com",
+          "server4.example.com"
+        ],
+        "params": [
+          {
+            "name": "Room",
+            "changeable": false,
+            "values": [
+              "#ICQ",
+              "#Comic_Chat",
+              "#Newbies",
+              "#Pet_Chat",
+              "#Sports_Chat",
+              "#Internet_Chat",
+              "#Politics_Chat",
+              "#Singles_Chat",
+              "#Politics_Chat",
+              "#Family_Chat"
+            ]
+          }
+        ],
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "Rikken on the Rockx",
+        "kind": 4,
+        "executable": "C:\\Rikken\\Rikken.exe",
+        "home_page": "http://www.example.com/",
+        "command": "/CLIENT %i",
+        "server_executable": "C:\\Rikken\\Rikken.exe",
+        "server_command": "/SERVER",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "Netscape Conference",
+        "kind": 1,
+        "extension": "nsc",
+        "home_page": "http://www.example.com/",
+        "command": "[Call]\nDirect=%i\nEmailAddr=%e\nName=%f\n",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "VoxPhone / TeleVox",
+        "kind": 1,
+        "extension": "tvx",
+        "home_page": "http://www.example.com/",
+        "command": "[User]\nIP = %i\nEmail = %e\nFirstName = %f\nLastName = %l\n",
+        "preinstalled": true
+      }
+    },
+    {
+      "program": {
+        "name": "VoxChat",
+        "kind": 8,
+        "executable": "%s\\VoxChat\\VoxChat.exe",
+        "home_page": "http://www.example.com/",
+        "command": "GROUPNAME=%1 SERVERNAME=%i PORT=15000",
+        "servers": [
+          "server1.example.com",
+          "server2.example.com"
+        ],
+        "params": [
+          {
+            "name": "Room",
+            "changeable": false,
+            "values": [
+              "#ICQ"
+            ]
+          }
+        ],
+        "preinstalled": true
+      }
+    }
+  ],
+  "chat-groups": [
+    {
+      "group": 1,
+      "name": "General Chat",
+      "preinstalled": true
+    },
+    {
+      "group": 2,
+      "name": "Romance",
+      "preinstalled": true
+    },
+    {
+      "group": 3,
+      "name": "Games",
+      "preinstalled": true
+    },
+    {
+      "group": 4,
+      "name": "Students",
+      "preinstalled": true
+    },
+    {
+      "group": 6,
+      "name": "20 Something",
+      "preinstalled": true
+    },
+    {
+      "group": 7,
+      "name": "30 Something",
+      "preinstalled": true
+    },
+    {
+      "group": 8,
+      "name": "40 Something",
+      "preinstalled": true
+    },
+    {
+      "group": 9,
+      "name": "50 Plus",
+      "preinstalled": true
+    }
+  ]
+}

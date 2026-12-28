@@ -8,7 +8,6 @@ import (
 	"context"
 
 	"github.com/mk6i/open-oscar-server/state"
-	"github.com/mk6i/open-oscar-server/wire"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -46,69 +45,6 @@ type mockDepartureNotifier_Expecter struct {
 
 func (_m *mockDepartureNotifier) EXPECT() *mockDepartureNotifier_Expecter {
 	return &mockDepartureNotifier_Expecter{mock: &_m.Mock}
-}
-
-// BroadcastBuddyArrived provides a mock function for the type mockDepartureNotifier
-func (_mock *mockDepartureNotifier) BroadcastBuddyArrived(ctx context.Context, screenName state.IdentScreenName, userInfo wire.TLVUserInfo) error {
-	ret := _mock.Called(ctx, screenName, userInfo)
-
-	if len(ret) == 0 {
-		panic("no return value specified for BroadcastBuddyArrived")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName, wire.TLVUserInfo) error); ok {
-		r0 = returnFunc(ctx, screenName, userInfo)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// mockDepartureNotifier_BroadcastBuddyArrived_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BroadcastBuddyArrived'
-type mockDepartureNotifier_BroadcastBuddyArrived_Call struct {
-	*mock.Call
-}
-
-// BroadcastBuddyArrived is a helper method to define mock.On call
-//   - ctx context.Context
-//   - screenName state.IdentScreenName
-//   - userInfo wire.TLVUserInfo
-func (_e *mockDepartureNotifier_Expecter) BroadcastBuddyArrived(ctx any, screenName any, userInfo any) *mockDepartureNotifier_BroadcastBuddyArrived_Call {
-	return &mockDepartureNotifier_BroadcastBuddyArrived_Call{Call: _e.mock.On("BroadcastBuddyArrived", ctx, screenName, userInfo)}
-}
-
-func (_c *mockDepartureNotifier_BroadcastBuddyArrived_Call) Run(run func(ctx context.Context, screenName state.IdentScreenName, userInfo wire.TLVUserInfo)) *mockDepartureNotifier_BroadcastBuddyArrived_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 state.IdentScreenName
-		if args[1] != nil {
-			arg1 = args[1].(state.IdentScreenName)
-		}
-		var arg2 wire.TLVUserInfo
-		if args[2] != nil {
-			arg2 = args[2].(wire.TLVUserInfo)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *mockDepartureNotifier_BroadcastBuddyArrived_Call) Return(err error) *mockDepartureNotifier_BroadcastBuddyArrived_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *mockDepartureNotifier_BroadcastBuddyArrived_Call) RunAndReturn(run func(ctx context.Context, screenName state.IdentScreenName, userInfo wire.TLVUserInfo) error) *mockDepartureNotifier_BroadcastBuddyArrived_Call {
-	_c.Call.Return(run)
-	return _c
 }
 
 // BroadcastBuddyDeparted provides a mock function for the type mockDepartureNotifier
@@ -164,6 +100,69 @@ func (_c *mockDepartureNotifier_BroadcastBuddyDeparted_Call) Return(err error) *
 }
 
 func (_c *mockDepartureNotifier_BroadcastBuddyDeparted_Call) RunAndReturn(run func(ctx context.Context, screenName state.IdentScreenName) error) *mockDepartureNotifier_BroadcastBuddyDeparted_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// BroadcastPresence provides a mock function for the type mockDepartureNotifier
+func (_mock *mockDepartureNotifier) BroadcastPresence(ctx context.Context, you *state.Session, viewers []state.IdentScreenName) error {
+	ret := _mock.Called(ctx, you, viewers)
+
+	if len(ret) == 0 {
+		panic("no return value specified for BroadcastPresence")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *state.Session, []state.IdentScreenName) error); ok {
+		r0 = returnFunc(ctx, you, viewers)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockDepartureNotifier_BroadcastPresence_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BroadcastPresence'
+type mockDepartureNotifier_BroadcastPresence_Call struct {
+	*mock.Call
+}
+
+// BroadcastPresence is a helper method to define mock.On call
+//   - ctx context.Context
+//   - you *state.Session
+//   - viewers []state.IdentScreenName
+func (_e *mockDepartureNotifier_Expecter) BroadcastPresence(ctx any, you any, viewers any) *mockDepartureNotifier_BroadcastPresence_Call {
+	return &mockDepartureNotifier_BroadcastPresence_Call{Call: _e.mock.On("BroadcastPresence", ctx, you, viewers)}
+}
+
+func (_c *mockDepartureNotifier_BroadcastPresence_Call) Run(run func(ctx context.Context, you *state.Session, viewers []state.IdentScreenName)) *mockDepartureNotifier_BroadcastPresence_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 *state.Session
+		if args[1] != nil {
+			arg1 = args[1].(*state.Session)
+		}
+		var arg2 []state.IdentScreenName
+		if args[2] != nil {
+			arg2 = args[2].([]state.IdentScreenName)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockDepartureNotifier_BroadcastPresence_Call) Return(err error) *mockDepartureNotifier_BroadcastPresence_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockDepartureNotifier_BroadcastPresence_Call) RunAndReturn(run func(ctx context.Context, you *state.Session, viewers []state.IdentScreenName) error) *mockDepartureNotifier_BroadcastPresence_Call {
 	_c.Call.Return(run)
 	return _c
 }

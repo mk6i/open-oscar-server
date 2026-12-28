@@ -23,7 +23,7 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
-func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
+func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, icqCatalogManager ICQCatalogManager, icqUsageReportManager ICQUsageReportManager, icqActiveListManager ICQActiveListManager, icqDepartmentManager ICQDepartmentManager, icqBroadcastManager ICQBroadcastManager, icqRegistrationManager ICQRegistrationManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
 	mux := http.NewServeMux()
 
 	// Handlers for '/user' route
@@ -34,7 +34,7 @@ func NewManagementAPI(bld config.Build, listener string, userManager UserManager
 		getUserHandler(w, r, userManager, logger)
 	})
 	mux.HandleFunc("POST /user", func(w http.ResponseWriter, r *http.Request) {
-		postUserHandler(w, r, createAccount, logger)
+		postUserHandler(w, r, createAccount, icqActiveListManager, logger)
 	})
 
 	// Handlers for '/user/password' route
@@ -143,6 +143,77 @@ func NewManagementAPI(bld config.Build, listener string, userManager UserManager
 	// Handlers for '/directory/aim' route
 	mux.HandleFunc("GET /directory/aim", func(w http.ResponseWriter, r *http.Request) {
 		getDirectoryAIMHandler(w, r, directoryManager, logger)
+	})
+
+	// Handlers for '/icq/catalog/{catalog}' route
+	mux.HandleFunc("GET /icq/catalog/{catalog}", func(w http.ResponseWriter, r *http.Request) {
+		getICQCatalogHandler(w, r, icqCatalogManager, logger)
+	})
+	mux.HandleFunc("POST /icq/catalog/{catalog}", func(w http.ResponseWriter, r *http.Request) {
+		postICQCatalogHandler(w, r, icqCatalogManager, logger)
+	})
+
+	// Handlers for '/icq/catalog/{catalog}/original' route
+	mux.HandleFunc("POST /icq/catalog/{catalog}/original", func(w http.ResponseWriter, r *http.Request) {
+		postOriginalICQCatalogHandler(w, r, icqCatalogManager, logger)
+	})
+
+	// Handlers for '/icq/catalog/{catalog}/{id}' route
+	mux.HandleFunc("DELETE /icq/catalog/{catalog}/{id}", func(w http.ResponseWriter, r *http.Request) {
+		deleteICQCatalogHandler(w, r, icqCatalogManager, logger)
+	})
+
+	// Handlers for '/icq/activelist' route
+	mux.HandleFunc("GET /icq/activelist", func(w http.ResponseWriter, r *http.Request) {
+		getICQActiveListsHandler(w, r, icqActiveListManager, logger)
+	})
+
+	// Handlers for '/icq/activelist/{uin}' route
+	mux.HandleFunc("DELETE /icq/activelist/{uin}", func(w http.ResponseWriter, r *http.Request) {
+		deleteICQActiveListHandler(w, r, icqActiveListManager, logger)
+	})
+
+	// Handlers for '/icq/registration' route
+	mux.HandleFunc("GET /icq/registration", func(w http.ResponseWriter, r *http.Request) {
+		getICQRegistrationsHandler(w, r, icqRegistrationManager, logger)
+	})
+	mux.HandleFunc("POST /icq/registration/{id}/accept", func(w http.ResponseWriter, r *http.Request) {
+		acceptICQRegistrationHandler(w, r, icqRegistrationManager, icqActiveListManager, createAccount, logger)
+	})
+	mux.HandleFunc("DELETE /icq/registration/{id}", func(w http.ResponseWriter, r *http.Request) {
+		deleteICQRegistrationHandler(w, r, icqRegistrationManager, logger)
+	})
+
+	// Handlers for '/icq/broadcast' route
+	mux.HandleFunc("GET /icq/broadcast", func(w http.ResponseWriter, r *http.Request) {
+		getICQBroadcastsHandler(w, r, icqBroadcastManager, logger)
+	})
+	mux.HandleFunc("POST /icq/broadcast", func(w http.ResponseWriter, r *http.Request) {
+		postICQBroadcastHandler(w, r, icqBroadcastManager, logger)
+	})
+	mux.HandleFunc("DELETE /icq/broadcast/{id}", func(w http.ResponseWriter, r *http.Request) {
+		deleteICQBroadcastHandler(w, r, icqBroadcastManager, logger)
+	})
+
+	// Handlers for '/icq/department' route
+	mux.HandleFunc("GET /icq/department", func(w http.ResponseWriter, r *http.Request) {
+		getICQDepartmentsHandler(w, r, icqDepartmentManager, logger)
+	})
+	mux.HandleFunc("PUT /icq/department", func(w http.ResponseWriter, r *http.Request) {
+		putICQDepartmentsHandler(w, r, icqDepartmentManager, logger)
+	})
+
+	// Handlers for '/icq/usage' route
+	mux.HandleFunc("GET /icq/usage", func(w http.ResponseWriter, r *http.Request) {
+		getICQUsageHandler(w, r, icqUsageReportManager, logger)
+	})
+	mux.HandleFunc("DELETE /icq/usage", func(w http.ResponseWriter, r *http.Request) {
+		deleteICQUsageHandler(w, r, icqUsageReportManager, logger)
+	})
+
+	// Handlers for '/icq/usage/{uin}' route
+	mux.HandleFunc("GET /icq/usage/{uin}", func(w http.ResponseWriter, r *http.Request) {
+		getICQUserUsageHandler(w, r, icqUsageReportManager, logger)
 	})
 
 	// Handlers for '/bart' route
@@ -410,37 +481,60 @@ func getUserHandler(w http.ResponseWriter, r *http.Request, userManager UserMana
 }
 
 // postUserHandler handles the POST /user endpoint.
-func postUserHandler(w http.ResponseWriter, r *http.Request, createAccount state.CreateAccountFunc, logger *slog.Logger) {
+func postUserHandler(w http.ResponseWriter, r *http.Request, createAccount state.CreateAccountFunc, activeListManager ICQActiveListManager, logger *slog.Logger) {
 	input, err := userFromBody(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	sn := state.DisplayScreenName(input.ScreenName)
-
-	err = createAccount(r.Context(), sn, input.Password)
-	switch {
-	case errors.Is(err, state.ErrDupUser):
-		http.Error(w, "user already exists", http.StatusConflict)
-		return
-	case errors.Is(err, state.ErrAIMHandleInvalidFormat), errors.Is(err, state.ErrAIMHandleLength):
-		http.Error(w, fmt.Sprintf("invalid screen name: %s", err), http.StatusBadRequest)
-		return
-	case errors.Is(err, state.ErrICQUINInvalidFormat):
-		http.Error(w, fmt.Sprintf("invalid uin: %s", err), http.StatusBadRequest)
-		return
-	case errors.Is(err, state.ErrPasswordInvalid):
-		http.Error(w, fmt.Sprintf("invalid password: %s", err), http.StatusBadRequest)
-		return
-	case err != nil:
-		logger.Error("error inserting user POST /user", "err", err.Error())
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+	if !createUser(w, r, state.DisplayScreenName(input.ScreenName), input.Password, createAccount, activeListManager, logger) {
 		return
 	}
 
 	w.WriteHeader(http.StatusCreated)
 	_, _ = fmt.Fprintln(w, "User account created successfully.")
+}
+
+// createUser creates an account. If that fails, it writes the response and returns
+// false.
+func createUser(
+	w http.ResponseWriter, r *http.Request, sn state.DisplayScreenName, password string,
+	createAccount state.CreateAccountFunc, activeListManager ICQActiveListManager, logger *slog.Logger,
+) bool {
+	if uin := sn.IdentScreenName().UIN(); uin != 0 {
+		used, err := activeListManager.IsICQActiveListNumber(r.Context(), uin)
+		if err != nil {
+			logger.Error("error looking up ActiveList when creating a user", "err", err.Error())
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return false
+		}
+		if used {
+			http.Error(w, "uin belongs to an ActiveList", http.StatusConflict)
+			return false
+		}
+	}
+
+	err := createAccount(r.Context(), sn, password)
+	switch {
+	case errors.Is(err, state.ErrDupUser):
+		http.Error(w, "user already exists", http.StatusConflict)
+		return false
+	case errors.Is(err, state.ErrAIMHandleInvalidFormat), errors.Is(err, state.ErrAIMHandleLength):
+		http.Error(w, fmt.Sprintf("invalid screen name: %s", err), http.StatusBadRequest)
+		return false
+	case errors.Is(err, state.ErrICQUINInvalidFormat):
+		http.Error(w, fmt.Sprintf("invalid uin: %s", err), http.StatusBadRequest)
+		return false
+	case errors.Is(err, state.ErrPasswordInvalid):
+		http.Error(w, fmt.Sprintf("invalid password: %s", err), http.StatusBadRequest)
+		return false
+	case err != nil:
+		logger.Error("error inserting user", "err", err.Error())
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return false
+	}
+	return true
 }
 
 func userFromBody(r *http.Request) (userWithPassword, error) {
@@ -1069,6 +1163,495 @@ func postDirectoryCategoryHandler(w http.ResponseWriter, r *http.Request, manage
 	}
 }
 
+// getICQUsageHandler handles the GET /icq/usage endpoint.
+func getICQUsageHandler(w http.ResponseWriter, r *http.Request, manager ICQUsageReportManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	reports, err := manager.ICQUsageReports(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/usage", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if err := json.NewEncoder(w).Encode(icqUsageByDay(reports)); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// icqUsageByDay sums up reports, which are in the order of their arrival, by day.
+func icqUsageByDay(reports []state.ICQUsageReport) []*icqUsageDay {
+	days := []*icqUsageDay{}
+	var day *icqUsageDay
+	latest := map[*icqUsageDay]map[uint32]state.ICQUsageReport{} // last report of each user
+	for _, report := range reports {
+		if date := report.Received.UTC().Format(time.DateOnly); day == nil || day.Day != date {
+			day = &icqUsageDay{
+				Day: date, Builds: map[string]int{}, Occupations: map[string]int{}, UsedAt: map[string]int{},
+				Events: map[string]state.ICQUsageCounts{},
+			}
+			latest[day] = map[uint32]state.ICQUsageReport{}
+			days = append(days, day)
+		}
+		latest[day][report.UIN] = report
+		for event, counts := range report.Events {
+			sum := day.Events[event]
+			sum.Opened += counts.Opened
+			sum.Sent += counts.Sent
+			sum.Received += counts.Received
+			sum.Seconds += counts.Seconds
+			day.Events[event] = sum
+		}
+		day.ChatWindows += report.ChatWindows
+		day.ChatSeconds += report.ChatSeconds
+		day.WindowSeconds += report.WindowSeconds
+		day.ConnectedSeconds += report.ConnectedSeconds
+	}
+
+	for day, users := range latest {
+		day.Users = len(users)
+		for _, report := range users {
+			day.Builds[strconv.Itoa(int(report.Build))]++
+			if report.Occupation != "" {
+				day.Occupations[report.Occupation]++
+			}
+			if report.UsedAt != "" {
+				day.UsedAt[report.UsedAt]++
+			}
+		}
+	}
+	return days
+}
+
+// getICQUserUsageHandler handles the GET /icq/usage/{uin} endpoint.
+func getICQUserUsageHandler(w http.ResponseWriter, r *http.Request, manager ICQUsageReportManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	uin, err := strconv.ParseUint(r.PathValue("uin"), 10, 32)
+	if err != nil {
+		errorMsg(w, "invalid UIN", http.StatusBadRequest)
+		return
+	}
+	reports, err := manager.ICQUsageReports(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/usage/{uin}", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	out := []icqUsageReport{}
+	for _, report := range reports {
+		if report.UIN != uint32(uin) {
+			continue
+		}
+		item := icqUsageReport{Received: report.Received, ICQUsageReport: report}
+		if report.PeriodStart.Unix() != 0 {
+			item.PeriodStart = &report.PeriodStart
+		}
+		out = append(out, item)
+	}
+	if err := json.NewEncoder(w).Encode(out); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// deleteICQUsageHandler handles the DELETE /icq/usage endpoint.
+func deleteICQUsageHandler(w http.ResponseWriter, r *http.Request, manager ICQUsageReportManager, logger *slog.Logger) {
+	if err := manager.DeleteICQUsageReports(r.Context()); err != nil {
+		logger.Error("error in DELETE /icq/usage", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// getICQRegistrationsHandler handles the GET /icq/registration endpoint.
+func getICQRegistrationsHandler(w http.ResponseWriter, r *http.Request, manager ICQRegistrationManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	requests, err := manager.ICQRegistrationRequests(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/registration", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	out := []icqRegistrationRequest{}
+	for _, request := range requests {
+		out = append(out, icqRegistrationRequest{ID: request.ID, Received: request.Received, Address: request.Address,
+			Reason: request.Reason, Profile: icqProfile(0, request.Profile)})
+	}
+	if err := json.NewEncoder(w).Encode(out); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// acceptICQRegistrationHandler handles the POST /icq/registration/{id}/accept
+// endpoint. It creates an account with the profile of the request and removes the
+// request. The user has to change the password at the first login.
+func acceptICQRegistrationHandler(
+	w http.ResponseWriter, r *http.Request, manager ICQRegistrationManager, activeListManager ICQActiveListManager,
+	createAccount state.CreateAccountFunc, logger *slog.Logger,
+) {
+	var input struct {
+		UIN      uint32 `json:"uin"`
+		Password string `json:"password"`
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		errorMsg(w, "invalid ID", http.StatusBadRequest)
+		return
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.UIN == 0 || input.Password == "" {
+		errorMsg(w, "uin and password are required", http.StatusBadRequest)
+		return
+	}
+	internalError := func(err error) {
+		logger.Error("error in POST /icq/registration/{id}/accept", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+	}
+	requests, err := manager.ICQRegistrationRequests(r.Context())
+	if err != nil {
+		internalError(err)
+		return
+	}
+	i := slices.IndexFunc(requests, func(request state.ICQRegistrationRequest) bool { return request.ID == id })
+	if i < 0 {
+		errorMsg(w, "request not found", http.StatusNotFound)
+		return
+	}
+
+	departments, err := manager.ICQDepartments(r.Context())
+	if err != nil {
+		internalError(err)
+		return
+	}
+	profile := requests[i].Profile
+	profile.MustChangePassword = true
+	department, ok := departments.Name(profile.Work.DepartmentCode)
+	profile.Work.Department = department
+	if !ok {
+		profile.Work.DepartmentCode = 0
+	}
+
+	name := state.DisplayScreenName(strconv.FormatUint(uint64(input.UIN), 10))
+	if !createUser(w, r, name, input.Password, createAccount, activeListManager, logger) {
+		return
+	}
+	if err := manager.SetICQInfo(r.Context(), name.IdentScreenName(), profile); err != nil {
+		internalError(errors.Join(err, manager.DeleteUser(r.Context(), name.IdentScreenName())))
+		return
+	}
+	if err := manager.DeleteICQRegistrationRequest(r.Context(), id); err != nil {
+		internalError(err)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+}
+
+// deleteICQRegistrationHandler handles the DELETE /icq/registration/{id} endpoint.
+func deleteICQRegistrationHandler(w http.ResponseWriter, r *http.Request, manager ICQRegistrationManager, logger *slog.Logger) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		errorMsg(w, "invalid ID", http.StatusBadRequest)
+		return
+	}
+	err = manager.DeleteICQRegistrationRequest(r.Context(), id)
+	if errors.Is(err, state.ErrNoICQRegistrationRequest) {
+		errorMsg(w, "request not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		logger.Error("error in DELETE /icq/registration/{id}", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// getICQBroadcastsHandler handles the GET /icq/broadcast endpoint.
+func getICQBroadcastsHandler(w http.ResponseWriter, r *http.Request, manager ICQBroadcastManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	broadcasts, err := manager.ICQBroadcasts(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/broadcast", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if err := json.NewEncoder(w).Encode(broadcasts); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// postICQBroadcastHandler handles the POST /icq/broadcast endpoint, which stores a
+// broadcast from the administrator.
+func postICQBroadcastHandler(w http.ResponseWriter, r *http.Request, manager ICQBroadcastManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	var input struct {
+		Department uint32 `json:"department"`
+		Subject    string `json:"subject"`
+		Text       string `json:"text"`
+		URL        string `json:"url"`
+		Button     string `json:"button"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		errorMsg(w, "malformed input", http.StatusBadRequest)
+		return
+	}
+	broadcast, err := manager.SaveICQBroadcast(r.Context(), state.ICQBroadcast{
+		Sender: state.ICQAdministrator, Department: input.Department, Subject: input.Subject, Text: input.Text,
+		URL: input.URL, Button: input.Button,
+	})
+	if errors.Is(err, state.ErrICQBroadcast) {
+		errorMsg(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		logger.Error("error in POST /icq/broadcast", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	if err := json.NewEncoder(w).Encode(broadcast); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// deleteICQBroadcastHandler handles the DELETE /icq/broadcast/{id} endpoint.
+func deleteICQBroadcastHandler(w http.ResponseWriter, r *http.Request, manager ICQBroadcastManager, logger *slog.Logger) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		errorMsg(w, "invalid ID", http.StatusBadRequest)
+		return
+	}
+	err = manager.DeleteICQBroadcast(r.Context(), id)
+	if errors.Is(err, state.ErrNoICQBroadcast) {
+		errorMsg(w, "broadcast not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		logger.Error("error in DELETE /icq/broadcast/{id}", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// getICQDepartmentsHandler handles the GET /icq/department endpoint.
+func getICQDepartmentsHandler(w http.ResponseWriter, r *http.Request, manager ICQDepartmentManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	list, err := manager.ICQDepartments(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/department", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if err := json.NewEncoder(w).Encode(list); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// putICQDepartmentsHandler handles the PUT /icq/department endpoint.
+func putICQDepartmentsHandler(w http.ResponseWriter, r *http.Request, manager ICQDepartmentManager, logger *slog.Logger) {
+	var departments []state.ICQDepartment
+	if err := json.NewDecoder(r.Body).Decode(&departments); err != nil {
+		errorMsg(w, "malformed input", http.StatusBadRequest)
+		return
+	}
+	err := manager.SetICQDepartments(r.Context(), departments)
+	if errors.Is(err, state.ErrICQDepartments) {
+		errorMsg(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		logger.Error("error in PUT /icq/department", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// getICQActiveListsHandler handles the GET /icq/activelist endpoint.
+func getICQActiveListsHandler(w http.ResponseWriter, r *http.Request, manager ICQActiveListManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	lists, err := manager.ICQActiveLists(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/activelist", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if lists == nil {
+		lists = []state.ICQActiveList{}
+	}
+	if err := json.NewEncoder(w).Encode(lists); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// deleteICQActiveListHandler handles the DELETE /icq/activelist/{uin} endpoint.
+func deleteICQActiveListHandler(w http.ResponseWriter, r *http.Request, manager ICQActiveListManager, logger *slog.Logger) {
+	uin, err := strconv.ParseUint(r.PathValue("uin"), 10, 32)
+	if err != nil {
+		errorMsg(w, "invalid UIN", http.StatusBadRequest)
+		return
+	}
+	err = manager.DeleteICQActiveList(r.Context(), uint32(uin))
+	if errors.Is(err, state.ErrNoICQActiveList) {
+		errorMsg(w, "ActiveList not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		logger.Error("error in DELETE /icq/activelist/{uin}", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// icqCatalogFromPath returns the catalog named in the path. It answers the
+// request and returns false if there is none.
+func icqCatalogFromPath(w http.ResponseWriter, r *http.Request) (state.ICQCatalog, bool) {
+	catalog := state.ICQCatalog(r.PathValue("catalog"))
+	switch catalog {
+	case state.ICQCatalogServers, state.ICQCatalogPrograms, state.ICQCatalogTips, state.ICQCatalogChatGroups,
+		state.ICQCatalogAnnouncements:
+		return catalog, true
+	}
+	errorMsg(w, "catalog not found", http.StatusNotFound)
+	return "", false
+}
+
+// getICQCatalogHandler handles the GET /icq/catalog/{catalog} endpoint.
+func getICQCatalogHandler(w http.ResponseWriter, r *http.Request, manager ICQCatalogManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	catalog, ok := icqCatalogFromPath(w, r)
+	if !ok {
+		return
+	}
+	entries, err := manager.ICQCatalogEntries(r.Context(), catalog)
+	if err != nil {
+		logger.Error("error in GET /icq/catalog/{catalog}", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	out := []icqCatalogEntry{}
+	for _, entry := range entries {
+		if entry.DeletedID == 0 {
+			out = append(out, icqCatalogEntry{ID: entry.ID, ICQCatalogEntry: entry})
+		}
+	}
+	if err := json.NewEncoder(w).Encode(out); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// postICQCatalogHandler handles the POST /icq/catalog/{catalog} endpoint.
+func postICQCatalogHandler(w http.ResponseWriter, r *http.Request, manager ICQCatalogManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	catalog, ok := icqCatalogFromPath(w, r)
+	if !ok {
+		return
+	}
+	input := state.ICQCatalogEntry{}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		errorMsg(w, "malformed input", http.StatusBadRequest)
+		return
+	}
+
+	entry, err := manager.AddICQCatalogEntry(r.Context(), catalog, input)
+	if err != nil {
+		switch {
+		case errors.Is(err, state.ErrICQCatalogEntryInvalid):
+			errorMsg(w, err.Error(), http.StatusBadRequest)
+		case errors.Is(err, state.ErrICQChatGroupExists):
+			errorMsg(w, "chat group already exists", http.StatusConflict)
+		case errors.Is(err, state.ErrICQCatalogFull):
+			errorMsg(w, "catalog has no IDs left", http.StatusConflict)
+		default:
+			logger.Error("error in POST /icq/catalog/{catalog}", "err", err.Error())
+			errorMsg(w, "internal server error", http.StatusInternalServerError)
+		}
+		return
+	}
+
+	w.WriteHeader(http.StatusCreated)
+	if err := json.NewEncoder(w).Encode(icqCatalogEntry{ID: entry.ID, ICQCatalogEntry: entry}); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// postOriginalICQCatalogHandler handles the POST
+// /icq/catalog/{catalog}/original endpoint.
+func postOriginalICQCatalogHandler(w http.ResponseWriter, r *http.Request, manager ICQCatalogManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	catalog, ok := icqCatalogFromPath(w, r)
+	if !ok {
+		return
+	}
+	if catalog != state.ICQCatalogPrograms && catalog != state.ICQCatalogChatGroups {
+		errorMsg(w, "catalog has no original entries", http.StatusNotFound)
+		return
+	}
+	entries, err := manager.AddOriginalICQCatalog(r.Context(), catalog)
+	switch {
+	case errors.Is(err, state.ErrICQCatalogFull):
+		errorMsg(w, "catalog has no IDs left", http.StatusConflict)
+		return
+	case err != nil:
+		logger.Error("error in POST /icq/catalog/{catalog}/original", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	out := []icqCatalogEntry{}
+	for _, entry := range entries {
+		out = append(out, icqCatalogEntry{ID: entry.ID, ICQCatalogEntry: entry})
+	}
+	if err := json.NewEncoder(w).Encode(out); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// deleteICQCatalogHandler handles the DELETE /icq/catalog/{catalog}/{id} endpoint.
+func deleteICQCatalogHandler(w http.ResponseWriter, r *http.Request, manager ICQCatalogManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	catalog, ok := icqCatalogFromPath(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseUint(r.PathValue("id"), 10, 16)
+	if err != nil {
+		errorMsg(w, "invalid entry ID", http.StatusBadRequest)
+		return
+	}
+
+	if err := manager.DeleteICQCatalogEntry(r.Context(), catalog, uint16(id)); err != nil {
+		switch {
+		case errors.Is(err, state.ErrICQCatalogEntryNotFound):
+			errorMsg(w, "entry not found", http.StatusNotFound)
+		case errors.Is(err, state.ErrICQCatalogFull):
+			errorMsg(w, "catalog has no IDs left", http.StatusConflict)
+		default:
+			logger.Error("error in DELETE /icq/catalog/{catalog}/{id}", "err", err.Error())
+			errorMsg(w, "internal server error", http.StatusInternalServerError)
+		}
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // deleteDirectoryCategoryHandler handles the DELETE /directory/category/{id} endpoint.
 func deleteDirectoryCategoryHandler(w http.ResponseWriter, r *http.Request, manager DirectoryManager, logger *slog.Logger) {
 	categoryID, err := strconv.ParseUint(r.PathValue("id"), 10, 8)
@@ -1249,85 +1832,95 @@ func getICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 		return
 	}
 
-	out := icqProfileHandle{
-		UIN: user.IdentScreenName.UIN(),
+	if err := json.NewEncoder(w).Encode(icqProfile(user.IdentScreenName.UIN(), user.ICQInfo)); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// icqProfile returns the profile of a user in the form of the API.
+func icqProfile(uin uint32, info state.ICQInfo) icqProfileHandle {
+	return icqProfileHandle{
+		UIN:                uin,
+		Charset:            &info.Charset,
+		CanBroadcast:       &info.CanBroadcast,
+		MustChangePassword: &info.MustChangePassword,
 		BasicInfo: icqBasicInfoHandle{
-			Nickname:          user.ICQInfo.Basic.Nickname,
-			FirstName:         user.ICQInfo.Basic.FirstName,
-			LastName:          user.ICQInfo.Basic.LastName,
-			EmailAddress:      user.ICQInfo.Basic.EmailAddress,
-			City:              user.ICQInfo.Basic.City,
-			State:             user.ICQInfo.Basic.State,
-			Phone:             user.ICQInfo.Basic.Phone,
-			Fax:               user.ICQInfo.Basic.Fax,
-			Address:           user.ICQInfo.Basic.Address,
-			CellPhone:         user.ICQInfo.Basic.CellPhone,
-			ZIPCode:           user.ICQInfo.Basic.ZIPCode,
-			CountryCode:       user.ICQInfo.Basic.CountryCode,
-			GMTOffset:         user.ICQInfo.Basic.GMTOffset,
-			PublishEmail:      user.ICQInfo.Basic.PublishEmail,
-			OriginCity:        user.ICQInfo.Basic.OriginallyFromCity,
-			OriginState:       user.ICQInfo.Basic.OriginallyFromState,
-			OriginCountryCode: user.ICQInfo.Basic.OriginallyFromCountryCode,
+			Nickname:          info.Basic.Nickname,
+			FirstName:         info.Basic.FirstName,
+			LastName:          info.Basic.LastName,
+			EmailAddress:      info.Basic.EmailAddress,
+			SecondEmail:       &info.Basic.SecondEmail,
+			OldEmail:          &info.Basic.OldEmail,
+			City:              info.Basic.City,
+			State:             info.Basic.State,
+			Phone:             info.Basic.Phone,
+			Fax:               info.Basic.Fax,
+			Address:           info.Basic.Address,
+			CellPhone:         info.Basic.CellPhone,
+			ZIPCode:           info.Basic.ZIPCode,
+			CountryCode:       info.Basic.CountryCode,
+			GMTOffset:         info.Basic.GMTOffset,
+			PublishEmail:      info.Basic.PublishEmail,
+			OriginCity:        info.Basic.OriginallyFromCity,
+			OriginState:       info.Basic.OriginallyFromState,
+			OriginCountryCode: info.Basic.OriginallyFromCountryCode,
 		},
 		MoreInfo: icqMoreInfoHandle{
-			Gender:       user.ICQInfo.More.Gender,
-			HomePageAddr: user.ICQInfo.More.HomePageAddr,
-			BirthYear:    user.ICQInfo.More.BirthYear,
-			BirthMonth:   user.ICQInfo.More.BirthMonth,
-			BirthDay:     user.ICQInfo.More.BirthDay,
-			Lang1:        user.ICQInfo.More.Lang1,
-			Lang2:        user.ICQInfo.More.Lang2,
-			Lang3:        user.ICQInfo.More.Lang3,
+			Gender:       info.More.Gender,
+			HomePageAddr: info.More.HomePageAddr,
+			BirthYear:    info.More.BirthYear,
+			BirthMonth:   info.More.BirthMonth,
+			BirthDay:     info.More.BirthDay,
+			Lang1:        info.More.Lang1,
+			Lang2:        info.More.Lang2,
+			Lang3:        info.More.Lang3,
 		},
 		WorkInfo: icqWorkInfoHandle{
-			Company:        user.ICQInfo.Work.Company,
-			Department:     user.ICQInfo.Work.Department,
-			Position:       user.ICQInfo.Work.Position,
-			OccupationCode: user.ICQInfo.Work.OccupationCode,
-			Address:        user.ICQInfo.Work.Address,
-			City:           user.ICQInfo.Work.City,
-			State:          user.ICQInfo.Work.State,
-			ZIPCode:        user.ICQInfo.Work.ZIPCode,
-			CountryCode:    user.ICQInfo.Work.CountryCode,
-			Phone:          user.ICQInfo.Work.Phone,
-			Fax:            user.ICQInfo.Work.Fax,
-			WebPage:        user.ICQInfo.Work.WebPage,
+			Company:        info.Work.Company,
+			Department:     info.Work.Department,
+			DepartmentCode: &info.Work.DepartmentCode,
+			Pager:          &info.Work.Pager,
+			Position:       info.Work.Position,
+			OccupationCode: info.Work.OccupationCode,
+			Address:        info.Work.Address,
+			City:           info.Work.City,
+			State:          info.Work.State,
+			ZIPCode:        info.Work.ZIPCode,
+			CountryCode:    info.Work.CountryCode,
+			Phone:          info.Work.Phone,
+			Fax:            info.Work.Fax,
+			WebPage:        info.Work.WebPage,
 		},
-		Notes: user.ICQInfo.Notes.Notes,
+		Notes: info.Notes.Notes,
 		Interests: icqInterestsHandle{
-			Code1:    user.ICQInfo.Interests.Code1,
-			Keyword1: user.ICQInfo.Interests.Keyword1,
-			Code2:    user.ICQInfo.Interests.Code2,
-			Keyword2: user.ICQInfo.Interests.Keyword2,
-			Code3:    user.ICQInfo.Interests.Code3,
-			Keyword3: user.ICQInfo.Interests.Keyword3,
-			Code4:    user.ICQInfo.Interests.Code4,
-			Keyword4: user.ICQInfo.Interests.Keyword4,
+			Code1:    info.Interests.Code1,
+			Keyword1: info.Interests.Keyword1,
+			Code2:    info.Interests.Code2,
+			Keyword2: info.Interests.Keyword2,
+			Code3:    info.Interests.Code3,
+			Keyword3: info.Interests.Keyword3,
+			Code4:    info.Interests.Code4,
+			Keyword4: info.Interests.Keyword4,
 		},
 		Affiliations: icqAffiliationsHandle{
-			PastCode1:       user.ICQInfo.Affiliations.PastCode1,
-			PastKeyword1:    user.ICQInfo.Affiliations.PastKeyword1,
-			PastCode2:       user.ICQInfo.Affiliations.PastCode2,
-			PastKeyword2:    user.ICQInfo.Affiliations.PastKeyword2,
-			PastCode3:       user.ICQInfo.Affiliations.PastCode3,
-			PastKeyword3:    user.ICQInfo.Affiliations.PastKeyword3,
-			CurrentCode1:    user.ICQInfo.Affiliations.CurrentCode1,
-			CurrentKeyword1: user.ICQInfo.Affiliations.CurrentKeyword1,
-			CurrentCode2:    user.ICQInfo.Affiliations.CurrentCode2,
-			CurrentKeyword2: user.ICQInfo.Affiliations.CurrentKeyword2,
-			CurrentCode3:    user.ICQInfo.Affiliations.CurrentCode3,
-			CurrentKeyword3: user.ICQInfo.Affiliations.CurrentKeyword3,
+			PastCode1:       info.Affiliations.PastCode1,
+			PastKeyword1:    info.Affiliations.PastKeyword1,
+			PastCode2:       info.Affiliations.PastCode2,
+			PastKeyword2:    info.Affiliations.PastKeyword2,
+			PastCode3:       info.Affiliations.PastCode3,
+			PastKeyword3:    info.Affiliations.PastKeyword3,
+			CurrentCode1:    info.Affiliations.CurrentCode1,
+			CurrentKeyword1: info.Affiliations.CurrentKeyword1,
+			CurrentCode2:    info.Affiliations.CurrentCode2,
+			CurrentKeyword2: info.Affiliations.CurrentKeyword2,
+			CurrentCode3:    info.Affiliations.CurrentCode3,
+			CurrentKeyword3: info.Affiliations.CurrentKeyword3,
 		},
 		Permissions: icqPermissionsHandle{
-			AuthRequired: user.ICQInfo.Permissions.AuthRequired,
-			WebAware:     user.ICQInfo.Permissions.WebAware,
-			AllowSpam:    user.ICQInfo.Permissions.AllowSpam,
+			AuthRequired: info.Permissions.AuthRequired,
+			WebAware:     info.Permissions.WebAware,
+			AllowSpam:    info.Permissions.AllowSpam,
 		},
-	}
-
-	if err := json.NewEncoder(w).Encode(out); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
@@ -1384,6 +1977,8 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 		{"basic_info.first_name", input.BasicInfo.FirstName, 64},
 		{"basic_info.last_name", input.BasicInfo.LastName, 64},
 		{"basic_info.email", input.BasicInfo.EmailAddress, 64},
+		{"basic_info.second_email", stringValue(input.BasicInfo.SecondEmail), 64},
+		{"basic_info.old_email", stringValue(input.BasicInfo.OldEmail), 64},
 		{"basic_info.city", input.BasicInfo.City, 64},
 		{"basic_info.state", input.BasicInfo.State, 64},
 		{"basic_info.phone", input.BasicInfo.Phone, 30},
@@ -1398,6 +1993,7 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 		{"work_info.company", input.WorkInfo.Company, 64},
 		{"work_info.department", input.WorkInfo.Department, 64},
 		{"work_info.position", input.WorkInfo.Position, 64},
+		{"work_info.pager", stringValue(input.WorkInfo.Pager), 30},
 		{"work_info.address", input.WorkInfo.Address, 64},
 		{"work_info.city", input.WorkInfo.City, 64},
 		{"work_info.state", input.WorkInfo.State, 64},
@@ -1445,6 +2041,33 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 	if input.MoreInfo.BirthDay > 31 {
 		validationErrors = append(validationErrors, "more_info.birth_day must be 0-31")
 		logger.Warn("ICQ profile invalid birth day", "screenname", screenName, "birth_day", input.MoreInfo.BirthDay)
+	}
+
+	charset := user.ICQInfo.Charset
+	if input.Charset != nil {
+		charset = ""
+		if *input.Charset != "" {
+			encoding, ok := config.LegacyCharset(*input.Charset)
+			if !ok {
+				validationErrors = append(validationErrors, "charset must be empty or a value of ICBM_LEGACY_CHARSET")
+			} else {
+				charset = config.LegacyCharsetName(encoding)
+			}
+		}
+	}
+
+	var department string
+	if code := input.WorkInfo.DepartmentCode; code != nil && *code != 0 {
+		list, err := mgr.ICQDepartments(r.Context())
+		if err != nil {
+			logger.Error("error getting departments", "err", err.Error())
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		var ok bool
+		if department, ok = list.Name(*code); !ok {
+			validationErrors = append(validationErrors, "work_info.department_code must be 0 or a code of the list of departments")
+		}
 	}
 
 	if len(validationErrors) > 0 {
@@ -1574,6 +2197,28 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 	merged.ICQInfo.Basic.OriginallyFromCity = input.BasicInfo.OriginCity
 	merged.ICQInfo.Basic.OriginallyFromState = input.BasicInfo.OriginState
 	merged.ICQInfo.Basic.OriginallyFromCountryCode = input.BasicInfo.OriginCountryCode
+	if input.BasicInfo.SecondEmail != nil {
+		merged.ICQInfo.Basic.SecondEmail = *input.BasicInfo.SecondEmail
+	}
+	if input.BasicInfo.OldEmail != nil {
+		merged.ICQInfo.Basic.OldEmail = *input.BasicInfo.OldEmail
+	}
+	if input.WorkInfo.Pager != nil {
+		merged.ICQInfo.Work.Pager = *input.WorkInfo.Pager
+	}
+	if code := input.WorkInfo.DepartmentCode; code != nil {
+		merged.ICQInfo.Work.DepartmentCode = *code
+		if *code != 0 {
+			merged.ICQInfo.Work.Department = department
+		}
+	}
+	merged.ICQInfo.Charset = charset
+	if input.MustChangePassword != nil {
+		merged.ICQInfo.MustChangePassword = *input.MustChangePassword
+	}
+	if input.CanBroadcast != nil {
+		merged.ICQInfo.CanBroadcast = *input.CanBroadcast
+	}
 	if err := mgr.SetICQInfo(r.Context(), sn, merged.ICQInfo); err != nil {
 		logger.Error("error setting ICQ info (origin fields)", "err", err.Error())
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -2581,4 +3226,12 @@ func deleteFeedbagBuddyHandler(w http.ResponseWriter, r *http.Request, buddyBroa
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// stringValue returns the text of an optional field, or "" without one.
+func stringValue(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

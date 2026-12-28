@@ -317,14 +317,8 @@ func (s oscarHandler) connectToOSCARService(
 			if shuttingDown(ctx) {
 				return
 			}
-			if instance.Session().Invisible() {
-				if err := s.departureNotifier.BroadcastBuddyDeparted(ctx, instance.IdentScreenName()); err != nil {
-					s.logger.ErrorContext(ctx, "error sending buddy departure notifications", "err", err.Error())
-				}
-			} else {
-				if err := s.departureNotifier.BroadcastBuddyArrived(ctx, instance.IdentScreenName(), instance.Session().TLVUserInfo()); err != nil {
-					s.logger.ErrorContext(ctx, "error sending buddy arrival notifications", "err", err.Error())
-				}
+			if err := s.departureNotifier.BroadcastPresence(ctx, instance.Session(), nil); err != nil {
+				s.logger.ErrorContext(ctx, "error sending buddy presence notifications", "err", err.Error())
 			}
 		})
 

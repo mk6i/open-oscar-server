@@ -3,13 +3,37 @@ package state
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/mk6i/open-oscar-server/wire"
 )
+
+// storeFactory returns a function that creates a store with an empty database.
+// The migrations run only once, and every store gets a copy of the result.
+func storeFactory(t *testing.T) func(t *testing.T) *SQLiteUserStore {
+	open := func(t *testing.T, path string) *SQLiteUserStore {
+		store, err := NewSQLiteUserStore(path)
+		require.NoError(t, err)
+		return store
+	}
+	path := filepath.Join(t.TempDir(), "migrated.db")
+	require.NoError(t, open(t, path).db.Close())
+	migrated, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	return func(t *testing.T) *SQLiteUserStore {
+		path := filepath.Join(t.TempDir(), "test.db")
+		require.NoError(t, os.WriteFile(path, migrated, 0o600))
+		store := open(t, path)
+		t.Cleanup(func() { assert.NoError(t, store.db.Close()) })
+		return store
+	}
+}
 
 func TestSQLiteUserStore_AllRelationships(t *testing.T) {
 	// buddyList represents the contents of a client-side or server-side buddy list
@@ -3690,14 +3714,10 @@ func TestSQLiteUserStore_AllRelationships(t *testing.T) {
 			expect:          []Relationship{},
 		},
 	}
+	newStore := storeFactory(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				_ = os.Remove(testFile)
-			}()
-
-			feedbagStore, err := NewSQLiteUserStore(testFile)
-			assert.NoError(t, err)
+			feedbagStore := newStore(t)
 
 			for sn, list := range tt.clientSideLists {
 				assert.NoError(t, feedbagStore.SetPDMode(context.Background(), sn, list.privacyMode))
@@ -4072,14 +4092,10 @@ func TestSQLiteUserStore_Relationship(t *testing.T) {
 			want: Relationship{User: me},
 		},
 	}
+	newStore := storeFactory(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				_ = os.Remove(testFile)
-			}()
-
-			store, err := NewSQLiteUserStore(testFile)
-			assert.NoError(t, err)
+			store := newStore(t)
 
 			for _, u := range tt.users {
 				if !u.useFeedbag {

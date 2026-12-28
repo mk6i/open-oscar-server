@@ -25,6 +25,7 @@ import (
 	oscarmiddleware "github.com/mk6i/open-oscar-server/server/oscar/middleware"
 	"github.com/mk6i/open-oscar-server/server/oscarclient"
 	"github.com/mk6i/open-oscar-server/server/relay"
+	"github.com/mk6i/open-oscar-server/server/socks"
 	"github.com/mk6i/open-oscar-server/server/toc"
 	"github.com/mk6i/open-oscar-server/server/webapi"
 	"github.com/mk6i/open-oscar-server/state"
@@ -34,6 +35,8 @@ import (
 // Container groups common dependencies together.
 type Container struct {
 	arsServer              *oscar.ARSServer
+	createAccount          state.CreateAccountFunc
+	icqScreenNames         *icq_legacy.ScreenNames
 	cfg                    config.Config
 	chatSessionManager     *state.InMemoryChatSessionManager
 	hmacCookieBaker        state.HMACCookieBaker
@@ -88,12 +91,24 @@ func MakeCommonDeps() (Container, error) {
 		return c, fmt.Errorf("unable to create feedbag store: %s", err.Error())
 	}
 
+	c.logger = oscarmiddleware.NewLogger(c.cfg)
+
+	firstAIMNumber, lastAIMNumber, err := c.cfg.ICQLegacy.ParseAIMNumbers()
+	if err != nil {
+		return c, err
+	}
+	c.icqScreenNames, err = icq_legacy.NewScreenNames(
+		context.Background(), c.sqLiteUserStore, firstAIMNumber, lastAIMNumber, c.logger)
+	if err != nil {
+		return c, err
+	}
+	c.createAccount = c.icqScreenNames.GuardAccounts(state.NewAccountCreator(c.sqLiteUserStore.InsertUser))
+
 	c.hmacCookieBaker, err = state.NewHMACCookieBaker()
 	if err != nil {
 		return c, fmt.Errorf("unable to create HMAC cookie baker: %s", err.Error())
 	}
 
-	c.logger = oscarmiddleware.NewLogger(c.cfg)
 	c.inMemorySessionManager = state.NewInMemorySessionManager(c.logger)
 	c.chatSessionManager = state.NewInMemoryChatSessionManager(c.logger)
 	c.webAPISessionManager = webapi.NewSessionManager()
@@ -110,6 +125,7 @@ func MakeCommonDeps() (Container, error) {
 		c.sqLiteUserStore,
 		c.sqLiteUserStore,
 		c.sqLiteUserStore,
+		c.legacyCharset,
 	)
 
 	c.arsServer = oscar.NewARSServer(
@@ -120,10 +136,11 @@ func MakeCommonDeps() (Container, error) {
 		c.inMemorySessionManager,
 	)
 
+	oscarInbox := icq_legacy.NewOSCARInbox(c.sqLiteUserStore, c.legacyCharset)
 	c.icbmSvc = foodgroup.NewICBMService(
 		c.sqLiteUserStore,
 		c.inMemorySessionManager,
-		c.sqLiteUserStore,
+		oscarInbox,
 		c.sqLiteUserStore,
 		c.inMemorySessionManager,
 		c.sqLiteUserStore,
@@ -141,7 +158,7 @@ func MakeCommonDeps() (Container, error) {
 		c.sqLiteUserStore,
 		c.logger,
 		c.inMemorySessionManager,
-		c.sqLiteUserStore,
+		oscarInbox,
 		c.legacyCharset,
 	)
 
@@ -303,7 +320,7 @@ func OSCAR(deps Container) *oscar.Server {
 		deps.sqLiteUserStore,
 		deps.sqLiteUserStore,
 		deps.rateLimitClasses,
-		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+		deps.createAccount,
 		logger,
 	)
 	bartService := foodgroup.NewBARTService(
@@ -413,7 +430,7 @@ func KerberosAPI(deps Container) *kerberos.Server {
 		deps.sqLiteUserStore,
 		deps.sqLiteUserStore,
 		deps.rateLimitClasses,
-		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+		deps.createAccount,
 		logger,
 	)
 	return kerberos.NewKerberosServer(deps.Listeners, logger, authService)
@@ -456,7 +473,13 @@ func MgmtAPI(deps Container) *http.Server {
 		deps.sqLiteUserStore,          // accountManager
 		deps.sqLiteUserStore,          // profileRetriever
 		deps.sqLiteUserStore,          // icqProfileManager
-		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+		deps.sqLiteUserStore,          // icqCatalogManager
+		deps.sqLiteUserStore,          // icqUsageReportManager
+		deps.sqLiteUserStore,          // icqActiveListManager
+		deps.sqLiteUserStore,          // icqDepartmentManager
+		deps.sqLiteUserStore,          // icqBroadcastManager
+		deps.sqLiteUserStore,          // icqRegistrationManager
+		deps.createAccount,
 		logger,
 	)
 }
@@ -543,7 +566,7 @@ func WebAPI(deps Container) *webapi.Server {
 			deps.sqLiteUserStore,
 			deps.sqLiteUserStore,
 			deps.rateLimitClasses,
-			state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+			deps.createAccount,
 			logger,
 		),
 		BuddyListRegistry: deps.sqLiteUserStore,
@@ -586,7 +609,7 @@ func WebAPI(deps Container) *webapi.Server {
 }
 
 // ICQLegacy creates a legacy ICQ server for v2-v5 protocols.
-func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
+func ICQLegacy(deps Container) (*icq_legacy.LegacyServer, *icq_legacy.PeerRelay, error) {
 	logger := deps.logger.With("svc", "ICQLegacy")
 
 	// Create session manager
@@ -608,7 +631,7 @@ func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
 		deps.sqLiteUserStore,
 		deps.sqLiteUserStore,
 		deps.rateLimitClasses,
-		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+		deps.createAccount,
 		logger,
 	)
 
@@ -622,43 +645,68 @@ func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
 	)
 
 	// Create the ICQ legacy service
+	var usageReportStore icq_legacy.UsageReportStore
+	if deps.cfg.ICQLegacy.UsageStatistics {
+		usageReportStore = deps.sqLiteUserStore
+	}
+	var registrationStore icq_legacy.RegistrationRequestStore
+	if deps.cfg.ICQLegacy.AccountRequests {
+		registrationStore = deps.sqLiteUserStore
+	}
 	icqLegacyService := icq_legacy.NewICQLegacyService(
 		authService,
 		deps.sqLiteUserStore, // userManager
 		deps.sqLiteUserStore, // accountManager
-		state.NewAccountCreator(deps.sqLiteUserStore.InsertUser),
+		deps.createAccount,
 		deps.inMemorySessionManager, // sessionRetriever
-		deps.inMemorySessionManager, // messageRelayer
 		buddyService,                // buddyBroadcaster
 		deps.sqLiteUserStore,        // offlineMessageManager
 		deps.sqLiteUserStore,        // userFinder
 		deps.sqLiteUserStore,        // userUpdater
-		deps.sqLiteUserStore,        // feedbagManager
-		deps.sqLiteUserStore,        // relationshipFetcher
 		deps.sqLiteUserStore,        // buddyListRegistry
 		buddyService,                // buddyService
 		deps.icbmSvc,
+		deps.sqLiteUserStore, // contactPreAuthorizer
+		deps.sqLiteUserStore, // relationshipFetcher
+		deps.sqLiteUserStore, // catalogRetriever
+		usageReportStore,
+		deps.sqLiteUserStore, // signupWatchStore
+		deps.sqLiteUserStore, // activeListStore
+		deps.sqLiteUserStore, // departmentStore
+		deps.cfg.ICQLegacy.DepartmentsEnabled,
+		deps.sqLiteUserStore, // broadcastStore
+		deps.cfg.ICQLegacy.BroadcastEnabled,
+		registrationStore,
+		deps.legacyCharset,
 		sessionManager, // legacySessionManager
 		icq_legacy.NewIPRateLimiter(rate.Every(1*time.Minute), 10),
+		deps.cfg.ICQLegacy.AutoRegistration,
 		logger,
 	)
+	sessionManager.SetOnUndelivered(func(messages []icq_legacy.LegacyOfflineMessage) {
+		icqLegacyService.StoreUndelivered(context.Background(), messages)
+	})
+
+	sessionManager.SetScreenNames(deps.icqScreenNames)
+
+	sessionManager.SetUserCharset(func(uin uint32) encoding.Encoding {
+		return icqLegacyService.UserCharset(context.Background(), uin)
+	})
 
 	// Create handlers (sender will be set after server creation)
-	v2PacketBuilder := icq_legacy.NewV2PacketBuilder()
-	v3PacketBuilder := icq_legacy.NewV3PacketBuilder(sessionManager, deps.cfg.ICQLegacy.DirectConnectionEnabled)
-	v4PacketBuilder := icq_legacy.NewV4PacketBuilder(sessionManager, deps.cfg.ICQLegacy.DirectConnectionEnabled)
-	v5PacketBuilder := icq_legacy.NewV5PacketBuilder(sessionManager, deps.cfg.ICQLegacy.DirectConnectionEnabled)
-	v1Handler := icq_legacy.NewV1Handler(sessionManager, icqLegacyService, nil, logger)
-	v2Handler := icq_legacy.NewV2Handler(sessionManager, icqLegacyService, nil, v2PacketBuilder, logger)
-	v3Handler := icq_legacy.NewV3Handler(sessionManager, icqLegacyService, nil, v3PacketBuilder, logger)
-	v4Handler := icq_legacy.NewV4Handler(sessionManager, icqLegacyService, nil, v4PacketBuilder, logger)
-	v5Handler := icq_legacy.NewV5Handler(sessionManager, icqLegacyService, nil, v5PacketBuilder, logger)
+	v1Handler := icq_legacy.NewV1Handler(sessionManager, icqLegacyService, nil, deps.legacyCharset, logger)
+	v2Handler := icq_legacy.NewV2Handler(sessionManager, icqLegacyService, nil, deps.legacyCharset, logger)
+	v3Handler := icq_legacy.NewV3Handler(sessionManager, icqLegacyService, nil, deps.legacyCharset, logger)
+	groupwareHandler := icq_legacy.NewGroupwareHandler(sessionManager, icqLegacyService, nil, deps.legacyCharset, logger)
+	v4Handler := icq_legacy.NewV4Handler(sessionManager, icqLegacyService, nil, deps.legacyCharset, logger)
+	v5Handler := icq_legacy.NewV5Handler(sessionManager, icqLegacyService, nil, deps.legacyCharset, logger)
 
 	// Create protocol dispatcher
 	dispatcher := icq_legacy.NewProtocolDispatcher(
 		v1Handler,
 		v2Handler,
 		v3Handler,
+		groupwareHandler,
 		v4Handler,
 		v5Handler,
 		deps.cfg.ICQLegacy,
@@ -677,6 +725,7 @@ func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
 	v1Handler.SetSender(server)
 	v2Handler.SetSender(server)
 	v3Handler.SetSender(server)
+	groupwareHandler.SetSender(server)
 	v4Handler.SetSender(server)
 	v5Handler.SetSender(server)
 
@@ -684,17 +733,25 @@ func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
 	v1Handler.SetDispatcher(dispatcher)
 	v2Handler.SetDispatcher(dispatcher)
 	v3Handler.SetDispatcher(dispatcher)
+	groupwareHandler.SetDispatcher(dispatcher)
 	v4Handler.SetDispatcher(dispatcher)
 	v5Handler.SetDispatcher(dispatcher)
 
 	// Wire up OSCAR->legacy message bridge so OSCAR status notifications
 	// reach legacy clients via the session message pump
-	legacyBridge := icq_legacy.NewLegacyMessageBridge(sessionManager, dispatcher, deps.sqLiteUserStore, logger)
+	legacyBridge := icq_legacy.NewLegacyMessageBridge(sessionManager, dispatcher, icqLegacyService, deps.legacyCharset, logger)
 
 	// Set the bridge on the session manager so it can start the OSCAR message
 	// pump for each new legacy session (converts BuddyArrived/Departed SNACs
 	// into legacy protocol packets)
 	sessionManager.SetBridge(legacyBridge)
+
+	// Tell a client that its session was ended by a newer login or an operator
+	sessionManager.SetOnKicked(func(session *icq_legacy.LegacySession) {
+		if err := dispatcher.SendKick(session); err != nil {
+			logger.Debug("failed to tell a client that its session ended", "uin", session.UIN, "err", err)
+		}
+	})
 
 	// Set the expired session callback so timed-out sessions notify contacts
 	// and OSCAR clients — same as a graceful logoff.
@@ -702,14 +759,39 @@ func ICQLegacy(deps Container) *icq_legacy.LegacyServer {
 		logger.Info("session expired, notifying contacts",
 			"uin", session.UIN,
 		)
-		// Notify legacy contacts
-		sessionManager.BroadcastToContacts(session, func(contact *icq_legacy.LegacySession) {
-			_ = dispatcher.SendUserOffline(contact, session.UIN)
-		})
+		// Notify the legacy users who have this user in their contact list
+		for _, watcher := range sessionManager.VisibleWatchers(session) {
+			_ = dispatcher.SendUserOffline(watcher, session.UIN)
+		}
+		if session.IsListHost() {
+			return // OSCAR clients have no ActiveLists
+		}
 		// Notify OSCAR clients
 		ctx := context.Background()
 		_ = icqLegacyService.NotifyUserOffline(ctx, session.UIN)
 	})
 
-	return server
+	if !deps.cfg.ICQLegacy.RelayEnabled {
+		return server, nil, nil
+	}
+	relay, err := icq_legacy.NewPeerRelay(deps.cfg.ICQLegacy, sessionManager, dispatcher, deps.legacyCharset, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	sessionManager.SetPeerRelay(relay)
+	return server, relay, nil
+}
+
+// ICQLegacySocks creates the SOCKS5 proxy that leads to the legacy ICQ server.
+func ICQLegacySocks(deps Container, server *icq_legacy.LegacyServer) (*socks.Server, error) {
+	address, first, last, err := deps.cfg.ICQLegacy.ParseSocks()
+	if err != nil {
+		return nil, err
+	}
+	return socks.NewServer(socks.Config{
+		Listener:     deps.cfg.ICQLegacy.SocksListener,
+		AdvertisedIP: address,
+		FirstPort:    first,
+		LastPort:     last,
+	}, server, deps.logger.With("svc", "ICQLegacySocks")), nil
 }

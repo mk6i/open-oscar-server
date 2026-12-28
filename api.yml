@@ -65,7 +65,7 @@ paths:
         '400':
           description: Bad request. Invalid input data.
         '409':
-          description: Conflict. A user with the specified screen name or ICQ UIN already exists.
+          description: Conflict. A user with the specified screen name or ICQ UIN already exists, or the UIN belongs to an ActiveList.
     delete:
       summary: Delete a user
       description: Delete a user account specified by their screen name.
@@ -230,6 +230,390 @@ paths:
                 format: binary
         '404':
           description: User not found, or user has no buddy icon
+
+  /user/{screenname}/icq:
+    get:
+      summary: Get the ICQ profile of a user
+      description: Retrieve the ICQ profile of a user.
+      parameters:
+        - in: path
+          name: screenname
+          schema:
+            type: string
+          description: User's ICQ UIN.
+          required: true
+      responses:
+        '200':
+          description: The ICQ profile
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  uin:
+                    type: integer
+                  basic_info:
+                    type: object
+                    properties:
+                      nickname:
+                        type: string
+                      first_name:
+                        type: string
+                      last_name:
+                        type: string
+                      email:
+                        type: string
+                      second_email:
+                        type: string
+                      old_email:
+                        type: string
+                      city:
+                        type: string
+                      state:
+                        type: string
+                      phone:
+                        type: string
+                      fax:
+                        type: string
+                      address:
+                        type: string
+                      cell_phone:
+                        type: string
+                      zip:
+                        type: string
+                      country_code:
+                        type: integer
+                      gmt_offset:
+                        type: integer
+                      publish_email:
+                        type: boolean
+                      origin_city:
+                        type: string
+                      origin_state:
+                        type: string
+                      origin_country_code:
+                        type: integer
+                  more_info:
+                    type: object
+                    properties:
+                      gender:
+                        type: integer
+                      homepage:
+                        type: string
+                      birth_year:
+                        type: integer
+                      birth_month:
+                        type: integer
+                      birth_day:
+                        type: integer
+                      lang1:
+                        type: integer
+                      lang2:
+                        type: integer
+                      lang3:
+                        type: integer
+                  work_info:
+                    type: object
+                    properties:
+                      company:
+                        type: string
+                      department:
+                        type: string
+                      department_code:
+                        type: integer
+                        description: Code of the list of departments, or 0. A code sets the department to the name in the list.
+                      pager:
+                        type: string
+                      position:
+                        type: string
+                      occupation_code:
+                        type: integer
+                      address:
+                        type: string
+                      city:
+                        type: string
+                      state:
+                        type: string
+                      zip:
+                        type: string
+                      country_code:
+                        type: integer
+                      phone:
+                        type: string
+                      fax:
+                        type: string
+                      web_page:
+                        type: string
+                  notes:
+                    type: string
+                  interests:
+                    type: object
+                    properties:
+                      code1:
+                        type: integer
+                      keyword1:
+                        type: string
+                      code2:
+                        type: integer
+                      keyword2:
+                        type: string
+                      code3:
+                        type: integer
+                      keyword3:
+                        type: string
+                      code4:
+                        type: integer
+                      keyword4:
+                        type: string
+                  affiliations:
+                    type: object
+                    properties:
+                      past_code1:
+                        type: integer
+                      past_keyword1:
+                        type: string
+                      past_code2:
+                        type: integer
+                      past_keyword2:
+                        type: string
+                      past_code3:
+                        type: integer
+                      past_keyword3:
+                        type: string
+                      current_code1:
+                        type: integer
+                      current_keyword1:
+                        type: string
+                      current_code2:
+                        type: integer
+                      current_keyword2:
+                        type: string
+                      current_code3:
+                        type: integer
+                      current_keyword3:
+                        type: string
+                  permissions:
+                    type: object
+                    properties:
+                      auth_required:
+                        type: boolean
+                      web_aware:
+                        type: boolean
+                      allow_spam:
+                        type: boolean
+                  charset:
+                    type: string
+                    description: |
+                      Windows code page of a client before ICQ 2002, one of the values of
+                      ICBM_LEGACY_CHARSET. Empty means that the server chooses it from the
+                      country of the user. An update without this field keeps the stored one.
+                  must_change_password:
+                    type: boolean
+                    description: |
+                      Makes ICQ Groupware ask the user for a new password at the next login. An
+                      update without this field keeps the stored value.
+                  can_broadcast:
+                    type: boolean
+                    description: |
+                      Lets the user send broadcasts with ICQ Groupware from the next login on. An
+                      update without this field keeps the stored value.
+        '400':
+          description: The user is not an ICQ account
+        '404':
+          description: User not found
+    put:
+      summary: Replace the ICQ profile of a user
+      description: |
+        Replace the whole ICQ profile of a user. Fields that are not sent become
+        empty, except those whose description says otherwise.
+      parameters:
+        - in: path
+          name: screenname
+          schema:
+            type: string
+          description: User's ICQ UIN.
+          required: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                uin:
+                  type: integer
+                basic_info:
+                  type: object
+                  properties:
+                    nickname:
+                      type: string
+                    first_name:
+                      type: string
+                    last_name:
+                      type: string
+                    email:
+                      type: string
+                    second_email:
+                      type: string
+                    old_email:
+                      type: string
+                    city:
+                      type: string
+                    state:
+                      type: string
+                    phone:
+                      type: string
+                    fax:
+                      type: string
+                    address:
+                      type: string
+                    cell_phone:
+                      type: string
+                    zip:
+                      type: string
+                    country_code:
+                      type: integer
+                    gmt_offset:
+                      type: integer
+                    publish_email:
+                      type: boolean
+                    origin_city:
+                      type: string
+                    origin_state:
+                      type: string
+                    origin_country_code:
+                      type: integer
+                more_info:
+                  type: object
+                  properties:
+                    gender:
+                      type: integer
+                    homepage:
+                      type: string
+                    birth_year:
+                      type: integer
+                    birth_month:
+                      type: integer
+                    birth_day:
+                      type: integer
+                    lang1:
+                      type: integer
+                    lang2:
+                      type: integer
+                    lang3:
+                      type: integer
+                work_info:
+                  type: object
+                  properties:
+                    company:
+                      type: string
+                    department:
+                      type: string
+                    department_code:
+                      type: integer
+                      description: Code of the list of departments, or 0. A code sets the department to the name in the list.
+                    pager:
+                      type: string
+                    position:
+                      type: string
+                    occupation_code:
+                      type: integer
+                    address:
+                      type: string
+                    city:
+                      type: string
+                    state:
+                      type: string
+                    zip:
+                      type: string
+                    country_code:
+                      type: integer
+                    phone:
+                      type: string
+                    fax:
+                      type: string
+                    web_page:
+                      type: string
+                notes:
+                  type: string
+                interests:
+                  type: object
+                  properties:
+                    code1:
+                      type: integer
+                    keyword1:
+                      type: string
+                    code2:
+                      type: integer
+                    keyword2:
+                      type: string
+                    code3:
+                      type: integer
+                    keyword3:
+                      type: string
+                    code4:
+                      type: integer
+                    keyword4:
+                      type: string
+                affiliations:
+                  type: object
+                  properties:
+                    past_code1:
+                      type: integer
+                    past_keyword1:
+                      type: string
+                    past_code2:
+                      type: integer
+                    past_keyword2:
+                      type: string
+                    past_code3:
+                      type: integer
+                    past_keyword3:
+                      type: string
+                    current_code1:
+                      type: integer
+                    current_keyword1:
+                      type: string
+                    current_code2:
+                      type: integer
+                    current_keyword2:
+                      type: string
+                    current_code3:
+                      type: integer
+                    current_keyword3:
+                      type: string
+                permissions:
+                  type: object
+                  properties:
+                    auth_required:
+                      type: boolean
+                    web_aware:
+                      type: boolean
+                    allow_spam:
+                      type: boolean
+                charset:
+                  type: string
+                  description: |
+                    Windows code page of a client before ICQ 2002, one of the values of
+                    ICBM_LEGACY_CHARSET. Empty means that the server chooses it from the
+                    country of the user. An update without this field keeps the stored one.
+                must_change_password:
+                  type: boolean
+                  description: |
+                    Makes ICQ Groupware ask the user for a new password at the next login. An
+                    update without this field keeps the stored value.
+                can_broadcast:
+                  type: boolean
+                  description: |
+                    Lets the user send broadcasts with ICQ Groupware from the next login on. An
+                    update without this field keeps the stored value.
+      responses:
+        '204':
+          description: Profile updated
+        '400':
+          description: Invalid body, value too long, unknown charset or not an ICQ account
+        '404':
+          description: User not found
 
   /session:
     get:
@@ -972,6 +1356,485 @@ paths:
                       items:
                         type: string
 
+  /icq/catalog/{catalog}:
+    get:
+      summary: List the entries of an ICQ catalog.
+      description: |
+        Legacy ICQ clients (protocol versions 1 to 5) load four lists from the server:
+        - `servers`: servers that the client can connect to
+        - `programs`: external programs, such as games and phones, that two users start together
+        - `tips`: texts of the tip window
+        - `chat-groups`: groups of the random chat (from ICQ 98a on)
+        - `announcements`: messages of the server to all users (ICQ 1.111, Groupware and
+          98a). A client gets the last ten.
+
+        ICQ 99a gets no tips, and ICQ 99b, 2000a and the clients for Macintosh, Palm OS,
+        Windows CE and Java get none of the lists.
+      parameters:
+        - name: catalog
+          in: path
+          required: true
+          description: The name of the list.
+          schema:
+            type: string
+            enum: [ servers, programs, tips, chat-groups, announcements ]
+      responses:
+        '200':
+          description: The entries in the order of their IDs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ICQCatalogEntry'
+        '404':
+          description: Catalog not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+    post:
+      summary: Add an entry to an ICQ catalog.
+      description: |
+        Clients load the entry after their next login. An entry can't be changed:
+        delete it and add a new one. Chat groups with the numbers 1 to 11
+        replace the groups that ICQ 98a and 99a install.
+      parameters:
+        - name: catalog
+          in: path
+          required: true
+          description: The name of the list.
+          schema:
+            type: string
+            enum: [ servers, programs, tips, chat-groups, announcements ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ICQCatalogEntry'
+            examples:
+              server:
+                value: { "host": "icq.example.com", "port": 4000 }
+              tip:
+                value: { "text": "Press F1 for help." }
+              chat-group:
+                value: { "group": 20, "name": "Music" }
+              program:
+                value: { "program": { "name": "Chess", "kind": 2, "executable": "chess.exe", "command": "%i", "home_page": "http://www.example.com/" } }
+      responses:
+        '201':
+          description: Entry added.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogEntry'
+        '400':
+          description: Malformed input body or an entry that clients cannot load.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '404':
+          description: Catalog not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '409':
+          description: The chat group exists or the catalog has no IDs left.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+
+  /icq/catalog/{catalog}/original:
+    post:
+      summary: Add the original entries to an ICQ catalog.
+      description: |
+        Adds the programs or the random chat groups that the ICQ servers of 1997 and the
+        installation of ICQ 98a had. Programs whose name and groups whose number is
+        already in the list are left out, so the request can be repeated.
+
+        ICQ 98a (from version 1.07 on) and 99a bring these programs and groups
+        themselves and don't load them. Deleting an entry here doesn't remove it from
+        these clients. The home pages and servers of the programs are
+        example addresses.
+      parameters:
+        - name: catalog
+          in: path
+          required: true
+          description: The name of the list.
+          schema:
+            type: string
+            enum: [ programs, chat-groups ]
+      responses:
+        '200':
+          description: The added entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ICQCatalogEntry'
+        '404':
+          description: The catalog does not exist or has no original entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '409':
+          description: The catalog has no IDs left.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+
+  /icq/catalog/{catalog}/{id}:
+    delete:
+      summary: Delete an entry from an ICQ catalog.
+      description: |
+        Clients that have loaded the entry remove it after their next login. Tips and
+        the entries of ICQ 1.x clients stay on the client.
+      parameters:
+        - name: catalog
+          in: path
+          required: true
+          description: The name of the list.
+          schema:
+            type: string
+            enum: [ servers, programs, tips, chat-groups, announcements ]
+        - name: id
+          in: path
+          required: true
+          description: The ID of the entry.
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Entry deleted.
+        '400':
+          description: Invalid entry ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '404':
+          description: Catalog or entry not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '409':
+          description: The catalog has no IDs left.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+
+  /icq/activelist:
+    get:
+      summary: Get the ActiveLists.
+      description: |
+        ActiveLists are the moderated lists of ICQ 99b and 2000a. The program that hosts
+        a list registers it and logs in with its number. The texts are what the host has
+        published.
+      responses:
+        '200':
+          description: The lists in the order of their numbers.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ICQActiveList'
+  /icq/activelist/{uin}:
+    delete:
+      summary: Remove an ActiveList.
+      description: |
+        The host is disconnected at its next keepalive and can't log in again. The number
+        is not used for another list or user.
+      parameters:
+        - name: uin
+          in: path
+          required: true
+          description: The number of the list.
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: List removed.
+        '400':
+          description: Invalid number.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '404':
+          description: List not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+  /icq/broadcast:
+    get:
+      summary: Get the stored broadcasts.
+      responses:
+        '200':
+          description: The broadcasts in the order of their times.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ICQBroadcast'
+    post:
+      summary: Store a broadcast from the administrator.
+      description: |
+        Only ICQ Groupware clients get it. They ask for new broadcasts after the login and
+        once an hour. A client that has not shown any broadcast yet doesn't get stored ones.
+        Broadcasts are kept for a year.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                department:
+                  type: integer
+                  description: Code of the receiving department, 0 for all users.
+                subject:
+                  type: string
+                  description: Up to 128 characters.
+                text:
+                  type: string
+                  description: Up to 2000 characters.
+                url:
+                  type: string
+                  description: Up to 256 characters.
+                button:
+                  type: string
+                  description: Label of the button that opens the URL. Up to 128 characters.
+      responses:
+        '201':
+          description: Broadcast stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQBroadcast'
+        '400':
+          description: Malformed input, a text that is too long, no text at all or an unknown department.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+  /icq/broadcast/{id}:
+    delete:
+      summary: Delete a stored broadcast.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Broadcast deleted.
+        '400':
+          description: Invalid ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '404':
+          description: Broadcast not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+  /icq/department:
+    get:
+      summary: Get the departments.
+      description: |
+        ICQ Groupware clients offer these departments in the details of a user and in a
+        search, if `ICQ_LEGACY_DEPARTMENTS_ENABLED` is set.
+      responses:
+        '200':
+          description: The departments in the order of their codes.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version:
+                    type: integer
+                    description: Grows with every change of the list.
+                  departments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ICQDepartment'
+    put:
+      summary: Replace the list of departments.
+      description: |
+        Members of a department get its new name, and no department if it is not on the
+        list. Clients get the list at their next login.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/ICQDepartment'
+      responses:
+        '204':
+          description: List replaced.
+        '400':
+          description: Malformed input, a code used twice, a wrong name, or a list too long for the clients.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+  /icq/registration:
+    get:
+      summary: Get the requests for an account.
+      description: |
+        Users of ICQ Groupware can send them if `ICQ_LEGACY_REGISTRATION_REQUESTS` is set.
+        A request is deleted after 30 days.
+      responses:
+        '200':
+          description: The requests in the order of their arrival.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                    received:
+                      type: string
+                      format: date-time
+                    address:
+                      type: string
+                      description: IP address of the client.
+                    reason:
+                      type: string
+                      description: Text to the administrator.
+                    profile:
+                      type: object
+                      description: The details of the user in the form of `/user/{screenname}/icq`, with `uin` 0.
+  /icq/registration/{id}/accept:
+    post:
+      summary: Create an account from a request.
+      description: |
+        The account gets the details of the request, and the request is deleted. ICQ
+        Groupware asks the user for a new password at the first login. The user has to
+        learn the number and the password in another way, for example by email.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uin, password]
+              properties:
+                uin:
+                  type: integer
+                password:
+                  type: string
+      responses:
+        '201':
+          description: Account created.
+        '400':
+          description: Invalid ID, UIN or password. The answer is JSON or plain text.
+        '404':
+          description: Request not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '409':
+          description: The UIN is in use. The answer is plain text.
+  /icq/registration/{id}:
+    delete:
+      summary: Delete a request for an account.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Request deleted.
+        '400':
+          description: Invalid ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '404':
+          description: Request not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+  /icq/usage:
+    get:
+      summary: Get the use of legacy ICQ clients by day.
+      description: |
+        Sums up the daily usage reports of legacy ICQ clients. The server stores them
+        only if `ICQ_LEGACY_USAGE_STATISTICS` is set, and not for users who refused to
+        take part in the anonymous survey of their client. ICQ 99b has no such question.
+        ICQ 1.02 and 2000a send no reports. Reports are kept for up to a year.
+      responses:
+        '200':
+          description: One item for each day (UTC) with reports.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ICQUsageDay'
+    delete:
+      summary: Delete all usage reports.
+      responses:
+        '204':
+          description: Reports deleted.
+  /icq/usage/{uin}:
+    get:
+      summary: Get the usage reports of a legacy ICQ user.
+      parameters:
+        - name: uin
+          in: path
+          required: true
+          description: The UIN of the user.
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: The reports in the order of their arrival.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ICQUsageReport'
+        '400':
+          description: Invalid UIN.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
   /bart:
     get:
       summary: Get BART entries by type
@@ -1663,6 +2526,294 @@ components:
           description: Response message describing the result or error.
       required:
         - message
+
+    ICQUsageCounts:
+      type: object
+      properties:
+        opened:
+          type: integer
+          description: Send windows opened.
+        sent:
+          type: integer
+        received:
+          type: integer
+        seconds:
+          type: integer
+          description: Time for which the send windows were open. ICQ 1.x reports none.
+
+    ICQBroadcast:
+      type: object
+      properties:
+        id:
+          type: integer
+        sender:
+          type: integer
+          description: UIN of the sender, 1 for the administrator.
+        department:
+          type: integer
+          description: Code of the receiving department, 0 for all users.
+        subject:
+          type: string
+        text:
+          type: string
+        url:
+          type: string
+        button:
+          type: string
+          description: Label of the button that opens the URL.
+        sent:
+          type: string
+          format: date-time
+    ICQDepartment:
+      type: object
+      properties:
+        code:
+          type: integer
+          description: From 1 to 65535.
+        name:
+          type: string
+          description: Up to 40 characters.
+    ICQActiveList:
+      type: object
+      properties:
+        uin:
+          type: integer
+          description: The number of the list.
+        owner:
+          type: integer
+          description: The UIN of the owner.
+        title:
+          type: string
+        homepage:
+          type: string
+        short_description:
+          type: string
+        description:
+          type: string
+        requirements:
+          type: string
+          description: What the list expects from its members.
+        language1:
+          type: integer
+        language2:
+          type: integer
+        category:
+          type: integer
+          description: The code of an interest, or 0.
+        keywords:
+          type: string
+        security:
+          type: integer
+          description: |
+            Sum of 1 (users may ask for membership), 2 (guests may log in) and 4 (membership
+            needs an authorization).
+        hidden:
+          type: boolean
+          description: Clients see only the number and the online state of the list.
+        members:
+          type: integer
+        members_online:
+          type: integer
+        created:
+          type: string
+          format: date-time
+    ICQUsageDay:
+      type: object
+      properties:
+        day:
+          type: string
+          format: date
+        users:
+          type: integer
+        builds:
+          type: object
+          description: Users by build number of the client.
+          additionalProperties:
+            type: integer
+        occupations:
+          type: object
+          description: Users by their answer in the survey.
+          additionalProperties:
+            type: integer
+        used_at:
+          type: object
+          description: Users by the place where they use ICQ.
+          additionalProperties:
+            type: integer
+        events:
+          type: object
+          description: |
+            Counts by type of event: `message`, `chat`, `file`, `url`, `program`, `contacts`,
+            `phone`, `web_pager`, `email_express` and `email`.
+          additionalProperties:
+            $ref: '#/components/schemas/ICQUsageCounts'
+        chat_windows:
+          type: integer
+        chat_seconds:
+          type: integer
+        window_seconds:
+          type: integer
+          description: Time online with an open ICQ window (from ICQ 98a on).
+        connected_seconds:
+          type: integer
+          description: Time online (from ICQ 98a 1.20 on).
+
+    ICQUsageReport:
+      type: object
+      properties:
+        received:
+          type: string
+          format: date-time
+        period_start:
+          type: string
+          format: date-time
+          description: Time of the report before. Not set in the first report.
+        build:
+          type: integer
+          description: Build number of the client.
+        occupation:
+          type: string
+        used_at:
+          type: string
+        contacts:
+          type: integer
+          description: Length of the contact list.
+        events:
+          type: object
+          description: |
+            Counts by type of event: `message`, `chat`, `file`, `url`, `program`, `contacts`,
+            `phone`, `web_pager`, `email_express` and `email`.
+          additionalProperties:
+            $ref: '#/components/schemas/ICQUsageCounts'
+        chat_windows:
+          type: integer
+        chat_seconds:
+          type: integer
+        window_seconds:
+          type: integer
+          description: Time online with an open ICQ window (from ICQ 98a on).
+        connected_seconds:
+          type: integer
+          description: Time online (from ICQ 98a 1.20 on).
+
+    ICQCatalogMessage:
+      type: object
+      properties:
+        message:
+          type: string
+
+    ICQCatalogEntry:
+      type: object
+      description: An entry of a list for legacy ICQ clients. The catalog decides which fields are used.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        host:
+          type: string
+          maxLength: 259
+          description: Name or address of a server (`servers`).
+        port:
+          type: integer
+          description: UDP port of a server (`servers`).
+        text:
+          type: string
+          maxLength: 511
+          description: Text of a tip (`tips`), at most 511 bytes.
+        group:
+          type: integer
+          minimum: 1
+          maximum: 32767
+          description: Number of a chat group (`chat-groups`).
+        name:
+          type: string
+          maxLength: 259
+          description: Name of a chat group (`chat-groups`).
+        preinstalled:
+          type: boolean
+          description: |
+            Set for chat groups that ICQ 98a 1.07 to 99a bring with their installation.
+            These clients don't get the entry.
+        link:
+          type: string
+          maxLength: 100
+          description: Address that the button of an announcement opens.
+        link_name:
+          type: string
+          maxLength: 100
+          description: Caption of the button of an announcement.
+        date:
+          type: string
+          maxLength: 100
+          description: Date of an announcement as a text. ICQ 98a shows it as it is.
+        program:
+          $ref: '#/components/schemas/ICQProgram'
+
+    ICQProgram:
+      type: object
+      description: An external program (`programs`). Its texts together have at most about 600 bytes.
+      required:
+        - name
+        - kind
+      properties:
+        name:
+          type: string
+        kind:
+          type: integer
+          enum: [ 1, 2, 3, 4, 6, 8 ]
+          description: |
+            How the client starts the program:
+            - 1: opens a file, generated from `command`, by its `extension`
+            - 2: runs `executable` with the command line `command`
+            - 3: runs `executable` with a file generated from `command`
+            - 4: one user runs `executable`, the other `server_executable`
+            - 6: like 1, with a server and parameters to choose
+            - 8: like 2, with a server and parameters to choose (from ICQ 98a on)
+
+            ICQ 1.x clients get only the kinds 1 to 3.
+        extension:
+          type: string
+          maxLength: 19
+        executable:
+          type: string
+        home_page:
+          type: string
+          description: Web page for users who don't have the program.
+        command:
+          type: string
+          description: Command line or file template. `%i` stands for the address of the other user or of the chosen server, `%h` for the nickname, `%1` to `%3` for the chosen parameters.
+        server_executable:
+          type: string
+        server_command:
+          type: string
+        servers:
+          type: array
+          description: Servers to choose from (kinds 4, 6 and 8).
+          items:
+            type: string
+        params:
+          type: array
+          maxItems: 3
+          description: Parameters to choose (kinds 6 and 8).
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              changeable:
+                type: boolean
+                description: Lets the invited user choose another value.
+              values:
+                type: array
+                minItems: 1
+                description: The choices. The first one is the default.
+                items:
+                  type: string
+        preinstalled:
+          type: boolean
+          description: |
+            Set for programs that ICQ 98a 1.07 to 99a bring with their installation.
+            These clients don't get the entry.
 
     BARTType:
       type: integer

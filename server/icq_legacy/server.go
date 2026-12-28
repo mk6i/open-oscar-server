@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -45,10 +46,12 @@ type LegacyServer struct {
 	dispatcher *ProtocolDispatcher
 	logger     *slog.Logger
 
+	queue    *packetQueue
 	stopChan chan struct{}
 	wg       sync.WaitGroup
 	mu       sync.RWMutex
 	running  bool
+	proxied  map[netip.AddrPort]func(packet []byte) error // clients of the SOCKS proxy
 }
 
 // NewLegacyServer creates a new legacy ICQ server
@@ -58,13 +61,16 @@ func NewLegacyServer(
 	dispatcher *ProtocolDispatcher,
 	logger *slog.Logger,
 ) *LegacyServer {
-	return &LegacyServer{
+	server := &LegacyServer{
 		config:     cfg,
 		sessions:   sessions,
 		dispatcher: dispatcher,
 		logger:     logger,
 		stopChan:   make(chan struct{}),
+		proxied:    make(map[netip.AddrPort]func(packet []byte) error),
 	}
+	server.queue = newPacketQueue(server.handlePacket)
+	return server
 }
 
 // Start begins listening for legacy ICQ connections
@@ -111,12 +117,53 @@ func (s *LegacyServer) Start(ctx context.Context) error {
 		s.sessions.StartCleanupRoutine(s.config.SessionTimeout/2, s.stopChan)
 	})
 
+	// Start retransmission of unacknowledged packets
+	s.wg.Go(func() {
+		s.retransmitLoop()
+	})
+
 	// Start packet receive loop
 	s.wg.Go(func() {
 		s.receiveLoop(ctx)
 	})
 
 	return nil
+}
+
+// retransmitLoop checks every second for packets to send again.
+func (s *LegacyServer) retransmitLoop() {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stopChan:
+			return
+		case now := <-ticker.C:
+			s.retransmit(now)
+		}
+	}
+}
+
+// retransmit sends unacknowledged packets again and ends the sessions whose
+// client does not answer. A client that still runs then connects again.
+func (s *LegacyServer) retransmit(now time.Time) {
+	var dead []*LegacySession
+	for _, session := range s.sessions.GetAllSessions() {
+		due, alive := session.takeDue(now)
+		if !alive {
+			dead = append(dead, session)
+			continue
+		}
+		for _, packet := range due {
+			_ = s.SendPacket(session.Addr, packet)
+		}
+	}
+	if len(dead) > 0 {
+		s.sessions.expire(dead)
+	}
+	for _, session := range dead {
+		s.dispatcher.sendSessionEnded(session)
+	}
 }
 
 // Stop gracefully shuts down the server
@@ -183,12 +230,18 @@ func (s *LegacyServer) receiveLoop(ctx context.Context) {
 			continue
 		}
 
+		if s.proxyOf(addr) != nil {
+			s.logger.Debug("dropping packet that bypasses the proxy", "addr", addr)
+			continue
+		}
+
 		// Copy packet data to avoid buffer reuse issues
 		packet := make([]byte, n)
 		copy(packet, buf[:n])
 
-		// Handle packet in goroutine to not block receive loop
-		go s.handlePacket(addr, packet)
+		if !s.queue.add(addr, packet) {
+			s.logger.Debug("too many packets waiting, dropping packet", "addr", addr)
+		}
 	}
 }
 
@@ -250,7 +303,12 @@ func (s *LegacyServer) SendPacket(addr *net.UDPAddr, packet []byte) error {
 		"hex", fmt.Sprintf("%X", packet),
 	)
 
-	_, err := conn.WriteToUDP(packet, addr)
+	var err error
+	if reply := s.proxyOf(addr); reply != nil {
+		err = reply(packet)
+	} else {
+		_, err = conn.WriteToUDP(packet, addr)
+	}
 	if err != nil {
 		s.logger.Debug("failed to send packet",
 			"err", err,
@@ -268,32 +326,8 @@ func (s *LegacyServer) SendToSession(session *LegacySession, packet []byte) erro
 	if session == nil || session.Addr == nil {
 		return errors.New("invalid session")
 	}
+	session.trackSent(packet, time.Now())
 	return s.SendPacket(session.Addr, packet)
-}
-
-// BroadcastToAll sends a packet to all connected sessions
-func (s *LegacyServer) BroadcastToAll(packet []byte) {
-	sessions := s.sessions.GetAllSessions()
-	for _, session := range sessions {
-		if err := s.SendToSession(session, packet); err != nil {
-			s.logger.Debug("broadcast send failed",
-				"uin", session.UIN,
-				"err", err,
-			)
-		}
-	}
-}
-
-// IsRunning returns whether the server is currently running
-func (s *LegacyServer) IsRunning() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.running
-}
-
-// SessionCount returns the number of active sessions
-func (s *LegacyServer) SessionCount() int {
-	return s.sessions.Count()
 }
 
 // ListenAndServe starts the server and blocks until it's stopped.

@@ -112,22 +112,6 @@ type AuthResult struct {
 	oscarSession *state.SessionInstance
 }
 
-// MessageResult contains message routing info from the service layer.
-// Returned by ProcessMessage method after handling a message send request.
-type MessageResult struct {
-	// Delivered indicates whether the message was delivered to an online user
-	Delivered bool
-
-	// StoredOffline indicates whether the message was stored for offline delivery
-	StoredOffline bool
-
-	// TargetOnline indicates whether the target user is currently online
-	TargetOnline bool
-
-	// TargetVersion is the protocol version of the target user (for cross-protocol routing)
-	TargetVersion uint16
-}
-
 // ContactListResult contains online status for contacts from the service layer.
 // Returned by ProcessContactList method after processing a contact list.
 type ContactListResult struct {
@@ -149,6 +133,10 @@ type ContactStatus struct {
 
 	// Version is the protocol version the contact is using
 	Version uint16
+
+	// AuthRequired indicates that the contact was refused because the user has
+	// no authorization from them
+	AuthRequired bool
 }
 
 // StatusChangeResult contains notification targets from the service layer.
@@ -168,75 +156,6 @@ type NotifyTarget struct {
 	Version uint16
 }
 
-// UserInfoResult contains user info for protocol responses.
-// Returned by GetUserInfoForProtocol method when retrieving user profile data.
-// Contains both basic fields (available in all protocol versions) and extended
-// fields (available in V3/V5 protocols).
-type UserInfoResult struct {
-	// Basic fields (all protocol versions)
-
-	// UIN is the user's ICQ identification number
-	UIN uint32
-
-	// Nickname is the user's display name
-	Nickname string
-
-	// FirstName is the user's first name
-	FirstName string
-
-	// LastName is the user's last name
-	LastName string
-
-	// Email is the user's email address
-	Email string
-
-	// Gender is the user's gender (0=not specified, 1=female, 2=male)
-	Gender uint8
-
-	// Age is the user's age in years
-	Age uint8
-
-	// Status is the user's current status value
-	Status uint32
-
-	// Online indicates whether the user is currently online
-	Online bool
-
-	// AuthRequired indicates whether authorization is required to add this user (0=yes, 1=no)
-	AuthRequired uint8
-
-	// Extended fields (V3/V5 protocols)
-
-	// City is the user's city of residence
-	City string
-
-	// State is the user's state/province of residence
-	State string
-
-	// Country is the user's country code
-	Country uint16
-
-	// Phone is the user's phone number
-	Phone string
-
-	// Homepage is the user's personal website URL
-	Homepage string
-
-	// About is the user's "about me" text
-	About string
-
-	// Work info
-
-	// Company is the user's employer name
-	Company string
-
-	// Department is the user's department within their company
-	Department string
-
-	// Position is the user's job title
-	Position string
-}
-
 // UserAddResult contains user add outcome from the service layer.
 // Returned by ProcessUserAdd method after processing a contact addition.
 type UserAddResult struct {
@@ -251,6 +170,10 @@ type UserAddResult struct {
 
 	// SendYouWereAdded indicates whether to send a "you were added" notification to the target
 	SendYouWereAdded bool
+
+	// AuthRequired indicates that the contact was refused because the user has
+	// no authorization from them
+	AuthRequired bool
 }
 
 // LegacyOfflineMessage represents an offline message stored for later delivery.
@@ -339,99 +262,10 @@ type LegacyUserSearchResult struct {
 	Lang3 uint8
 }
 
-// WhitePagesSearchCriteria contains all the search criteria for white pages search.
-// This is used by the V5 META_SEARCH_WHITE (0x0532) and META_SEARCH_WHITE2 (0x0533) commands.
-// From iserverd v5_search_by_white() and v5_search_by_white2() in search.cpp.
-type WhitePagesSearchCriteria struct {
-	// Personal information
-
-	// FirstName filters by user's first name (partial match).
-	FirstName string
-
-	// LastName filters by user's last name (partial match).
-	LastName string
-
-	// Nickname filters by user's nickname (partial match).
-	Nickname string
-
-	// Email filters by user's email address (exact match).
-	Email string
-
-	// Age range
-
-	// MinAge is the minimum age for the search range (0 = no minimum).
-	MinAge uint16
-
-	// MaxAge is the maximum age for the search range (0 = no maximum).
-	MaxAge uint16
-
-	// Demographics
-
-	// Gender filters by gender (0=unspecified, 1=female, 2=male).
-	Gender uint8
-
-	// Language filters by language code (1-127, 0=unspecified).
-	Language uint8
-
-	// Location
-
-	// City filters by city name (case-insensitive partial match).
-	City string
-
-	// State filters by state/province name (case-insensitive partial match).
-	State string
-
-	// Country filters by country code (0=unspecified).
-	Country uint16
-
-	// Work information
-
-	// Company filters by company name (case-insensitive partial match).
-	Company string
-
-	// Department filters by department name.
-	Department string
-
-	// Position filters by job title (case-insensitive partial match).
-	Position string
-
-	// WorkCode filters by occupation code (0=unspecified).
-	WorkCode uint8
-
-	// Past affiliations
-
-	// PastCode is the past affiliation category code.
-	PastCode uint16
-
-	// PastKeywords contains keywords for past affiliation search.
-	PastKeywords string
-
-	// Interests
-
-	// InterestIndex is the interest category index for filtering.
-	InterestIndex uint16
-
-	// InterestKeywords contains keywords for interest-based search.
-	InterestKeywords string
-
-	// Current affiliations
-
-	// AffiliationIndex is the affiliation category index for filtering.
-	AffiliationIndex uint16
-
-	// AffiliationKeywords contains keywords for affiliation-based search.
-	AffiliationKeywords string
-
-	// Homepage category (White2 only)
-
-	// HomepageIndex is the homepage category index for filtering.
-	HomepageIndex uint16
-
-	// HomepageKeywords contains keywords for homepage category search.
-	HomepageKeywords string
-
-	// Search options
-
-	// OnlineOnly restricts results to currently online users when true.
-	OnlineOnly bool
+// ActiveListRegistration is a request for a new ActiveList.
+type ActiveListRegistration struct {
+	Owner         uint32
+	OwnerPassword string
+	Password      string // of the list
+	Random        uint32 // the same in repeated requests
 }

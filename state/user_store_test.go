@@ -4355,6 +4355,34 @@ func TestSQLiteUserStore_PermitDenyTransitionIntegration(t *testing.T) {
 	assert.ElementsMatch(t, relationships, expect)
 }
 
+func TestSQLiteUserStore_FindByICQ_deletedAccount(t *testing.T) {
+	defer func() {
+		assert.NoError(t, os.Remove(testFile))
+	}()
+	f, err := NewSQLiteUserStore(testFile)
+	assert.NoError(t, err)
+	ctx := context.Background()
+	sn := NewIdentScreenName("100001")
+	assert.NoError(t, f.InsertUser(ctx, User{IdentScreenName: sn}))
+	assert.NoError(t, f.SetBasicInfo(ctx, sn, ICQBasicInfo{Nickname: "Alice", EmailAddress: "alice@test.lan", PublishEmail: true}))
+	assert.NoError(t, f.SetInterests(ctx, sn, ICQInterests{Code1: 5, Keyword1: "radio"}))
+
+	found := func() []bool {
+		_, uinErr := f.FindByUIN(ctx, 100001)
+		_, emailErr := f.FindByICQEmail(ctx, "alice@test.lan")
+		byName, err := f.FindByICQName(ctx, "", "", "Alice")
+		assert.NoError(t, err)
+		byInterest, err := f.FindByICQInterests(ctx, 5, []string{"radio"})
+		assert.NoError(t, err)
+		byKeyword, err := f.FindByICQKeyword(ctx, "radio")
+		assert.NoError(t, err)
+		return []bool{uinErr == nil, emailErr == nil, len(byName) == 1, len(byInterest) == 1, len(byKeyword) == 1}
+	}
+	assert.Equal(t, []bool{true, true, true, true, true}, found())
+	assert.NoError(t, f.UpdateSuspendedStatus(ctx, wire.LoginErrDeletedAccount, sn))
+	assert.Equal(t, []bool{false, false, false, false, false}, found())
+}
+
 func TestSQLiteUserStore_UpdateSuspendedStatus(t *testing.T) {
 	defer func() {
 		assert.NoError(t, os.Remove(testFile))
@@ -4687,4 +4715,22 @@ func TestSQLiteUserStore_RecordPreAuth_unknownUser(t *testing.T) {
 		owner.String(), unknownRequester.String()).Scan(&count)
 	require.NoError(t, err)
 	assert.Equal(t, 0, count)
+}
+
+func TestSQLiteUserStore_SetICQInfo_charset(t *testing.T) {
+	defer func() { assert.NoError(t, os.Remove(testFile)) }()
+	store, err := NewSQLiteUserStore(testFile)
+	assert.NoError(t, err)
+
+	name := NewIdentScreenName("100003")
+	assert.NoError(t, store.InsertUser(t.Context(), User{IdentScreenName: name, DisplayScreenName: "100003", IsICQ: true}))
+	user, err := store.User(t.Context(), name)
+	assert.NoError(t, err)
+	assert.Empty(t, user.ICQInfo.Charset)
+
+	want := ICQInfo{Basic: ICQBasicInfo{SecondEmail: "b@test.lan", OldEmail: "c@test.lan"}, Charset: "Windows1253", HomepageCategory: ICQHomepageCategory{Description: "a page"}}
+	assert.NoError(t, store.SetICQInfo(t.Context(), name, want))
+	user, err = store.User(t.Context(), name)
+	assert.NoError(t, err)
+	assert.Equal(t, want, user.ICQInfo)
 }

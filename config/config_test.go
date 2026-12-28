@@ -1581,3 +1581,73 @@ func contains(s, substr string) bool {
 				return false
 			}())))
 }
+
+func TestLegacyCharset(t *testing.T) {
+	for _, name := range legacyCharsetNames {
+		charset, ok := LegacyCharset(" " + strings.ToUpper(name))
+		assert.True(t, ok)
+		assert.Equal(t, name, LegacyCharsetName(charset))
+	}
+	_, ok := LegacyCharset("utf-8")
+	assert.False(t, ok)
+	assert.Empty(t, LegacyCharsetName(nil))
+}
+
+func TestICQLegacyConfig_ParseRelay(t *testing.T) {
+	cfg := ICQLegacyConfig{RelayAdvertisedIP: "192.0.2.1", RelayPorts: "41000 - 41999"}
+	address, first, last, err := cfg.ParseRelay()
+	assert.NoError(t, err)
+	assert.Equal(t, "192.0.2.1", address.String())
+	assert.Equal(t, []uint16{41000, 41999}, []uint16{first, last})
+	for _, cfg := range []ICQLegacyConfig{
+		{RelayPorts: "1-2"}, {RelayAdvertisedIP: "0.0.0.0", RelayPorts: "1-2"}, {RelayAdvertisedIP: "::1", RelayPorts: "1-2"},
+		{RelayAdvertisedIP: "192.0.2.1"}, {RelayAdvertisedIP: "192.0.2.1", RelayPorts: "0-5"},
+		{RelayAdvertisedIP: "192.0.2.1", RelayPorts: "9-5"}, {RelayAdvertisedIP: "192.0.2.1", RelayPorts: "1-70000"},
+	} {
+		cfg.Enabled, cfg.RelayEnabled = true, true
+		_, _, _, err := cfg.ParseRelay()
+		assert.Error(t, err)
+		assert.Error(t, (&Config{ICQLegacy: cfg}).Validate())
+	}
+}
+
+func TestICQLegacyConfig_ParseSocks(t *testing.T) {
+	cfg := ICQLegacyConfig{SocksAdvertisedIP: "192.0.2.1", SocksPorts: "42000-42999"}
+	address, first, last, err := cfg.ParseSocks()
+	assert.NoError(t, err)
+	assert.Equal(t, "192.0.2.1", address.String())
+	assert.Equal(t, []uint16{42000, 42999}, []uint16{first, last})
+	for _, cfg := range []ICQLegacyConfig{
+		{SocksPorts: "1-2", SocksListener: "0.0.0.0:1080"},
+		{SocksAdvertisedIP: "192.0.2.1", SocksPorts: "9-5", SocksListener: "0.0.0.0:1080"},
+		{SocksAdvertisedIP: "192.0.2.1", SocksPorts: "1-2", SocksListener: "1080"},
+	} {
+		cfg.Enabled, cfg.SocksEnabled, cfg.RelayEnabled = true, true, true
+		cfg.RelayAdvertisedIP, cfg.RelayPorts = "192.0.2.1", "41000-41999"
+		assert.ErrorContains(t, (&Config{ICQLegacy: cfg}).Validate(), "ICQ_LEGACY_SOCKS")
+	}
+	cfg.Enabled, cfg.SocksEnabled, cfg.SocksListener = true, true, "0.0.0.0:1080"
+	assert.ErrorContains(t, (&Config{ICQLegacy: cfg}).Validate(), "ICQ_LEGACY_RELAY_ENABLED")
+}
+
+func TestICQLegacyConfig_ParseAIMNumbers(t *testing.T) {
+	tests := []struct {
+		value       string
+		first, last uint32
+		wantErr     bool
+	}{
+		{value: ""},
+		{value: "900000000-999999999", first: 900000000, last: 999999999},
+		{value: "10000 - 10000", first: 10000, last: 10000},
+		{value: "9999-20000", wantErr: true},
+		{value: "20000-10000", wantErr: true},
+		{value: "900000000", wantErr: true},
+		{value: "900000000-4000000000", wantErr: true},
+	}
+	for _, tt := range tests {
+		first, last, err := ICQLegacyConfig{AIMNumbers: tt.value}.ParseAIMNumbers()
+		assert.Equal(t, tt.wantErr, err != nil, tt.value)
+		assert.Equal(t, tt.first, first, tt.value)
+		assert.Equal(t, tt.last, last, tt.value)
+	}
+}

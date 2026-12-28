@@ -2168,19 +2168,20 @@ func TestOServiceService_SetUserInfoFields(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			buddyUpdateBroadcaster := newMockbuddyBroadcaster(t)
-			for _, params := range tc.mockParams.broadcastBuddyArrivedParams {
+			expectPresence := func(screenName state.IdentScreenName, invisible bool, err error) {
 				// One entry is one broadcast, so a duplicate fails the test.
 				buddyUpdateBroadcaster.EXPECT().
-					BroadcastBuddyArrived(mock.Anything, state.NewIdentScreenName(params.screenName.String()), mock.MatchedBy(func(userInfo wire.TLVUserInfo) bool {
-						return userInfo.ScreenName == params.screenName.String()
-					})).
-					Return(params.err).
+					BroadcastPresence(mock.Anything, mock.MatchedBy(func(sess *state.Session) bool {
+						return sess.IdentScreenName() == screenName && sess.Invisible() == invisible
+					}), []state.IdentScreenName(nil)).
+					Return(err).
 					Once()
 			}
+			for _, params := range tc.mockParams.broadcastBuddyArrivedParams {
+				expectPresence(state.NewIdentScreenName(params.screenName.String()), false, params.err)
+			}
 			for _, params := range tc.mockParams.broadcastBuddyDepartedParams {
-				buddyUpdateBroadcaster.EXPECT().
-					BroadcastBuddyDeparted(mock.Anything, params.screenName).
-					Return(params.err)
+				expectPresence(params.screenName, true, params.err)
 			}
 			messageRelayer := newMockMessageRelayer(t)
 			var relayedSNAC wire.SNACMessage
@@ -2245,7 +2246,7 @@ func TestOServiceService_SetUserInfoFields_ClearUnavailableStatus(t *testing.T) 
 
 			buddyBroadcaster := newMockbuddyBroadcaster(t)
 			buddyBroadcaster.EXPECT().
-				BroadcastBuddyArrived(mock.Anything, state.NewIdentScreenName("me"), mock.Anything).
+				BroadcastPresence(mock.Anything, mock.Anything, mock.Anything).
 				Return(nil).
 				Once()
 
@@ -4871,7 +4872,7 @@ func TestOServiceService_SetUserInfoFields_MultiInstance(t *testing.T) {
 
 			buddyBroadcaster := newMockbuddyBroadcaster(t)
 			buddyBroadcaster.EXPECT().
-				BroadcastBuddyArrived(mock.Anything, mock.Anything, mock.Anything).
+				BroadcastPresence(mock.Anything, mock.Anything, mock.Anything).
 				Return(nil).
 				Once()
 

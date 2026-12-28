@@ -95,6 +95,24 @@ packages:
       DirectoryManager:
         config:
           filename: "mock_directory_manager_test.go"
+      ICQCatalogManager:
+        config:
+          filename: "mock_icq_catalog_manager_test.go"
+      ICQUsageReportManager:
+        config:
+          filename: "mock_icq_usage_report_manager_test.go"
+      ICQActiveListManager:
+        config:
+          filename: "mock_icq_active_list_manager_test.go"
+      ICQRegistrationManager:
+        config:
+          filename: "mock_icq_registration_manager_test.go"
+      ICQBroadcastManager:
+        config:
+          filename: "mock_icq_broadcast_manager_test.go"
+      ICQDepartmentManager:
+        config:
+          filename: "mock_icq_department_manager_test.go"
       FeedBagRetriever:
         config:
           filename: "mock_feedbag_retriever_test.go"
@@ -222,9 +240,6 @@ packages:
       SessionRetriever:
         config:
           filename: "mock_session_retriever_test.go"
-      MessageRelayer:
-        config:
-          filename: "mock_message_relayer_test.go"
       BuddyBroadcaster:
         config:
           filename: "mock_buddy_broadcaster_test.go"
@@ -240,12 +255,6 @@ packages:
       ICQUserUpdater:
         config:
           filename: "mock_icq_user_updater_test.go"
-      FeedbagManager:
-        config:
-          filename: "mock_feedbag_manager_test.go"
-      RelationshipFetcher:
-        config:
-          filename: "mock_relationship_fetcher_test.go"
       BuddyListRegistry:
         config:
           filename: "mock_buddy_list_registry_test.go"
@@ -261,6 +270,36 @@ packages:
       ICBMService:
         config:
           filename: "mock_icbm_service_test.go"
+      ContactPreAuthorizer:
+        config:
+          filename: "mock_contact_pre_authorizer_test.go"
+      CatalogRetriever:
+        config:
+          filename: "mock_catalog_retriever_test.go"
+      UsageReportStore:
+        config:
+          filename: "mock_usage_report_store_test.go"
+      ActiveListStore:
+        config:
+          filename: "mock_active_list_store_test.go"
+      SignupWatchStore:
+        config:
+          filename: "mock_signup_watch_store_test.go"
+      ScreenNameNumberStore:
+        config:
+          filename: "mock_screen_name_number_store_test.go"
+      RegistrationRequestStore:
+        config:
+          filename: "mock_registration_request_store_test.go"
+      BroadcastStore:
+        config:
+          filename: "mock_broadcast_store_test.go"
+      DepartmentStore:
+        config:
+          filename: "mock_department_store_test.go"
+      RelationshipFetcher:
+        config:
+          filename: "mock_relationship_fetcher_test.go"
   github.com/mk6i/open-oscar-server/server/webapi:
     interfaces:
       BARTService:

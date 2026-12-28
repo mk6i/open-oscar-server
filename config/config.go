@@ -3,10 +3,12 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -245,12 +247,20 @@ type ICQLegacyConfig struct {
 	UDPListener        string        `envconfig:"ICQ_LEGACY_UDP_LISTENER" required:"false" basic:"0.0.0.0:4000" ssl:"0.0.0.0:4000" description:"UDP listener address for legacy ICQ protocols.\n\nFormat: HOST:PORT\n\nExamples:\n\t// All interfaces\n\t0.0.0.0:4000\n\t// Specific interface\n\t192.168.1.10:4000"`
 	SupportedVersions  []int         `envconfig:"ICQ_LEGACY_VERSIONS" required:"false" basic:"5" ssl:"5" description:"Comma-separated list of supported ICQ protocol versions. Valid values: 1, 2, 3, 4, 5 (V1 is experimental). For security reasons, it's not recommended to run V1-V4 on a public server."`
 	SessionTimeout     time.Duration `envconfig:"ICQ_LEGACY_SESSION_TIMEOUT" required:"false" basic:"120s" ssl:"120s" description:"Session timeout for legacy ICQ connections. Sessions are cleaned up after this duration of inactivity."`
-	KeepAliveInterval  time.Duration `envconfig:"ICQ_LEGACY_KEEPALIVE_INTERVAL" required:"false" basic:"120s" ssl:"120s" description:"Expected keep-alive interval from clients. Used for timeout calculations."`
 	AutoRegistration   bool          `envconfig:"ICQ_LEGACY_AUTO_REGISTRATION" required:"false" basic:"false" ssl:"false" description:"Allow automatic user registration from legacy clients. When enabled, new UINs can be created via the legacy protocol."`
+	AccountRequests    bool          `envconfig:"ICQ_LEGACY_REGISTRATION_REQUESTS" required:"false" basic:"false" ssl:"false" description:"Let users of ICQ Groupware ask the administrator for an account. The requests are available in the management API, which also creates the account. This client cannot create accounts itself, also not with ICQ_LEGACY_AUTO_REGISTRATION."`
 	DepartmentsEnabled bool          `envconfig:"ICQ_LEGACY_DEPARTMENTS_ENABLED" required:"false" basic:"false" ssl:"false" description:"Enable department listing feature (groupware functionality)."`
 	BroadcastEnabled   bool          `envconfig:"ICQ_LEGACY_BROADCAST_ENABLED" required:"false" basic:"true" ssl:"true" description:"Enable broadcast message functionality."`
-	WWPEnabled         bool          `envconfig:"ICQ_LEGACY_WWP_ENABLED" required:"false" basic:"true" ssl:"true" description:"Enable Web Pager (WWP) message support."`
+	UsageStatistics    bool          `envconfig:"ICQ_LEGACY_USAGE_STATISTICS" required:"false" basic:"false" ssl:"false" description:"Store the daily usage reports of legacy ICQ clients for up to a year, except for users who refused to take part in the anonymous survey of their client. ICQ 99b has no such question, and ICQ 1.02 and 2000a send no reports. The reports count sent and received events. They are stored with the UIN and are available in the management API."`
 	DirectConnections  []int         `envconfig:"ICQ_LEGACY_DIRECT_CONNECTIONS" required:"false" basic:"5" ssl:"5" description:"Comma-separated list of protocol versions that send real connection info (IP, port) in user online notifications. Disabled for privacy and interoperability. Required for peer-to-peer features (file transfer, direct chat). Example: 5 or 3,4,5"`
+	AIMNumbers         string        `envconfig:"ICQ_LEGACY_AIM_NUMBERS" required:"false" basic:"900000000-999999999" ssl:"900000000-999999999" description:"Range of numbers under which legacy ICQ clients see AIM users, who have a screen name instead of a number. A user gets a number with the first message to a legacy client, or when a legacy client searches for the screen name, and keeps it forever. Leave empty to give out no numbers; new AIM users then cannot write to legacy clients."`
+	RelayEnabled       bool          `envconfig:"ICQ_LEGACY_RELAY_ENABLED" required:"false" basic:"false" ssl:"false" description:"Carry the direct messages, chats and file transfers of legacy ICQ clients through this server. It hides the IP addresses of the users from each other, except in ActiveLists, reaches users behind a firewall for messages, and converts text between clients with different code pages. It replaces ICQ_LEGACY_DIRECT_CONNECTIONS, except between ICQ Groupware clients. External programs such as NetMeeting cannot connect through the relay."`
+	RelayAdvertisedIP  string        `envconfig:"ICQ_LEGACY_RELAY_ADVERTISED_IP" required:"false" basic:"127.0.0.1" ssl:"127.0.0.1" description:"IPv4 address at which clients reach the relay for legacy ICQ clients. Required when ICQ_LEGACY_RELAY_ENABLED is true."`
+	RelayPorts         string        `envconfig:"ICQ_LEGACY_RELAY_PORTS" required:"false" basic:"41000-41999" ssl:"41000-41999" description:"Range of TCP ports for the relay for legacy ICQ clients. Each user needs one port, and each chat and file transfer needs another one. Clients must reach them directly."`
+	SocksEnabled       bool          `envconfig:"ICQ_LEGACY_SOCKS_ENABLED" required:"false" basic:"false" ssl:"false" description:"Run a SOCKS5 proxy for legacy ICQ clients. It leads only to this server. The server notices at once when a client is gone, and forging packets of a user is harder. It does not encrypt the connection. Needs ICQ_LEGACY_RELAY_ENABLED."`
+	SocksListener      string        `envconfig:"ICQ_LEGACY_SOCKS_LISTENER" required:"false" basic:"0.0.0.0:1080" ssl:"0.0.0.0:1080" description:"TCP listener address of the SOCKS5 proxy for legacy ICQ clients."`
+	SocksAdvertisedIP  string        `envconfig:"ICQ_LEGACY_SOCKS_ADVERTISED_IP" required:"false" basic:"127.0.0.1" ssl:"127.0.0.1" description:"IPv4 address at which clients reach the SOCKS5 proxy for legacy ICQ clients. Required when ICQ_LEGACY_SOCKS_ENABLED is true."`
+	SocksPorts         string        `envconfig:"ICQ_LEGACY_SOCKS_PORTS" required:"false" basic:"42000-42999" ssl:"42000-42999" description:"Range of UDP ports for the SOCKS5 proxy for legacy ICQ clients. Each user needs one port. Clients must reach them directly."`
 }
 
 // DefaultICQLegacyConfig returns the default configuration for ICQ legacy protocol
@@ -260,11 +270,9 @@ func DefaultICQLegacyConfig() ICQLegacyConfig {
 		UDPListener:        "0.0.0.0:4000",
 		SupportedVersions:  []int{5},
 		SessionTimeout:     120 * time.Second,
-		KeepAliveInterval:  120 * time.Second,
 		AutoRegistration:   false,
 		DepartmentsEnabled: false,
 		BroadcastEnabled:   true,
-		WWPEnabled:         true,
 	}
 }
 
@@ -276,6 +284,48 @@ func (c *ICQLegacyConfig) SupportsVersion(version int) bool {
 // DirectConnectionEnabled checks if direct connections are enabled for a specific protocol version
 func (c *ICQLegacyConfig) DirectConnectionEnabled(version int) bool {
 	return slices.Contains(c.DirectConnections, version)
+}
+
+// ParseRelay returns the address and the first and last port of the relay for
+// legacy clients.
+func (c *ICQLegacyConfig) ParseRelay() (address netip.Addr, first, last uint16, err error) {
+	return parseAdvertised("ICQ_LEGACY_RELAY", c.RelayAdvertisedIP, c.RelayPorts)
+}
+
+// ParseAIMNumbers returns the first and the last number for AIM users, or zeros
+// when none are given out.
+func (c ICQLegacyConfig) ParseAIMNumbers() (first, last uint32, err error) {
+	if c.AIMNumbers == "" {
+		return 0, 0, nil
+	}
+	from, to, _ := strings.Cut(c.AIMNumbers, "-")
+	low, errLow := strconv.ParseUint(strings.TrimSpace(from), 10, 32)
+	high, errHigh := strconv.ParseUint(strings.TrimSpace(to), 10, 32)
+	if errLow != nil || errHigh != nil || low < 10000 || high < low || high > 2147483646 {
+		return 0, 0, fmt.Errorf("invalid ICQ_LEGACY_AIM_NUMBERS %q: want FIRST-LAST from 10000 to 2147483646", c.AIMNumbers)
+	}
+	return uint32(low), uint32(high), nil
+}
+
+// ParseSocks returns the address and the first and last UDP port of the SOCKS5
+// proxy for legacy clients.
+func (c *ICQLegacyConfig) ParseSocks() (address netip.Addr, first, last uint16, err error) {
+	return parseAdvertised("ICQ_LEGACY_SOCKS", c.SocksAdvertisedIP, c.SocksPorts)
+}
+
+// parseAdvertised parses the settings PREFIX_ADVERTISED_IP and PREFIX_PORTS.
+func parseAdvertised(prefix, ip, ports string) (address netip.Addr, first, last uint16, err error) {
+	address, err = netip.ParseAddr(ip)
+	if err != nil || !address.Is4() || address.IsUnspecified() {
+		return address, 0, 0, fmt.Errorf("invalid %s_ADVERTISED_IP %q: an IPv4 address is required", prefix, ip)
+	}
+	from, to, _ := strings.Cut(ports, "-")
+	low, lowErr := strconv.ParseUint(strings.TrimSpace(from), 10, 16)
+	high, highErr := strconv.ParseUint(strings.TrimSpace(to), 10, 16)
+	if lowErr != nil || highErr != nil || low == 0 || low > high {
+		return address, 0, 0, fmt.Errorf("invalid %s_PORTS %q: a range such as 41000-41999 is required", prefix, ports)
+	}
+	return address, uint16(low), uint16(high), nil
 }
 
 // WebAPIListener is a Web API socket. ForwardedFor means the client address
@@ -557,7 +607,8 @@ func (c *Config) ParseListenersCfg() ([]ListenerGroup, error) {
 
 	ret := make([]ListenerGroup, 0, len(m))
 
-	for k, v := range m {
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		v := m[k]
 		switch {
 		case v.BOSAdvertisedHostPlain == "":
 			return nil, fmt.Errorf("missing BOS advertise address for listener `%s://`", k)
@@ -630,10 +681,31 @@ var legacyCharsets = map[string]*charmap.Charmap{
 	"koi8u":       charmap.KOI8U,
 }
 
+// LegacyCharset returns the encoding with a name that ICBM_LEGACY_CHARSET allows,
+// matched case-insensitively.
+func LegacyCharset(name string) (encoding.Encoding, bool) {
+	cm, ok := legacyCharsets[strings.ToLower(strings.TrimSpace(name))]
+	if !ok {
+		return nil, false
+	}
+	return cm, true
+}
+
+// LegacyCharsetName returns the name of an encoding that LegacyCharset knows, or
+// an empty string.
+func LegacyCharsetName(charset encoding.Encoding) string {
+	for _, name := range legacyCharsetNames {
+		if legacyCharsets[strings.ToLower(name)] == charset {
+			return name
+		}
+	}
+	return ""
+}
+
 // ParseICBMLegacyCharset returns the encoding named by ICBM_LEGACY_CHARSET,
 // matched case-insensitively.
 func (c *Config) ParseICBMLegacyCharset() (encoding.Encoding, error) {
-	cm, ok := legacyCharsets[strings.ToLower(strings.TrimSpace(c.ICBMLegacyCharset))]
+	cm, ok := LegacyCharset(c.ICBMLegacyCharset)
 	if !ok {
 		return nil, fmt.Errorf("unsupported ICBM_LEGACY_CHARSET %q. Possible values: %s", c.ICBMLegacyCharset, strings.Join(legacyCharsetNames, ", "))
 	}
@@ -646,6 +718,27 @@ func (c *Config) Validate() error {
 	}
 	if c.ARSEnabled && c.ARSDailyLimitMB < 0 {
 		return fmt.Errorf("invalid ARS_DAILY_LIMIT_MB %d: a number of megabytes, or 0 for no limit, is required when ARS_ENABLED is true", c.ARSDailyLimitMB)
+	}
+	if c.ICQLegacy.Enabled && c.ICQLegacy.RelayEnabled {
+		if _, _, _, err := c.ICQLegacy.ParseRelay(); err != nil {
+			return err
+		}
+	}
+	if _, _, err := c.ICQLegacy.ParseAIMNumbers(); err != nil {
+		return err
+	}
+	if c.ICQLegacy.Enabled && c.ICQLegacy.SocksEnabled {
+		// Clients behind a proxy open their direct connections through it, and the
+		// proxy leads only to the relay.
+		if !c.ICQLegacy.RelayEnabled {
+			return errors.New("ICQ_LEGACY_SOCKS_ENABLED needs ICQ_LEGACY_RELAY_ENABLED")
+		}
+		if _, _, _, err := c.ICQLegacy.ParseSocks(); err != nil {
+			return err
+		}
+		if _, _, err := net.SplitHostPort(c.ICQLegacy.SocksListener); err != nil {
+			return fmt.Errorf("invalid ICQ_LEGACY_SOCKS_LISTENER: %w", err)
+		}
 	}
 	if c.RelayEnabled {
 		if len(c.RelayListeners) == 0 {

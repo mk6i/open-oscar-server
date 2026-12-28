@@ -18,6 +18,7 @@ import (
 type icqProfileStore struct {
 	user  *state.User
 	basic *state.ICQBasicInfo
+	saved *state.ICQInfo
 }
 
 func (s *icqProfileStore) User(_ context.Context, sn state.IdentScreenName) (*state.User, error) {
@@ -56,7 +57,8 @@ func (s *icqProfileStore) SetPermissions(context.Context, state.IdentScreenName,
 	return nil
 }
 
-func (s *icqProfileStore) SetICQInfo(context.Context, state.IdentScreenName, state.ICQInfo) error {
+func (s *icqProfileStore) SetICQInfo(_ context.Context, _ state.IdentScreenName, info state.ICQInfo) error {
+	s.saved = &info
 	return nil
 }
 
@@ -105,4 +107,86 @@ func TestPutICQProfileHandler_OtherFieldsStillLimited(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "basic_info.first_name")
 	assert.Nil(t, store.basic)
+}
+
+func TestPutICQProfileHandler_Charset(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		code int
+		want string
+	}{
+		{name: "not sent", body: `{}`, code: http.StatusNoContent, want: "Windows1253"},
+		{name: "changed", body: `{"charset":"windows1251"}`, code: http.StatusNoContent, want: "Windows1251"},
+		{name: "removed", body: `{"charset":""}`, code: http.StatusNoContent, want: ""},
+		{name: "unknown", body: `{"charset":"utf-8"}`, code: http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &icqProfileStore{user: &state.User{
+				IdentScreenName: state.NewIdentScreenName("100003"), IsICQ: true,
+				ICQInfo: state.ICQInfo{Charset: "Windows1253"},
+			}}
+			r := httptest.NewRequest(http.MethodPut, "/user/100003/icq", strings.NewReader(tc.body))
+			r.SetPathValue("screenname", "100003")
+			w := httptest.NewRecorder()
+
+			putICQProfileHandler(w, r, store, slog.Default())
+
+			assert.Equal(t, tc.code, w.Code, w.Body.String())
+			if tc.code != http.StatusNoContent {
+				assert.Nil(t, store.saved)
+				return
+			}
+			assert.Equal(t, tc.want, store.saved.Charset)
+
+			w = httptest.NewRecorder()
+			store.user.ICQInfo = *store.saved
+			getICQProfileHandler(w, r, store, slog.Default())
+			assert.Contains(t, w.Body.String(), `"charset":"`+tc.want+`"`)
+		})
+	}
+}
+
+func (s *icqProfileStore) ICQDepartments(context.Context) (state.ICQDepartmentList, error) {
+	return state.ICQDepartmentList{Departments: []state.ICQDepartment{{Code: 2, Name: "Sales"}}}, nil
+}
+
+func TestPutICQProfileHandler_OtherEmailsAndDepartment(t *testing.T) {
+	stored := state.ICQInfo{
+		Basic: state.ICQBasicInfo{SecondEmail: "b@test.lan", OldEmail: "c@test.lan"},
+		Work:  state.ICQWorkInfo{Department: "Old", DepartmentCode: 1, Pager: "11"},
+	}
+	changed := stored
+	changed.Basic.SecondEmail, changed.Basic.OldEmail = "d@test.lan", ""
+	changed.CanBroadcast = true
+	changed.Work = state.ICQWorkInfo{Department: "Sales", DepartmentCode: 2, Pager: "22"}
+	for _, tc := range []struct {
+		name string
+		body string
+		code int
+		want state.ICQInfo
+	}{
+		{"not sent", `{}`, http.StatusNoContent, stored},
+		{"changed", `{"basic_info":{"second_email":"d@test.lan","old_email":""},"work_info":{"department_code":2,"pager":"22"},"can_broadcast":true}`,
+			http.StatusNoContent, changed},
+		{"unknown department", `{"work_info":{"department_code":3}}`, http.StatusBadRequest, state.ICQInfo{}},
+		{"long email", `{"basic_info":{"old_email":"` + strings.Repeat("a", 65) + `"}}`, http.StatusBadRequest, state.ICQInfo{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &icqProfileStore{user: &state.User{
+				IdentScreenName: state.NewIdentScreenName("100003"), IsICQ: true, ICQInfo: stored,
+			}}
+			r := httptest.NewRequest(http.MethodPut, "/user/100003/icq", strings.NewReader(tc.body))
+			r.SetPathValue("screenname", "100003")
+			w := httptest.NewRecorder()
+			putICQProfileHandler(w, r, store, slog.Default())
+			assert.Equal(t, tc.code, w.Code, w.Body.String())
+			if tc.code != http.StatusNoContent {
+				assert.Nil(t, store.saved)
+				return
+			}
+			assert.Equal(t, tc.want, *store.saved)
+		})
+	}
 }

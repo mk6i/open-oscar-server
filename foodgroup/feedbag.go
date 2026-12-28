@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding"
 
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
@@ -29,6 +32,7 @@ func NewFeedbagService(
 	contactPreAuthorizer ContactPreAuthorizer,
 	userManager UserManager,
 	buddyAddedNotifierDeduper BuddyAddedNotifierDeduper,
+	legacyCharset encoding.Encoding,
 ) *FeedbagService {
 	return &FeedbagService{
 		bartItemManager:           bartItemManager,
@@ -41,6 +45,7 @@ func NewFeedbagService(
 		sessionRetriever:          sessionRetriever,
 		contactPreAuthorizer:      contactPreAuthorizer,
 		userManager:               userManager,
+		legacyCharset:             legacyCharset,
 		icbmSender: func(ctx context.Context, instance *state.SessionInstance, inFrame wire.SNACFrame, inBody wire.SNAC_0x04_0x06_ICBMChannelMsgToHost) (*wire.SNACMessage, error) {
 			return nil, errors.New("icbmSender not implemented")
 		},
@@ -54,6 +59,7 @@ type FeedbagService struct {
 	buddyBroadcaster          buddyBroadcaster
 	buddyAddedNotifierDeduper BuddyAddedNotifierDeduper
 	feedbagManager            FeedbagManager
+	legacyCharset             encoding.Encoding
 	logger                    *slog.Logger
 	messageRelayer            MessageRelayer
 	relationshipFetcher       RelationshipFetcher
@@ -761,12 +767,12 @@ func (s *FeedbagService) sendLegacyAuthReq(ctx context.Context, from *state.Sess
 					UIN:         from.UIN(),
 					MessageType: wire.ICBMMsgTypeAuthReq,
 					Message: fmt.Sprintf("%s\xFE%s\xFE%s\xFE%s\xFE%d\xFE%s",
-						userInfo.Nickname,
-						userInfo.FirstName,
-						userInfo.LastName,
-						userInfo.EmailAddress,
+						encodeICQField(s.legacyCharset, userInfo.Nickname),
+						encodeICQField(s.legacyCharset, userInfo.FirstName),
+						encodeICQField(s.legacyCharset, userInfo.LastName),
+						encodeICQField(s.legacyCharset, userInfo.EmailAddress),
 						authorized,
-						utf8ToLatin1(reason)),
+						encodeICQField(s.legacyCharset, reason)),
 				}),
 				wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
 			},
@@ -893,19 +899,40 @@ func (s *FeedbagService) RemoveMe(ctx context.Context, instance *state.SessionIn
 	return nil
 }
 
-func utf8ToLatin1(s string) string {
-	if isASCII(s) {
-		return s
+// encodeICQField converts UTF-8 text to enc for a field of a legacy ICQ message.
+// Byte 0xFE separates the fields, so a character encoded as that byte is
+// replaced: the Cyrillic letter yu by its transliteration, others by '?'.
+func encodeICQField(enc encoding.Encoding, text string) string {
+	if isASCII(text) || !utf8.ValidString(text) {
+		return text
 	}
-	var result []byte
-	for _, r := range s {
-		if r <= 0xFF {
-			result = append(result, byte(r))
-		} else {
-			result = append(result, '?')
+	var sb strings.Builder
+	for _, r := range text {
+		b, err := encodeLegacy(enc, string(r))
+		switch {
+		case err != nil:
+			sb.WriteByte('?')
+		case !bytes.Contains(b, []byte{0xFE}):
+			sb.Write(b)
+		case r == 'ю':
+			sb.WriteString("yu")
+		default:
+			sb.WriteByte('?')
 		}
 	}
-	return string(result)
+	return sb.String()
+}
+
+// decodeICQText converts the text of a legacy ICQ message from enc to UTF-8.
+func decodeICQText(enc encoding.Encoding, text string) string {
+	if utf8.ValidString(text) {
+		return text
+	}
+	decoded, err := enc.NewDecoder().String(text)
+	if err != nil {
+		return strings.ToValidUTF8(text, "?")
+	}
+	return decoded
 }
 
 func isASCII(s string) bool {
@@ -1187,7 +1214,7 @@ func (s *FeedbagService) rejectContact(ctx context.Context, rejecter state.Ident
 					wire.NewTLVLE(wire.ICBMTLVData, wire.ICBMCh4Message{
 						UIN:         rejecter.UIN(),
 						MessageType: wire.ICBMMsgTypeAuthDeny,
-						Message:     reason,
+						Message:     encodeICQField(s.legacyCharset, reason),
 					}),
 					wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
 				},
@@ -1223,14 +1250,14 @@ func (s *FeedbagService) ForwardICQAuthEvents(ctx context.Context, sender state.
 		msg := wire.SNAC_0x13_0x1A_FeedbagRespondAuthorizeToHost{
 			ScreenName: recipient.String(),
 			Accepted:   1,
-			Reason:     authMsg.Message,
+			Reason:     decodeICQText(s.legacyCharset, authMsg.Message),
 		}
 		return s.RespondAuthorizeToHost(ctx, sender, wire.SNACFrame{}, msg)
 	case wire.ICBMMsgTypeAuthDeny:
 		msg := wire.SNAC_0x13_0x1A_FeedbagRespondAuthorizeToHost{
 			ScreenName: recipient.String(),
 			Accepted:   0,
-			Reason:     authMsg.Message,
+			Reason:     decodeICQText(s.legacyCharset, authMsg.Message),
 		}
 		return s.RespondAuthorizeToHost(ctx, sender, wire.SNACFrame{}, msg)
 	case wire.ICBMMsgTypeAdded:
@@ -1251,9 +1278,9 @@ func (s *FeedbagService) ForwardICQAuthEvents(ctx context.Context, sender state.
 		})
 	case wire.ICBMMsgTypeAuthReq:
 		reasonText := ""
-		parts := strings.Split(authMsg.Message, "\xFE")
-		if len(parts) >= 6 {
-			reasonText = parts[5]
+		parts := strings.SplitN(authMsg.Message, "\xFE", 6)
+		if len(parts) == 6 {
+			reasonText = decodeICQText(s.legacyCharset, parts[5])
 		}
 		s.messageRelayer.RelayToScreenName(ctx, recipient, wire.SNACMessage{
 			Frame: wire.SNACFrame{

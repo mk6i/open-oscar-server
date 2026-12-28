@@ -27,7 +27,7 @@ UDP).
 
 | Version | Clients                                                                                                       | Status                                                     |
 |---------|---------------------------------------------------------------------------------------------------------------|------------------------------------------------------------|
-| V5      | ICQ 99a, ICQ 99b                                                                                              | Supported (default)                                        |
+| V5      | ICQ 99a, ICQ 99b, ICQ 2000a Alpha                                                                             | Supported (default)                                        |
 | V4      | ICQ 98a (some builds; later builds use V5)                                                                    | Supported (enable with `ICQ_LEGACY_VERSIONS=2,3,4,5`)      |
 | V3      | ICQ Groupware                                                                                                 | Supported (enable with `ICQ_LEGACY_VERSIONS=2,3,4,5`)      |
 | V2      | ICQ 1.111 Beta (1997, Win95/NT4 only), ICQ 1.111 Beta for Windows 3.11, open-source Centericq/CenterIM client | Supported (enable with `ICQ_LEGACY_VERSIONS=2,3,4,5`)      |
@@ -134,6 +134,241 @@ ICQ_LEGACY_VERSIONS=5
 ICQ_LEGACY_DIRECT_CONNECTIONS=5
 ```
 
+### Lists for Legacy Clients
+
+ICQ clients up to 99a can load external programs (games, phones), servers, tips,
+random chat groups and announcements from the server. The lists are empty until you add entries
+with the management API:
+
+```shell
+curl -d '{"program":{"name":"Chess","kind":2,"executable":"chess.exe","command":"%i","home_page":"http://www.example.com/"}}' \
+  http://localhost:8080/icq/catalog/programs
+curl -d '{"text":"Press F1 for help."}' http://localhost:8080/icq/catalog/tips
+curl -d '{"text":"The server moves on Sunday.","link":"http://www.example.com/","link_name":"Read more"}' \
+  http://localhost:8080/icq/catalog/announcements
+curl http://localhost:8080/icq/catalog/programs
+curl -X DELETE http://localhost:8080/icq/catalog/programs/24
+```
+
+The programs and random chat groups that ICQ had in 1997 and 1998 can be added with
+one request each:
+
+```shell
+curl -X POST http://localhost:8080/icq/catalog/programs/original
+curl -X POST http://localhost:8080/icq/catalog/chat-groups/original
+```
+
+The home pages and servers of these programs are example addresses. To offer a program
+with real ones, delete its entry and add it again with your addresses.
+
+Clients load new entries when the program is started, if their option to receive
+updates automatically is on. See `api.yml` for the fields of each list.
+
+### Text Encoding
+
+Clients before ICQ 2002 send text in the Windows code page of the computer and
+don't say which one. The server takes the code page of the country in the user's
+profile, and `ICBM_LEGACY_CHARSET` for countries without one of their own.
+Messages and profiles are converted between users. Letters that the receiving
+code page lacks are written in Latin letters.
+
+Set the code page of a user with a computer from another country through the
+Management API. It applies from the next login. Values are those of
+`ICBM_LEGACY_CHARSET`, and an empty value returns to the automatic choice.
+`PUT` replaces the whole profile, so send back what `GET` returns:
+
+```shell
+curl -s http://localhost:8080/user/100003/icq |
+  jq '.charset = "Windows1251"' |
+  curl -X PUT -d @- http://localhost:8080/user/100003/icq
+```
+
+### Relay for Direct Connections
+
+Legacy clients send messages, chats and files to each other over TCP. The server
+can carry these connections, so that clients of all versions work together:
+
+```shell
+ICQ_LEGACY_RELAY_ENABLED=true
+# IPv4 address at which clients reach the server
+ICQ_LEGACY_RELAY_ADVERTISED_IP=192.0.2.10
+ICQ_LEGACY_RELAY_PORTS=41000-41999
+```
+
+Open the port range in the firewall. With the relay:
+
+- Users see the address of the server in place of the address of other users. An
+  [ActiveList](#activelists) is the exception.
+- Messages reach a user behind a firewall or a router. A chat or a file transfer
+  fails when the user who accepts it can't be reached, unless the client of the
+  other user then asks for a connection in the opposite direction.
+- Text, nicknames and file names are converted between code pages.
+- `ICQ_LEGACY_DIRECT_CONNECTIONS` applies only between ICQ Groupware clients.
+- External programs such as NetMeeting can't connect.
+
+Users with one public address behind the same router work too. In Docker, a proxy
+that hides the source address of connections prevents the relay from recognizing
+the users; run the container with `network_mode: host` in this case.
+
+### SOCKS5 Proxy
+
+The server can run a SOCKS5 proxy for legacy clients. It leads only to this server
+and needs the [relay](#relay-for-direct-connections):
+
+```shell
+ICQ_LEGACY_SOCKS_ENABLED=true
+ICQ_LEGACY_SOCKS_LISTENER=0.0.0.0:1080
+# IPv4 address at which clients reach the server
+ICQ_LEGACY_SOCKS_ADVERTISED_IP=192.0.2.10
+ICQ_LEGACY_SOCKS_PORTS=42000-42999
+```
+
+Open the TCP port of the listener and the range of UDP ports in the firewall. In the
+client, choose the firewall option with a **SOCKS5** proxy and enter the address of
+the server and port 1080. A user name and password are not needed.
+
+- The server notices at once when a client is gone. Without the proxy it takes
+  until `ICQ_LEGACY_SESSION_TIMEOUT`.
+- Packets in the name of a user are accepted only from the address and port of that
+  user's client, at the port that the proxy opened for it.
+- The proxy **does not encrypt** anything, not even passwords. Use a VPN for that.
+- After a restart of the server, users of the proxy have to connect again themselves.
+  Most clients show "Can't connect to SOCKS server". ICQ 1.02 and 2000a Alpha still
+  show "Online" and get nothing; restart ICQ 1.02.
+- Clients can connect directly to the relay for chats and files, so its ports must
+  stay open. Connections to ActiveLists do not use the proxy.
+- The proxy does not carry direct connections between ICQ Groupware clients.
+
+### AIM Users
+
+Old clients know users only by number. AIM users, who have a screen name, get a
+number from the range in `ICQ_LEGACY_AIM_NUMBERS` with their first message to an
+old client. Old clients can answer, add the number as a contact and see whether
+the user is online or away. The screen name is shown as the nickname.
+
+- A number belongs to its screen name forever, because old clients keep their
+  contacts by number. Nobody can log in with such a number or create an account
+  for it.
+- If `ICQ_LEGACY_AIM_NUMBERS` is missing or empty, no numbers are given out.
+  Messages of AIM users without a number do not reach old clients that are
+  online, and those stored for later show the sender as number 0.
+- A search for a nickname finds the AIM user with exactly this screen name, if no
+  other field is filled in. The user gets a number if they have none.
+- Chats, file transfers and authorization requests do not reach AIM users.
+
+### ActiveLists
+
+ICQ 99b and 2000a have ActiveLists: moderated groups with a member list, messages
+to all members and news. A list runs on the computer of its owner, in the separate
+program ICQ ActiveList Server. This server keeps the directory of the lists and
+reports which of them are online.
+
+- The owner registers the list in ICQ ActiveList Server with their UIN and
+  password. The list gets a number of its own. This needs
+  `ICQ_LEGACY_AUTO_REGISTRATION=true`.
+- Set the server address in ICQ ActiveList Server as in the ICQ client. When its
+  installer was not run, the values `DefaultHost` and `DefaultPort` must be created
+  in the registry key `HKEY_CURRENT_USER\Software\Mirabilis\ActiveList\DefaultPrefs`.
+- Users find lists with **Services > ICQ ActiveList > Find/Add an ICQ ActiveList**. A
+  search by title finds only the exact title; add `*` for titles that begin with a text.
+- Members connect to the computer of the owner over UDP. Its port must be reachable
+  from the internet, so choose a static port in the program.
+- Members see the IP address of the owner's computer and the owner sees theirs, also
+  when the relay is on.
+- When an existing list is registered on another computer, ICQ ActiveList Server gets
+  its details from the directory, but not the member requirements, members and news.
+  Enter the requirements again.
+- ICQ 2000a Alpha shows the description and homepage of a list only after joining it.
+
+```shell
+curl http://localhost:8080/icq/activelist
+curl -X DELETE http://localhost:8080/icq/activelist/100020
+```
+
+### Usage Statistics
+
+Legacy clients report once a day how many messages, files, chats and other events
+the user sent and received. Set `ICQ_LEGACY_USAGE_STATISTICS=true` to store the
+reports with the UIN for up to a year. Reports of users who refused to take part
+in the anonymous survey of their client are not stored. ICQ 99b has no such
+question, so all its reports are. ICQ 1.02 and 2000a send none.
+
+```shell
+curl http://localhost:8080/icq/usage          # totals by day
+curl http://localhost:8080/icq/usage/100001   # reports of one user
+curl -X DELETE http://localhost:8080/icq/usage
+```
+
+### Departments
+
+ICQ Groupware clients can show the department of a user and search for its members.
+Switch the list on and fill it with the management API:
+
+```shell
+export ICQ_LEGACY_DEPARTMENTS_ENABLED=true
+```
+
+```shell
+curl -X PUT http://localhost:8080/icq/department \
+  -d '[{"code":1,"name":"Sales"},{"code":2,"name":"Support"}]'
+```
+
+Clients get a changed list at their next login. Other ICQ versions show the name of
+the department in the work details.
+
+### Broadcasts
+
+Users of ICQ Groupware can send a message to everyone or to a department. The menu
+item **Broadcast** needs a permission, which takes effect at the next login of the
+user. Read the profile of the user with `GET /user/{screenname}/icq`, set
+`can_broadcast` to `true` and send it back with `PUT`.
+
+- **Online User Only** reaches the users who are online. Clients of other ICQ
+  versions show it as a system message, and ICQ 2000a Alpha as an ordinary message.
+  AIM and ICQ 2000b or later don't get it.
+- **Offline or Online Users** is also stored for a year. Groupware clients fetch
+  missed broadcasts after the login, but only if they have already shown one before.
+- The administrator can store a broadcast with `POST /icq/broadcast`. Groupware
+  clients ask for it within an hour.
+
+`ICQ_LEGACY_BROADCAST_ENABLED=false` switches broadcasts off.
+
+### Requests for an Account
+
+ICQ Groupware cannot create an account. Its users can only ask the administrator for
+one, which has to be switched on:
+
+```shell
+export ICQ_LEGACY_REGISTRATION_REQUESTS=true
+```
+
+`GET /icq/registration` lists the requests. Create the account with a number and a
+first password, and tell both to the user:
+
+```shell
+curl -X POST http://localhost:8080/icq/registration/1/accept \
+  -d '{"uin":100050,"password":"secret"}'
+```
+
+The client asks the user for a new password at the first login. To refuse a request,
+send `DELETE /icq/registration/1`. Requests are deleted after 30 days. The server takes
+at most five at once from one address and keeps up to 1000.
+
+### Future Users
+
+When a search by email finds nobody, a client can ask to be told as soon as the
+person registers, and to be added to that person's contact list. The server keeps
+these requests for up to a year. It delivers the notices only to legacy clients.
+The clients can also ask the server to email an invitation. The server sends no
+email, although the client reports success.
+
+### Random Chat
+
+Users who make themselves available for random chat are found by others in the
+same group. The clients connect to each other, so either the relay must be on or
+`ICQ_LEGACY_DIRECT_CONNECTIONS` must contain the versions of both. Users of
+ICQ 2000a Alpha find only each other.
+
 ### Docker
 
 If running via Docker, ensure UDP port 4000 is mapped in `docker-compose.yaml`:
@@ -147,13 +382,16 @@ This mapping is included in the default `docker-compose.yaml`.
 
 ### Troubleshooting
 
+- **ICQ 2000a Alpha stays "Online" after a server restart but gets nothing**: It
+  doesn't log in again by itself. Choose **Offline/Disconnect**, then **Available/Connect**.
 - **Client connects but nothing happens**: Verify the server shows
   `legacy ICQ server started` in the logs with the correct port and versions.
 - **Connection timeout**: Check that UDP port 4000 is reachable from the client.
   Firewalls often block UDP traffic by default.
 - **Registration fails**: Ensure `ICQ_LEGACY_AUTO_REGISTRATION=true` is set, or
   create the account via the [Management API](../api.yml) before logging in.
-- **File transfer / direct chat not working**: Enable direct connections for the
+- **File transfer / direct chat not working**: Turn on the
+  [relay](#relay-for-direct-connections), or enable direct connections for the
   client's protocol version: `ICQ_LEGACY_DIRECT_CONNECTIONS=5` (or `3,4,5`).
 
 ## ICQ 2000b

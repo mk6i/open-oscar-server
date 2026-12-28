@@ -142,7 +142,7 @@ func (f SQLiteUserStore) AllUsers(ctx context.Context) ([]User, error) {
 }
 
 func (f SQLiteUserStore) FindByUIN(ctx context.Context, UIN uint32) (User, error) {
-	users, err := f.queryUsers(ctx, `identScreenName = ?`, []any{strconv.Itoa(int(UIN))})
+	users, err := f.queryActiveUsers(ctx, `identScreenName = ?`, []any{strconv.Itoa(int(UIN))})
 	if err != nil {
 		return User{}, fmt.Errorf("FindByUIN: %w", err)
 	}
@@ -157,7 +157,7 @@ func (f SQLiteUserStore) FindByUIN(ctx context.Context, UIN uint32) (User, error
 // FindByICQEmail returns the user whose ICQ email address is email, provided
 // they publish it.
 func (f SQLiteUserStore) FindByICQEmail(ctx context.Context, email string) (User, error) {
-	users, err := f.queryUsers(ctx, `icq_basicInfo_emailAddress = ? AND icq_basicInfo_publishEmail = 1`, []any{email})
+	users, err := f.queryActiveUsers(ctx, `icq_basicInfo_emailAddress = ? AND icq_basicInfo_publishEmail = 1`, []any{email})
 	if err != nil {
 		return User{}, fmt.Errorf("FindByICQEmail: %w", err)
 	}
@@ -216,7 +216,7 @@ func (f SQLiteUserStore) FindByICQName(ctx context.Context, firstName, lastName,
 
 	whereClause := strings.Join(clauses, " AND ")
 
-	users, err := f.queryUsers(ctx, whereClause, args)
+	users, err := f.queryActiveUsers(ctx, whereClause, args)
 	if err != nil {
 		return nil, fmt.Errorf("FindByICQName: %w", err)
 	}
@@ -415,7 +415,7 @@ func icqAffiliationsWhereClause(code uint16, keywords []string, slots []struct{ 
 
 func (f SQLiteUserStore) FindByICQInterests(ctx context.Context, code uint16, keywords []string) ([]User, error) {
 	cond, args := icqInterestsWhereClause(code, keywords)
-	users, err := f.queryUsers(ctx, cond, args)
+	users, err := f.queryActiveUsers(ctx, cond, args)
 	if err != nil {
 		return nil, fmt.Errorf("FindByICQInterests: %w", err)
 	}
@@ -433,7 +433,7 @@ func (f SQLiteUserStore) FindByICQKeyword(ctx context.Context, keyword string) (
 
 	whereClause := strings.Join(clauses, " OR ")
 
-	users, err := f.queryUsers(ctx, whereClause, args)
+	users, err := f.queryActiveUsers(ctx, whereClause, args)
 	if err != nil {
 		return nil, fmt.Errorf("FindByICQKeyword: %w", err)
 	}
@@ -752,6 +752,13 @@ func (f SQLiteUserStore) RecordBuddyAddedNotification(ctx context.Context, grant
 // queryUsers retrieves a list of users from the database based on the
 // specified WHERE clause and query parameters. Returns a slice of User objects
 // or an error if the query fails.
+// queryActiveUsers returns the users that match whereClause, without deleted
+// accounts.
+func (f SQLiteUserStore) queryActiveUsers(ctx context.Context, whereClause string, queryParams []any) ([]User, error) {
+	whereClause = fmt.Sprintf("(%s) AND IFNULL(suspendedStatus, 0) != ?", whereClause)
+	return f.queryUsers(ctx, whereClause, append(slices.Clone(queryParams), wire.LoginErrDeletedAccount))
+}
+
 func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, queryParams []any) ([]User, error) {
 	q := `
 		SELECT
@@ -785,6 +792,8 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			icq_basicInfo_city,
 			icq_basicInfo_countryCode,
 			icq_basicInfo_emailAddress,
+			icq_basicInfo_secondEmail,
+			icq_basicInfo_oldEmail,
 			icq_basicInfo_fax,
 			icq_basicInfo_firstName,
 			icq_basicInfo_gmtOffset,
@@ -822,6 +831,8 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			icq_workInfo_company,
 			icq_workInfo_countryCode,
 			icq_workInfo_department,
+			icq_workInfo_departmentCode,
+			icq_workInfo_pager,
 			icq_workInfo_fax,
 			icq_workInfo_occupationCode,
 			icq_workInfo_phone,
@@ -832,6 +843,9 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			icq_homepageCategory_enabled,
 			icq_homepageCategory_index,
 			icq_homepageCategory_description,
+			icq_charset,
+			icq_canBroadcast,
+			icq_mustChangePassword,
 			aim_firstName,
 			aim_lastName,
 			aim_middleName,
@@ -892,6 +906,8 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			&u.ICQInfo.Basic.City,
 			&u.ICQInfo.Basic.CountryCode,
 			&u.ICQInfo.Basic.EmailAddress,
+			&u.ICQInfo.Basic.SecondEmail,
+			&u.ICQInfo.Basic.OldEmail,
 			&u.ICQInfo.Basic.Fax,
 			&u.ICQInfo.Basic.FirstName,
 			&u.ICQInfo.Basic.GMTOffset,
@@ -929,6 +945,8 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			&u.ICQInfo.Work.Company,
 			&u.ICQInfo.Work.CountryCode,
 			&u.ICQInfo.Work.Department,
+			&u.ICQInfo.Work.DepartmentCode,
+			&u.ICQInfo.Work.Pager,
 			&u.ICQInfo.Work.Fax,
 			&u.ICQInfo.Work.OccupationCode,
 			&u.ICQInfo.Work.Phone,
@@ -939,6 +957,9 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			&u.ICQInfo.HomepageCategory.Enabled,
 			&u.ICQInfo.HomepageCategory.Index,
 			&u.ICQInfo.HomepageCategory.Description,
+			&u.ICQInfo.Charset,
+			&u.ICQInfo.CanBroadcast,
+			&u.ICQInfo.MustChangePassword,
 			&u.AIMDirectoryInfo.FirstName,
 			&u.AIMDirectoryInfo.LastName,
 			&u.AIMDirectoryInfo.MiddleName,
@@ -2145,16 +2166,38 @@ func (f SQLiteUserStore) SetBasicInfo(ctx context.Context, name IdentScreenName,
 	return nil
 }
 
+// SetICQOtherEmails sets the second and the old email address of a user.
+func (f SQLiteUserStore) SetICQOtherEmails(ctx context.Context, name IdentScreenName, second, old string) error {
+	res, err := f.db.ExecContext(ctx, `
+		UPDATE users SET icq_basicInfo_secondEmail = ?, icq_basicInfo_oldEmail = ?
+		WHERE identScreenName = ?
+	`, second, old, name.String())
+	if err != nil {
+		return fmt.Errorf("exec: %w", err)
+	}
+	c, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("rows affected: %w", err)
+	}
+	if c == 0 {
+		return ErrNoUser
+	}
+	return nil
+}
+
 // SetICQInfo updates all ICQ profile columns on the user row in one UPDATE.
 // Keep this column list aligned with SetMoreInfo, SetWorkInfo, SetPermissions,
 // SetUserNotes, SetInterests, SetAffiliations, and SetHomepageCategory. Basic-info
-// columns that are not on SetBasicInfo (e.g. originally-from) live only here.
+// columns that are not on SetBasicInfo are the originally-from ones and those of
+// SetICQOtherEmails.
 func (f SQLiteUserStore) SetICQInfo(ctx context.Context, name IdentScreenName, info ICQInfo) error {
 	q := `
 		UPDATE users SET
 			icq_basicInfo_cellPhone = ?,
 			icq_basicInfo_countryCode = ?,
 			icq_basicInfo_emailAddress = ?,
+			icq_basicInfo_secondEmail = ?,
+			icq_basicInfo_oldEmail = ?,
 			icq_basicInfo_firstName = ?,
 			icq_basicInfo_gmtOffset = ?,
 			icq_basicInfo_address = ?,
@@ -2179,6 +2222,8 @@ func (f SQLiteUserStore) SetICQInfo(ctx context.Context, name IdentScreenName, i
 			icq_moreInfo_lang3 = ?,
 			icq_workInfo_company = ?,
 			icq_workInfo_department = ?,
+			icq_workInfo_departmentCode = ?,
+			icq_workInfo_pager = ?,
 			icq_workInfo_occupationCode = ?,
 			icq_workInfo_position = ?,
 			icq_workInfo_address = ?,
@@ -2215,13 +2260,18 @@ func (f SQLiteUserStore) SetICQInfo(ctx context.Context, name IdentScreenName, i
 			icq_affiliations_pastKeyword3 = ?,
 			icq_homepageCategory_enabled = ?,
 			icq_homepageCategory_index = ?,
-			icq_homepageCategory_description = ?
+			icq_homepageCategory_description = ?,
+			icq_charset = ?,
+			icq_canBroadcast = ?,
+			icq_mustChangePassword = ?
 		WHERE identScreenName = ?
 	`
 	res, err := f.db.ExecContext(ctx, q,
 		info.Basic.CellPhone,
 		info.Basic.CountryCode,
 		info.Basic.EmailAddress,
+		info.Basic.SecondEmail,
+		info.Basic.OldEmail,
 		info.Basic.FirstName,
 		info.Basic.GMTOffset,
 		info.Basic.Address,
@@ -2246,6 +2296,8 @@ func (f SQLiteUserStore) SetICQInfo(ctx context.Context, name IdentScreenName, i
 		info.More.Lang3,
 		info.Work.Company,
 		info.Work.Department,
+		info.Work.DepartmentCode,
+		info.Work.Pager,
 		info.Work.OccupationCode,
 		info.Work.Position,
 		info.Work.Address,
@@ -2283,6 +2335,9 @@ func (f SQLiteUserStore) SetICQInfo(ctx context.Context, name IdentScreenName, i
 		info.HomepageCategory.Enabled,
 		info.HomepageCategory.Index,
 		info.HomepageCategory.Description,
+		info.Charset,
+		info.CanBroadcast,
+		info.MustChangePassword,
 		name.String(),
 	)
 	if err != nil {
@@ -2419,6 +2474,16 @@ func (f SQLiteUserStore) RetrieveMessages(ctx context.Context, recip IdentScreen
 	}
 
 	return messages, nil
+}
+
+// DeleteMessagesUntil deletes the messages to a user that were sent in or before
+// the second of the given time.
+func (f SQLiteUserStore) DeleteMessagesUntil(ctx context.Context, recip IdentScreenName, until time.Time) error {
+	q := `
+		DELETE FROM offlineMessage WHERE recipient = ? AND sent < ?
+	`
+	_, err := f.db.ExecContext(ctx, q, recip.String(), until.UTC().Truncate(time.Second).Add(time.Second))
+	return err
 }
 
 func (f SQLiteUserStore) DeleteMessages(ctx context.Context, recip IdentScreenName) error {

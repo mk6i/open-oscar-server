@@ -30,8 +30,8 @@ type BuddyListRegistry interface {
 // DepartureNotifier is the interface for sending buddy departure notifications
 // when a client disconnects.
 type DepartureNotifier interface {
-	BroadcastBuddyArrived(ctx context.Context, screenName state.IdentScreenName, userInfo wire.TLVUserInfo) error
 	BroadcastBuddyDeparted(ctx context.Context, screenName state.IdentScreenName) error
+	BroadcastPresence(ctx context.Context, you *state.Session, viewers []state.IdentScreenName) error
 }
 
 // ChatSessionManager is the interface for closing chat sessions

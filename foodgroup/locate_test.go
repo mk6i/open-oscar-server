@@ -1184,3 +1184,46 @@ func TestLocateService_DirInfo(t *testing.T) {
 		})
 	}
 }
+
+func TestLocateService_UserInfoQuery_visibility(t *testing.T) {
+	const online, invisible = wire.OServiceUserStatusAvailable, wire.OServiceUserStatusInvisible
+	tests := []struct {
+		status     uint32
+		viewer     state.DisplayScreenName
+		wantFound  bool
+		wantStatus uint32
+	}{
+		{status: online, viewer: "friend", wantFound: true},
+		{status: online, viewer: "listed", wantFound: true},
+		{status: online, viewer: "hidden"},
+		{status: invisible, viewer: "friend"},
+		{status: invisible, viewer: "listed", wantFound: true},
+		{status: invisible, viewer: "hidden"},
+		{status: invisible, viewer: "me", wantFound: true, wantStatus: invisible},
+	}
+	for _, tc := range tests {
+		target := newTestInstance("me")
+		target.SetUserStatusBitmask(tc.status)
+		target.Session().SetVisibilityLists([]state.IdentScreenName{state.NewIdentScreenName("listed")},
+			[]state.IdentScreenName{state.NewIdentScreenName("hidden")})
+		relationships, sessions, viewer := newMockRelationshipFetcher(t), newMockSessionRetriever(t), target
+		if tc.viewer != "me" {
+			viewer = newTestInstance(tc.viewer)
+			relationships.EXPECT().Relationship(matchContext(), tc.viewer.IdentScreenName(), target.IdentScreenName()).
+				Return(state.Relationship{}, nil)
+			sessions.EXPECT().RetrieveSession(target.IdentScreenName()).Return(target.Session())
+		}
+		svc := LocateService{relationshipFetcher: relationships, sessionRetriever: sessions}
+		reply, err := svc.UserInfoQuery(context.Background(), viewer, wire.SNACFrame{},
+			wire.SNAC_0x02_0x05_LocateUserInfoQuery{ScreenName: "me"})
+		assert.NoError(t, err)
+		if !tc.wantFound {
+			assert.Equal(t, wire.SNACError{Code: wire.ErrorCodeNotLoggedOn}, reply.Body, "%+v", tc)
+			continue
+		}
+		info, ok := reply.Body.(wire.SNAC_0x02_0x06_LocateUserInfoReply)
+		assert.True(t, ok, "%+v", tc)
+		status, _ := info.Uint32BE(wire.OServiceUserInfoStatus)
+		assert.Equal(t, tc.wantStatus, status, "%+v", tc)
+	}
+}

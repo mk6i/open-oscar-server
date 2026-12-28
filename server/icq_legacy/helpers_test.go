@@ -2,14 +2,12 @@ package icq_legacy
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"strconv"
-	"testing"
-	"time"
 
+	"github.com/mk6i/open-oscar-server/config"
 	"github.com/mk6i/open-oscar-server/state"
-	"github.com/mk6i/open-oscar-server/wire"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"golang.org/x/time/rate"
 )
@@ -29,30 +27,12 @@ type mockParams struct {
 	sessionRetrieverParams
 	offlineMessageManagerParams
 	icqUserFinderParams
-	icbmFoodgroupParams
-}
-
-// icbmFoodgroupParams is a helper struct that contains mock parameters for
-// ICBMService methods
-type icbmFoodgroupParams struct {
-	channelMsgToHostParams
-}
-
-// channelMsgToHostParams is the list of parameters passed at the mock
-// ICBMService.ChannelMsgToHost call site
-type channelMsgToHostParams []struct {
-	screenName state.IdentScreenName
-	inFrame    wire.SNACFrame
-	inBody     wire.SNAC_0x04_0x06_ICBMChannelMsgToHost
-	result     *wire.SNACMessage
-	err        error
 }
 
 // userManagerParams is a helper struct that contains mock parameters for
 // UserManager methods
 type userManagerParams struct {
 	userParams
-	deleteUserParams
 }
 
 // userParams is the list of parameters passed at the mock
@@ -60,13 +40,6 @@ type userManagerParams struct {
 type userParams []struct {
 	screenName state.IdentScreenName
 	result     *state.User
-	err        error
-}
-
-// deleteUserParams is the list of parameters passed at the mock
-// UserManager.DeleteUser call site
-type deleteUserParams []struct {
-	screenName state.IdentScreenName
 	err        error
 }
 
@@ -100,17 +73,8 @@ type retrieveMessagesParams []struct {
 // icqUserFinderParams is a helper struct that contains mock parameters for
 // ICQUserFinder methods
 type icqUserFinderParams struct {
-	findByUINParams
 	findByICQEmailParams
 	findByICQNameParams
-}
-
-// findByUINParams is the list of parameters passed at the mock
-// ICQUserFinder.FindByUIN call site
-type findByUINParams []struct {
-	UIN    uint32
-	result state.User
-	err    error
 }
 
 // findByICQEmailParams is the list of parameters passed at the mock
@@ -183,29 +147,27 @@ func matchContext() any {
 	})
 }
 
-// matchSession matches a mock call based session ident screen name.
-func matchSession(mustMatch state.IdentScreenName) any {
-	return mock.MatchedBy(func(s *state.SessionInstance) bool {
-		return mustMatch == s.IdentScreenName()
-	})
+// registerSession adds a session to the manager without a login.
+func registerSession(mgr *LegacySessionManager, session *LegacySession) {
+	mgr.mu.Lock()
+	defer mgr.mu.Unlock()
+	mgr.sessions[session.UIN] = session
+	if session.Addr != nil {
+		mgr.addrIndex[session.Addr.String()] = session
+	}
 }
 
-var staleLegacySessionActivity = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+// noopSessionRegistry satisfies SessionRegistry for tests that remove legacy sessions.
+type noopSessionRegistry struct{}
 
-const staleLegacySessionSeq = uint16(9000)
+func (noopSessionRegistry) RemoveSession(*state.Session) {}
 
-// withStaleActivity sets a session's last activity and client sequence number
-// to fixed past values so a test can check whether a packet refreshed them.
-func withStaleActivity(s *LegacySession) *LegacySession {
-	s.LastActivity = staleLegacySessionActivity
-	s.SeqNumClient = staleLegacySessionSeq
-	return s
+// newTestLegacySessionManager returns a session manager without sessions.
+func newTestLegacySessionManager() *LegacySessionManager {
+	return NewLegacySessionManager(noopSessionRegistry{}, config.ICQLegacyConfig{}, slog.Default())
 }
 
-// assertActivityNotRefreshed asserts that a packet left the values set by
-// withStaleActivity unchanged.
-func assertActivityNotRefreshed(t *testing.T, s *LegacySession) {
-	t.Helper()
-	assert.Equal(t, staleLegacySessionActivity, s.GetLastActivity())
-	assert.Equal(t, staleLegacySessionSeq, s.SeqNumClient)
+// testAuthSuccessInstance returns the OSCAR side of a new session.
+func testAuthSuccessInstance() *state.SessionInstance {
+	return newTestOSCARInstance(state.DisplayScreenName("100001"))
 }

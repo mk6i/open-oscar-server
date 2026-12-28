@@ -1,2191 +1,978 @@
 package icq_legacy
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
+	"time"
+
+	"golang.org/x/text/encoding"
 
 	"github.com/mk6i/open-oscar-server/state"
 )
 
-// V3Handler handles ICQ V3 protocol packets
-// V3 packet format (from iserverd source):
-// VERSION(2) + COMMAND(2) + SEQ1(2) + SEQ2(2) + UIN(4) + DATA...
-// Total header: 12 bytes (NO checksum in V3, unlike V5!)
-type V3Handler struct {
-	sessions      *LegacySessionManager
-	service       LegacyService
-	sender        PacketSender
-	packetBuilder V3PacketBuilder   // Packet builder for constructing V3 protocol packets
-	dispatcher    MessageDispatcher // Central dispatcher for cross-protocol messaging
-	logger        *slog.Logger
+const (
+	// v3MaxSearchResults is the number of users that one search returns.
+	v3MaxSearchResults = 40
+	// v3UnnumberedSeqNum is the sequence number of packets that the client
+	// handles without counting them.
+	v3UnnumberedSeqNum uint16 = 0xFFFF
+	// v3InvisibleListFollows is a login status flag of a client that sends an
+	// invisible list after the login.
+	v3InvisibleListFollows uint32 = 0x00100000
+	// v3ServerOnlyMode is the connection mode of a contact that is reached only
+	// through the server.
+	v3ServerOnlyMode uint8 = 6
+	// v3FullContactList is the number of contacts in every packet of a contact
+	// list except the last one.
+	v3FullContactList = 100
+	// v3PrivacyInvisible is the list number of the invisible list, all others
+	// mean the visible list.
+	v3PrivacyInvisible uint8 = 1
+)
+
+// v3LoginWords are the 16-bit values of the login reply after the address. The
+// first four and the last are the newest ids of the server list, the system
+// messages, the external applications, the tips and the random chat groups.
+// With 0 the client requests none of them.
+var v3LoginWords = [11]uint16{
+	0, 0, 0, 0,
+	120, // time limit for a reply (s)
+	0,   // delay of the first requests (s)
+	45,  // interval between keepalives (s)
+	5,   // time limit for the acknowledgment of a keepalive (s)
+	10,  // time after which a packet is sent again (s)
+	5,   // number of repetitions before the client disconnects
+	0,
 }
 
-// NewV3Handler creates a new V3 protocol handler
+// v3ProfileLimits are the lengths of the input fields for user info in V3 clients.
+var v3ProfileLimits = profileLimits{
+	nickname: 20, name: 20, email: 60, city: 50, state: 3, phone: 20, homepage: 100, about: 255,
+}
+
+// v3CatalogClient describes the catalogs of V3 clients.
+var v3CatalogClient = catalogClient{maxProgramKind: state.ICQProgramServerPlain, deletes: true}
+
+// V3Handler handles packets of ICQ 98a clients. The ICQ Groupware client has the
+// same version number and its own GroupwareHandler.
+type V3Handler struct {
+	BaseHandler
+	charset encoding.Encoding
+	replies *replyCache
+}
+
+// NewV3Handler creates a new V3 protocol handler. The charset is the code page
+// of the clients.
 func NewV3Handler(
 	sessions *LegacySessionManager,
 	service LegacyService,
 	sender PacketSender,
-	packetBuilder V3PacketBuilder,
+	charset encoding.Encoding,
 	logger *slog.Logger,
 ) *V3Handler {
 	return &V3Handler{
-		sessions:      sessions,
-		service:       service,
-		sender:        sender,
-		packetBuilder: packetBuilder,
-		dispatcher:    nil, // Set later via SetDispatcher to avoid circular dependency
-		logger:        logger,
+		BaseHandler: BaseHandler{sessions: sessions, service: service, sender: sender, logger: logger},
+		charset:     charset,
+		replies:     newReplyCache(),
 	}
 }
 
-// SetSender sets the packet sender (for circular dependency resolution)
-func (h *V3Handler) SetSender(sender PacketSender) {
-	h.sender = sender
-}
-
-// SetDispatcher sets the message dispatcher for cross-protocol messaging
-func (h *V3Handler) SetDispatcher(dispatcher MessageDispatcher) {
-	h.dispatcher = dispatcher
-}
-
-// Handle processes a V3 protocol packet
+// Handle processes a V3 protocol packet.
 func (h *V3Handler) Handle(session *LegacySession, addr *net.UDPAddr, packet []byte) error {
-	// V3 packet format (from iserverd source):
-	// VERSION(2) + COMMAND(2) + SEQ1(2) + SEQ2(2) + UIN(4) + DATA...
-	// Total header: 12 bytes (NO checksum in V3!)
-
-	h.logger.Debug("raw V3 packet",
-		"hex", fmt.Sprintf("%X", packet),
-		"len", len(packet),
-	)
-
-	if len(packet) < 12 {
-		return fmt.Errorf("V3 packet too short: %d bytes", len(packet))
+	pkt, err := parseV3Packet(packet)
+	if err != nil {
+		return fmt.Errorf("parsing V3 packet: %w", err)
+	}
+	if !validV3Checkcode(packet) {
+		return errors.New("wrong checkcode in V3 packet")
+	}
+	if session != nil && (session.Version != ICQLegacyVersionV3 || session.Groupware) {
+		session = nil
 	}
 
-	// Parse V3 header directly (iserverd: pack >> vvers >> pcomm >> seq1 >> seq2 >> uin_num)
-	version := binary.LittleEndian.Uint16(packet[0:2])
-	command := binary.LittleEndian.Uint16(packet[2:4])
-	seq1 := binary.LittleEndian.Uint16(packet[4:6])
-	seq2 := binary.LittleEndian.Uint16(packet[6:8])
-	uin := binary.LittleEndian.Uint32(packet[8:12])
-
-	// Extract data after header
-	var data []byte
-	if len(packet) > 12 {
-		data = packet[12:]
-	}
-
-	h.logger.Debug("V3 packet parsed",
-		"version", version,
-		"command", fmt.Sprintf("0x%04X", command),
-		"seq1", seq1,
-		"seq2", seq2,
-		"uin", uin,
-		"data_len", len(data),
-	)
-
-	// Drop a packet whose header UIN does not match the session's UIN, except
-	// for pre-auth commands, which may carry a different UIN when a new login
-	// arrives from the address of an existing session. No reply is sent.
-	if session != nil && uin != session.UIN && !isV3PreAuthCommand(command) {
-		h.logger.Warn("dropping V3 packet: header UIN does not match session",
-			"session_uin", session.UIN, "header_uin", uin, "addr", addr.String())
-		return nil
-	}
-
-	if session != nil && uin == session.UIN {
-		session.UpdateActivity()
-		session.SeqNumClient = seq1
-	}
-
-	// If no session exists and this is not a login/registration/ack command,
-	// send NOT_CONNECTED to force the client to reconnect.
-	if session == nil && !isV3PreAuthCommand(command) {
-		h.logger.Info("V3 packet from unknown session, sending NOT_CONNECTED",
-			"command", fmt.Sprintf("0x%04X", command),
-			"uin", uin,
-			"addr", addr.String(),
-		)
-		return h.sendNotConnected(addr, seq2, uin)
-	}
-
-	// Handle V3 commands directly (matching iserverd's handle_v3_proto)
-	switch command {
-	case ICQLegacyCmdFirstLogin:
-		return h.handleFirstLogin(addr, seq1, seq2, uin)
+	switch pkt.Command {
+	case ICQLegacyCmdRegNewUser, ICQLegacyCmdGetDeps:
+		return h.handleBeforeLogin(addr, pkt)
 	case ICQLegacyCmdLogin:
-		return h.handleLogin(session, addr, seq1, seq2, uin, data)
-	case ICQLegacyCmdGetDeps:
-		return h.handleGetDeps(addr, seq1, seq2, data)
-	case ICQLegacyCmdUserGetInfo:
-		return h.handleGetInfo(session, seq1, seq2, data)
+		if session != nil && session.UIN == pkt.UIN {
+			return h.sendAck(addr, pkt)
+		}
+		return h.handleBeforeLogin(addr, pkt)
+	case ICQLegacyCmdFirstLogin:
+		return h.sendAck(addr, pkt)
+	}
+
+	if session == nil {
+		if pkt.Command == ICQLegacyCmdAck || pkt.Command == ICQLegacyCmdLogoff {
+			return nil
+		}
+		return h.sendNotConnected(addr)
+	}
+	if pkt.UIN != session.UIN {
+		h.logger.Warn("dropping V3 packet: UIN does not match session",
+			"session_uin", session.UIN, "packet_uin", pkt.UIN, "addr", addr.String())
+		return nil
+	}
+	session.UpdateActivity()
+
+	switch pkt.Command {
 	case ICQLegacyCmdAck:
-		h.logger.Debug("received ACK", "seq1", seq1, "seq2", seq2)
+		session.acknowledge(pkt.SeqNum)
 		return nil
-	case ICQLegacyCmdKeepAlive, ICQLegacyCmdKeepAlive2:
-		return h.handlePing(session, addr, seq1, seq2)
 	case ICQLegacyCmdLogoff:
-		return h.handleLogoff(session, seq1, seq2)
-	case ICQLegacyCmdContactList:
-		return h.handleContactList(session, seq1, seq2, data)
-	case ICQLegacyCmdSetStatus:
-		return h.handleSetStatus(session, seq1, seq2, data)
-	case ICQLegacyCmdThruServer, ICQLegacyCmdAuthorize: // 0x010E and 0x0456 (authorize)
-		return h.handleMessage(session, seq1, seq2, data)
-	case ICQLegacyCmdUserAdd:
-		return h.handleUserAdd(session, seq1, seq2, data)
-	case ICQLegacyCmdSysMsgReq:
-		return h.handleOfflineMsgReq(session, seq1, seq2)
-	case ICQLegacyCmdSetBasicInfo:
-		return h.handleSetBasicInfo(session, seq1, seq2, data)
-	case 0x0582: // SetHomeInfo
-		return h.handleSetHomeInfo(session, seq1, seq2, data)
-	case 0x058C: // SetHomeWeb
-		return h.handleSetHomeWeb(session, seq1, seq2, data)
-	case 0x0578: // SetWorkInfo
-		return h.handleSetWorkInfo(session, seq1, seq2, data)
-	case 0x05BE: // SetWorkWeb
-		return h.handleSetWorkWeb(session, seq1, seq2, data)
-	case 0x0604: // ICQ_CMDxRCV_UKNOWN_DEP - unknown deps request (historical iserverd naming)
-		return h.handleUnknownDep(session, seq1, seq2, data)
-	case 0x06AE: // ICQ_CMDxRCV_VISxLIST - visible list
-		return h.handleVisibleList(session, seq1, seq2, data)
-	case 0x06A4: // ICQ_CMDxRCV_INVISxLIST - invisible list
-		return h.handleInvisibleList(session, seq1, seq2, data)
-	case ICQLegacyCmdSearchStart: // 0x05C8 - Search user
-		return h.handleSearchStart(session, seq1, seq2, data)
-	case ICQLegacyCmdGetDeps1: // 0x05F0 - Get deps list during session (pre-auth list, historical iserverd naming)
-		return h.handleGetDeps1(session, seq1, seq2, data)
-	case 0x05AA: // ICQ_CMDxRCV_GETxNOTES - Get notes
-		return h.handleGetNotes(session, seq1, seq2, data)
-	case 0x0596: // ICQ_CMDxRCV_SETxNOTES - Set notes
-		return h.handleSetNotes(session, seq1, seq2, data)
-	case ICQLegacyCmdSetPassword: // 0x049C - Set password
-		return h.handleSetPassword(session, seq1, seq2, data)
-	case ICQLegacyCmdSetAuth: // 0x0514 - Set auth mode
-		return h.handleSetAuth(session, seq1, seq2, data)
-	case 0x0528: // ICQ_CMDxRCV_SETxSTATE - Set client state (not search!)
-		return h.handleSetState(session, seq1, seq2, data)
-	case 0x0532: // ICQ_CMDxRCV_USAGExSTATS - Usage statistics
-		return h.handleUsageStats(session, seq1, seq2, data)
-	case ICQLegacyCmdGetExternals: // 0x04C4 - Get externals
-		return h.handleGetExternals(session, seq1, seq2, data)
-	case 0x0442: // ICQ_CMDxRCV_SYSxMSGxDONExACK - System message ack
-		return h.handleSysAck(session, seq1, seq2, data)
-	case ICQLegacyCmdReconnect: // 0x015E - Reconnect/online info
-		return h.handleOnlineInfo(session, seq1, seq2, data)
-	case 0x0460: // ICQ_CMDxRCV_USERxGETINFO1 - Get basic info only
-		return h.handleGetInfo1(session, seq1, seq2, data)
-	default:
-		h.logger.Debug("unhandled V3 command",
-			"command", fmt.Sprintf("0x%04X", command),
-			"uin", uin,
-		)
-		// Send ACK for unknown commands
-		return h.sendAck(addr, seq1, seq2, uin)
-	}
-}
-
-// handleFirstLogin processes the first login packet (0x04EC)
-// From iserverd: v3_process_firstlog() - just sends ACK
-func (h *V3Handler) handleFirstLogin(addr *net.UDPAddr, seq1, seq2 uint16, uin uint32) error {
-	h.logger.Debug("first login packet",
-		"uin", uin,
-		"addr", addr.String(),
-	)
-	return h.sendAck(addr, seq1, seq2, uin)
-}
-
-// handleGetDeps processes the pre-auth pseudo-login packet (0x03F2).
-// Historically called "get departments list" in iserverd (from its Users_Deps database table).
-// Data format: JUNK(4) + UIN(4) + PWD_LEN(2) + PASSWORD
-// The server validates credentials and sends the pre-auth response before actual login.
-//
-// Refactored to use service layer (AuthenticateUser) and packet builder.
-// Following the OSCAR pattern: unmarshal -> call service -> build response
-func (h *V3Handler) handleGetDeps(addr *net.UDPAddr, seq1, seq2 uint16, data []byte) error {
-	ctx := context.Background()
-
-	// 1. Unmarshal packet to typed struct
-	if len(data) < 10 {
-		h.logger.Debug("getdeps packet too short", "len", len(data))
+		h.logger.Info("logout", "uin", session.UIN)
+		h.sessions.expire([]*LegacySession{session})
 		return nil
 	}
 
-	offset := 0
-
-	// Skip junk (4 bytes)
-	offset += 4
-
-	// Read UIN (4 bytes)
-	uin := binary.LittleEndian.Uint32(data[offset : offset+4])
-	offset += 4
-
-	// Read password length (2 bytes)
-	pwdLen := binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-
-	if pwdLen > 20 {
-		pwdLen = 20
+	if err := h.sendAck(addr, pkt); err != nil {
+		return err
 	}
-
-	// Read password
-	if offset+int(pwdLen) > len(data) {
-		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))
+	if !session.markSeen(pkt.SeqNum) {
+		return nil
 	}
-	password := string(data[offset : offset+int(pwdLen)])
-	if len(password) > 0 && password[len(password)-1] == 0 {
-		password = password[:len(password)-1]
+	if handler := h.command(pkt.Command); handler != nil {
+		return handler(session, pkt)
 	}
-
-	h.logger.Info("V3 getdeps (pseudo-login)",
-		"uin", uin,
-		"password_len", len(password),
-	)
-
-	// 2. Call service layer with typed request
-	authReq := AuthRequest{
-		UIN:      uin,
-		Password: password,
-		Version:  ICQLegacyVersionV3,
-	}
-
-	loginOK, err := h.service.ValidateCredentials(ctx, addr, authReq.UIN, authReq.Password)
-	if err != nil {
-		h.logger.Error("getdeps authentication error", "err", err, "uin", uin)
-		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))
-	}
-
-	if !loginOK {
-		h.logger.Info("getdeps failed - invalid credentials", "uin", uin)
-		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))
-	}
-
-	// 3. Build and send responses using packet builder
-	// Send ACK
-	_ = h.sender.SendPacket(addr, h.packetBuilder.BuildAck(seq1, seq2, uin))
-
-	// Send pre-auth response using packet builder
-	return h.sender.SendPacket(addr, h.packetBuilder.BuildDeptsList(seq2, uin))
+	return nil
 }
 
-// handleLogin processes login packet (0x03E8)
-// From iserverd v3_process_login():
-// After header (12 bytes): TIMESTAMP(4) + TCP_PORT(4) + PWD_LEN(2) + PASSWORD + ...
-//
-// Refactored to use service layer (AuthenticateUser) and packet builder.
-// Following the OSCAR pattern: unmarshal -> call service -> build response
-func (h *V3Handler) handleLogin(session *LegacySession, addr *net.UDPAddr, seq1, seq2 uint16, uin uint32, data []byte) error {
-	ctx := context.Background()
-
-	// First send ACK (iserverd does this immediately)
-	_ = h.sender.SendPacket(addr, h.packetBuilder.BuildAck(seq1, seq2, uin))
-
-	// 1. Unmarshal packet to typed struct
-	// V3 login data format (from iserverd):
-	// TIMESTAMP(4) + TCP_PORT(4) + PWD_LEN(2) + PASSWORD(pwdLen) + ...
-	if len(data) < 10 {
-		h.logger.Debug("login packet too short", "len", len(data))
-		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))
+// command returns the handler of a command, or nil for a command that needs
+// only an acknowledgment.
+func (h *V3Handler) command(command uint16) func(*LegacySession, *v3Packet) error {
+	switch command {
+	case ICQLegacyCmdContactList:
+		return h.handleContactList
+	case ICQLegacyCmdUserAdd:
+		return h.handleUserAdd
+	case ICQLegacyCmdThruServer, ICQLegacyCmdAuthorize:
+		return h.handleMessage
+	case ICQLegacyCmdSetStatus:
+		return h.handleSetStatus
+	case ICQLegacyCmdInvisibleList, ICQLegacyCmdVisibleList:
+		return h.handlePrivacyList
+	case ICQLegacyCmdChangeVILists:
+		return h.handlePrivacyChange
+	case ICQLegacyCmdSysMsgReq:
+		return h.handleOfflineMsgReq
+	case ICQLegacyCmdSysMsgDoneAck:
+		return h.handleOfflineMsgAck
+	case ICQLegacyCmdSearchUIN:
+		return h.handleSearchUIN
+	case ICQLegacyCmdSearchUser:
+		return h.handleSearchUser
+	case ICQLegacyCmdInfoReq:
+		return h.handleInfoReq
+	case ICQLegacyCmdExtInfoReq:
+		return h.handleExtInfoReq
+	case ICQLegacyCmdUpdateBasic:
+		return h.handleRegisterBasic
+	case ICQLegacyCmdSetBasicInfo:
+		return h.handleSetBasic
+	case ICQLegacyCmdUpdateDetail:
+		return h.handleUpdateDetail
+	case ICQLegacyCmdSetAuth:
+		return h.handleSetAuth
+	case ICQLegacyCmdSetPassword:
+		return h.handleSetPassword
+	case ICQLegacyCmdUnregister:
+		return h.handleUnregister
+	case ICQLegacyCmdReconnect:
+		return h.handleReverseConnect
+	case ICQLegacyCmdReconnectFail:
+		return h.handleReverseConnectFailed
+	case ICQLegacyCmdGetServers, ICQLegacyCmdGetPrograms, ICQLegacyCmdGetTips, ICQLegacyCmdGetChatGroups:
+		return h.handleCatalogReq
+	case ICQLegacyCmdWatchSignup, ICQLegacyCmdAddMeAtSignup:
+		return h.handleSignupWatchReq
+	case ICQLegacyCmdGetAnnounce:
+		return h.handleAnnouncementsReq
+	case ICQLegacyCmdUsageReport:
+		return h.handleUsageReport
+	case ICQLegacyCmdRandomSet:
+		return h.handleRandomSet
+	case ICQLegacyCmdRandomFind:
+		return h.handleRandomFind
 	}
+	return nil
+}
 
-	offset := 0
+// sendAck acknowledges a client packet.
+func (h *V3Handler) sendAck(addr *net.UDPAddr, pkt *v3Packet) error {
+	return h.sender.SendPacket(addr, buildV3CheckedPacket(ICQLegacySrvAck, pkt.SeqNum, 0, pkt.UIN, nil))
+}
 
-	// Read timestamp (4 bytes) - skip it
-	// timestamp := binary.LittleEndian.Uint32(data[offset : offset+4])
-	offset += 4
+// sendNotConnected tells a client that it has no session (0x00F0).
+func (h *V3Handler) sendNotConnected(addr *net.UDPAddr) error {
+	return h.sender.SendPacket(addr, buildV3CheckedPacket(ICQLegacySrvNotConnected, v3UnnumberedSeqNum, 0, 0, nil))
+}
 
-	// Read TCP port (4 bytes)
-	port := binary.LittleEndian.Uint32(data[offset : offset+4])
-	offset += 4
+// sendKick ends the session of a client (0x0028).
+func (h *V3Handler) sendKick(session *LegacySession) error {
+	return h.sender.SendPacket(session.Addr,
+		buildV3CheckedPacket(ICQLegacySrvSetOffline, v3UnnumberedSeqNum, 0, session.UIN, nil))
+}
 
-	// Read password length (2 bytes)
-	if offset+2 > len(data) {
-		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))
-	}
-	pwdLen := binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
+// reply answers the request with the given id with a numbered packet.
+func (h *V3Handler) reply(session *LegacySession, requestID uint16, command uint16, body []byte) error {
+	return h.sender.SendToSession(session,
+		buildV3CheckedPacket(command, session.NextServerSeqNum(), requestID, session.UIN, body))
+}
 
-	// Sanity check password length
-	if pwdLen > 20 {
-		pwdLen = 20
-	}
+// send sends a numbered packet that answers no request.
+func (h *V3Handler) send(session *LegacySession, command uint16, body []byte) error {
+	return h.reply(session, 0, command, body)
+}
 
-	// Read password
-	if offset+int(pwdLen) > len(data) {
-		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))
-	}
-	password := string(data[offset : offset+int(pwdLen)])
-	// Remove null terminator if present
-	if len(password) > 0 && password[len(password)-1] == 0 {
-		password = password[:len(password)-1]
-	}
-
-	h.logger.Info("V3 login attempt",
-		"uin", uin,
-		"port", port,
-		"password_len", len(password),
-	)
-
-	// 2. Call service layer with typed request
-	authReq := AuthRequest{
-		UIN:      uin,
-		Password: password,
-		Status:   ICQLegacyStatusOnline, // Default status for V3
-		TCPPort:  port,
-		Version:  ICQLegacyVersionV3,
-	}
-
-	authResult, err := h.service.AuthenticateUser(ctx, addr, authReq)
+// result answers a request with one of two commands and an empty body, and logs
+// the error of a failed request.
+func (h *V3Handler) result(session *LegacySession, pkt *v3Packet, err error, done, failed uint16) error {
 	if err != nil {
-		h.logger.Error("login authentication error", "err", err, "uin", uin)
-		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))
+		h.logger.Error("V3 request failed", "uin", session.UIN, "command", fmt.Sprintf("0x%04X", pkt.Command), "err", err)
+		return h.reply(session, pkt.RequestID, failed, nil)
 	}
+	return h.reply(session, pkt.RequestID, done, nil)
+}
 
-	if !authResult.Success {
-		h.logger.Info("login failed - invalid credentials",
-			"uin", uin,
-			"error_code", authResult.ErrorCode,
-		)
-		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))
-	}
+// malformed logs a request whose body ends too early.
+func (h *V3Handler) malformed(session *LegacySession, pkt *v3Packet) {
+	h.logger.Debug("malformed V3 request", "uin", session.UIN, "command", fmt.Sprintf("0x%04X", pkt.Command))
+}
 
-	// 3. Create session (handler responsibility - session management)
-	// TODO: parse and store direct connection info (IP, port, DC version, DC type)
-	// from the V3 login packet so that presence notifications can include real
-	// connection details when ICQ_LEGACY_DIRECT_CONNECTIONS includes V3.
-	newSession, err := h.sessions.CreateSession(uin, addr, ICQLegacyVersionV3, authResult.oscarSession)
-	if err != nil {
-		h.logger.Error("failed to create session", "err", err, "uin", uin)
-		return h.sender.SendPacket(addr, h.packetBuilder.BuildBadPassword(seq1, seq2, uin))
-	}
+// text reads a string in the code page of the client.
+func (h *V3Handler) text(session *LegacySession, r *bodyReader) string {
+	return decodeLegacyText(session.textCharset(h.charset), r.string())
+}
 
-	newSession.Password = password
-
-	// 4. Build and send response using packet builder
-	loginReplyPkt := h.packetBuilder.BuildLoginReply(newSession, seq1, seq2)
-	if err := h.sender.SendToSession(newSession, loginReplyPkt); err != nil {
+// handleBeforeLogin processes a request that needs no session. A repeated copy
+// gets the same reply without being executed again. Copies have the same request
+// id, but may differ in the checkcode, the sequence number and optional fields.
+func (h *V3Handler) handleBeforeLogin(addr *net.UDPAddr, pkt *v3Packet) error {
+	if err := h.sendAck(addr, pkt); err != nil {
 		return err
 	}
 
-	h.logger.Info("V3 login successful",
-		"uin", uin,
-		"session_id", newSession.SessionID,
-	)
-
-	if err := h.service.NotifyUserOnline(ctx, newSession.UIN, newSession.GetStatus()); err != nil {
-		h.logger.Debug("V3 failed to notify OSCAR clients of online", "uin", newSession.UIN, "err", err)
-	}
-
-	return nil
-}
-
-// handlePing processes keep-alive packets
-func (h *V3Handler) handlePing(session *LegacySession, addr *net.UDPAddr, seq1, seq2 uint16) error {
-	return h.sendAck(addr, seq1, seq2, session.UIN)
-}
-
-// handleLogoff processes logout
-func (h *V3Handler) handleLogoff(session *LegacySession, seq1, seq2 uint16) error {
-	if session == nil {
-		return nil
-	}
-	h.logger.Info("V3 logout", "uin", session.UIN)
-
-	// Notify contacts that this user is going offline BEFORE removing session
-	h.notifyContactsUserOffline(session)
-
-	// Notify OSCAR clients that this user went offline
 	ctx := context.Background()
-	if err := h.service.NotifyUserOffline(ctx, session.UIN); err != nil {
-		h.logger.Debug("V3 failed to notify OSCAR clients of offline", "uin", session.UIN, "err", err)
-	}
-
-	h.sessions.RemoveSession(session.UIN)
-	return nil
-}
-
-// notifyContactsUserOffline notifies all contacts who have this user in their list that we're offline
-func (h *V3Handler) notifyContactsUserOffline(session *LegacySession) {
-	if h.dispatcher == nil {
-		return
-	}
-
-	// Find all sessions that have this user in their contact list
-	contactsToNotify := h.sessions.NotifyContactsOfStatus(session)
-
-	h.logger.Debug("notifying contacts of user offline",
-		"uin", session.UIN,
-		"contacts_to_notify", contactsToNotify,
-	)
-
-	for _, contactUIN := range contactsToNotify {
-		contactSession := h.sessions.GetSession(contactUIN)
-		if contactSession != nil {
-			// Use dispatcher to send offline notification in correct protocol format
-			_ = h.dispatcher.SendUserOffline(contactSession, session.UIN)
+	var login *v3Login
+	var session *LegacySession
+	reply := h.replies.once(fmt.Sprintf("%s/%d/%d/%d", addr, pkt.Command, pkt.RequestID, pkt.UIN), func() []byte {
+		switch pkt.Command {
+		case ICQLegacyCmdRegNewUser:
+			return h.register(ctx, addr, pkt)
+		case ICQLegacyCmdGetDeps:
+			return h.checkPassword(ctx, addr, pkt)
 		}
+		var refusal []byte
+		login, session, refusal = h.login(ctx, addr, pkt)
+		return refusal
+	})
+	if session != nil {
+		return h.completeLogin(session, login, pkt.RequestID)
 	}
-}
-
-// handleContactList processes contact list (0x0406)
-// From iserverd v3_process_contact_list(): processes contact list and sends online notifications
-//
-// Refactored to use service layer (ProcessContactList) and packet builder.
-// Following the OSCAR pattern: unmarshal -> call service -> send notifications
-func (h *V3Handler) handleContactList(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
+	if reply == nil {
 		return nil
 	}
+	return h.sender.SendPacket(addr, reply)
+}
 
-	// 1. Send ACK using packet builder
-	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, session.UIN))
-
-	// 2. Unmarshal packet to typed request struct
-	req, err := h.parseContactListPacket(data, session.UIN)
+// register creates an account (0x03FC) and returns the reply, whose header has
+// the new UIN.
+func (h *V3Handler) register(ctx context.Context, addr *net.UDPAddr, pkt *v3Packet) []byte {
+	r := bodyReader{data: pkt.Data}
+	password := r.string()
+	failed := buildV3CheckedPacket(ICQLegacySrvRegistrationFail, v3UnnumberedSeqNum, pkt.RequestID, 0, nil)
+	if r.failed || password == "" {
+		h.logger.Debug("malformed V3 registration", "addr", addr.String())
+		return failed
+	}
+	uin, err := h.service.RegisterNewUser(ctx, "", "", "", "", password)
 	if err != nil {
-		h.logger.Debug("V3 contact list parse error", "uin", session.UIN, "err", err)
-		// Send contact list done even on parse error
-		return h.sender.SendToSession(session, h.packetBuilder.BuildContactListDone(session.NextServerSeqNum(), seq2, session.UIN))
+		h.logger.Info("V3 registration refused", "addr", addr.String(), "err", err)
+		return failed
+	}
+	return buildV3CheckedPacket(ICQLegacySrvNewUIN, v3UnnumberedSeqNum, pkt.RequestID, uin, nil)
+}
+
+// checkPassword checks the password of an existing account (0x03F2) before the
+// client logs in, and returns the reply.
+func (h *V3Handler) checkPassword(ctx context.Context, addr *net.UDPAddr, pkt *v3Packet) []byte {
+	r := bodyReader{data: pkt.Data}
+	uin, password := r.uint32(), r.string()
+	command := ICQLegacySrvPasswordWrong
+	if r.failed {
+		h.logger.Debug("malformed V3 password check", "addr", addr.String())
+	} else if ok, err := h.service.ValidateCredentials(ctx, addr, uin, password); err != nil {
+		h.logger.Error("V3 password check failed", "uin", uin, "err", err)
+	} else if ok {
+		command = ICQLegacySrvUserDepsList
+	}
+	return buildV3CheckedPacket(command, v3UnnumberedSeqNum, pkt.RequestID, uin, nil)
+}
+
+// v3Login is the body of a login request (0x03E8).
+type v3Login struct {
+	port       uint32
+	password   string
+	build      uint16
+	localIP    uint32 // in network byte order when written little-endian
+	mode       uint8
+	status     uint32
+	peerVer    uint16
+	peerSubver uint16
+	survey     uint32 // answers to a survey during the installation
+}
+
+// parseV3Login reads a login request.
+func parseV3Login(data []byte) (login *v3Login, ok bool) {
+	r := bodyReader{data: data}
+	r.uint32() // clock of the client
+	login = &v3Login{port: r.uint32(), password: r.string(), build: r.uint16()}
+	r.uint16() // operating system
+	login.localIP, login.mode, login.status = r.uint32(), r.uint8(), r.uint32()
+	login.peerVer, login.peerSubver = r.uint16(), r.uint16()
+	ok = !r.failed
+	r.uint32() // address of a SOCKS proxy
+	login.survey = r.uint32()
+	return login, ok
+}
+
+// login checks a login request (0x03E8) and creates its session. When the login
+// is refused, it returns the refusal instead of a session.
+func (h *V3Handler) login(ctx context.Context, addr *net.UDPAddr, pkt *v3Packet) (*v3Login, *LegacySession, []byte) {
+	refusal := buildV3CheckedPacket(ICQLegacySrvWrongPasswd, 0, pkt.RequestID, pkt.UIN, nil)
+	login, ok := parseV3Login(pkt.Data)
+	if !ok {
+		h.logger.Debug("malformed V3 login", "uin", pkt.UIN, "addr", addr.String())
+		return nil, nil, refusal
+	}
+	if h.sessions.refusesReturn(pkt.UIN, login.localIP, login.port) {
+		return nil, nil, buildV3CheckedPacket(ICQLegacySrvBusy, v3UnnumberedSeqNum, 0, pkt.UIN, nil)
+	}
+	status := login.status &^ v3InvisibleListFollows
+
+	result, err := h.service.AuthenticateUser(ctx, addr, AuthRequest{
+		UIN:      pkt.UIN,
+		Password: login.password,
+		Status:   status,
+		TCPPort:  login.port,
+		Version:  ICQLegacyVersionV3,
+	})
+	if err != nil {
+		h.logger.Error("V3 authentication error", "uin", pkt.UIN, "err", err)
+		return nil, nil, refusal
+	}
+	if !result.Success {
+		h.logger.Info("V3 login refused", "uin", pkt.UIN, "error_code", result.ErrorCode)
+		return nil, nil, refusal
 	}
 
-	h.logger.Debug("V3 contact list",
-		"uin", session.UIN,
-		"count", len(req.Contacts),
-	)
-
-	// Store contact list in session (handler responsibility - session management)
-	session.SetContactList(req.Contacts)
-
-	// 3. Call service layer with typed request
-	ctx := context.Background()
-	result, err := h.service.ProcessContactList(ctx, session.Instance, req)
+	session, err := h.sessions.createSession(pkt.UIN, addr, ICQLegacyVersionV3, result.oscarSession,
+		func(session *LegacySession) {
+			session.Status = status
+			session.presenceHeld = login.status&v3InvisibleListFollows != 0
+		})
 	if err != nil {
-		h.logger.Error("contact list processing failed", "uin", session.UIN, "err", err)
-		// Still send contact list done on error
-		return h.sender.SendToSession(session, h.packetBuilder.BuildContactListDone(session.NextServerSeqNum(), seq2, session.UIN))
+		h.logger.Error("failed to create V3 session", "uin", pkt.UIN, "err", err)
+		return nil, nil, refusal
 	}
+	session.markSeen(pkt.SeqNum)
+	session.setSurvey(login.survey)
+	session.SetDirectConnectionInfo(login.port, login.localIP, login.peerVer, login.mode)
+	session.mu.Lock()
+	session.DCSubversion, session.ClientBuild = login.peerSubver, uint32(login.build)
+	session.mu.Unlock()
+	return login, session, nil
+}
 
-	// 4. Send online notifications based on service result
+// completeLogin sends the login reply and tells the contacts of the user. For a
+// client with an invisible list they are told when that list has arrived.
+func (h *V3Handler) completeLogin(session *LegacySession, login *v3Login, requestID uint16) error {
+	body := append([]byte(nil), ipv4Bytes(session.Addr.IP)...)
+	words := v3LoginWords
+	h.setNewestCatalogIDs(&words, v3CatalogClient)
+	for _, word := range words {
+		body = binary.LittleEndian.AppendUint16(body, word)
+	}
+	if err := h.reply(session, requestID, ICQLegacySrvHello, body); err != nil {
+		return err
+	}
+	h.logger.Info("V3 login successful", "uin", session.UIN, "session_id", session.SessionID)
+	if login.status&v3InvisibleListFollows != 0 {
+		h.holdPresence(session, true)
+		return nil
+	}
+	h.announceLogin(session)
+	return nil
+}
+
+// handleContactList adds contacts to the list of the session (0x0406) and
+// reports those that are online. Clients send a long list in several packets
+// and expect one end-of-list reply for each. A client that logs in again by
+// itself does not ask for stored messages, so it gets them after its list.
+func (h *V3Handler) handleContactList(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	uins := r.uins()
+	if r.failed {
+		h.malformed(session, pkt)
+	}
+	session.AddContacts(uins)
+
+	result, err := h.service.ProcessContactList(context.Background(), session.Instance, ContactListRequest{
+		UIN:      session.UIN,
+		Contacts: uins,
+	})
+	if err != nil {
+		h.logger.Error("failed to process V3 contact list", "uin", session.UIN, "err", err)
+		result = &ContactListResult{}
+	}
 	for _, contact := range result.OnlineContacts {
-		if contact.Online {
-			if h.dispatcher != nil {
-				// Use central dispatcher - routes to correct protocol based on session's version
-				_ = h.dispatcher.SendUserOnline(session, contact.UIN, contact.Status)
-			} else {
-				// Fallback to V3 format if dispatcher not set
-				_ = h.sendUserOnline(session, contact.UIN, contact.Status)
+		if contact.AuthRequired {
+			if err := h.sendAuthNeeded(session, contact.UIN); err != nil {
+				return err
 			}
+			continue
+		}
+		if !contact.Online {
+			continue
+		}
+		if err := h.sendUserOnline(session, contact.UIN, contact.Status); err != nil {
+			return err
 		}
 	}
-
-	h.notifyContactsUserOnline(session)
-
-	// 5. Send contact list done using packet builder
-	return h.sender.SendToSession(session, h.packetBuilder.BuildContactListDone(session.NextServerSeqNum(), seq2, session.UIN))
-}
-
-// parseContactListPacket parses a V3 contact list packet into a typed ContactListRequest struct.
-// Format: TIMESTAMP(4) + COUNT(1) + UIN(4)*COUNT
-func (h *V3Handler) parseContactListPacket(data []byte, ownerUIN uint32) (ContactListRequest, error) {
-	req := ContactListRequest{
-		UIN:      ownerUIN,
-		Contacts: make([]uint32, 0),
+	if err := h.send(session, ICQLegacySrvUserListDone, nil); err != nil {
+		return err
 	}
-
-	if len(data) < 5 {
-		return req, fmt.Errorf("contact list packet too short: %d bytes", len(data))
+	if len(uins) < v3FullContactList && session.takeOfflineRequest() {
+		return h.pushOfflineMessages(session)
 	}
-
-	// Skip timestamp (4 bytes)
-	offset := 4
-
-	// Contact count (1 byte)
-	count := int(data[offset])
-	offset++
-
-	// Parse contact UINs
-	for i := 0; i < count && offset+4 <= len(data); i++ {
-		contactUIN := binary.LittleEndian.Uint32(data[offset : offset+4])
-		req.Contacts = append(req.Contacts, contactUIN)
-		offset += 4
-	}
-
-	return req, nil
-}
-
-// notifyContactsUserOnline notifies all contacts who have this user in their list that we're online
-// Following iserverd's pattern: when user comes online, notify everyone who cares
-func (h *V3Handler) notifyContactsUserOnline(session *LegacySession) {
-	if h.dispatcher == nil {
-		return
-	}
-
-	// Find all sessions that have this user in their contact list
-	contactsToNotify := h.sessions.NotifyContactsOfStatus(session)
-
-	h.logger.Debug("notifying contacts of user online",
-		"uin", session.UIN,
-		"contacts_to_notify", contactsToNotify,
-	)
-
-	for _, contactUIN := range contactsToNotify {
-		contactSession := h.sessions.GetSession(contactUIN)
-		if contactSession != nil {
-			// Use dispatcher to send in correct protocol format for each contact
-			_ = h.dispatcher.SendUserOnline(contactSession, session.UIN, session.GetStatus())
-		}
-	}
-}
-
-// handleSetStatus processes status change (0x04D8)
-// From iserverd v3_process_status(): when a user changes their status
-// (e.g., Online -> Away, Away -> DND), this handler updates the session
-// and notifies all contacts who have this user in their contact list.
-//
-// Refactored to use service layer (ProcessStatusChange) and packet builder.
-// Following the OSCAR pattern: unmarshal -> call service -> broadcast
-func (h *V3Handler) handleSetStatus(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	ctx := context.Background()
-
-	// 1. Send ACK using packet builder
-	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, session.UIN))
-
-	// 2. Unmarshal packet to typed request struct
-	// Parse status - format: TIMESTAMP(4) + STATUS(4)
-	if len(data) < 8 {
-		return nil
-	}
-
-	newStatus := binary.LittleEndian.Uint32(data[4:8])
-	oldStatus := session.GetStatus()
-
-	h.logger.Debug("V3 status change",
-		"uin", session.UIN,
-		"old_status", fmt.Sprintf("0x%08X", oldStatus),
-		"new_status", fmt.Sprintf("0x%08X", newStatus),
-	)
-
-	// Update session status (handler responsibility - session management)
-	session.SetStatus(newStatus)
-
-	// 3. Call service layer with typed request
-	statusReq := StatusChangeRequest{
-		UIN:       session.UIN,
-		NewStatus: newStatus,
-		OldStatus: oldStatus,
-	}
-
-	statusResult, err := h.service.ProcessStatusChange(ctx, statusReq)
-	if err != nil {
-		h.logger.Debug("failed to process status change", "err", err)
-		return nil
-	}
-
-	h.logger.Debug("V3 status change processed",
-		"uin", session.UIN,
-		"notify_count", len(statusResult.NotifyTargets),
-	)
-
-	// 4. Broadcast status change to contacts using packet builder
-	// The service layer returns the list of users to notify
-	for _, target := range statusResult.NotifyTargets {
-		targetSession := h.sessions.GetSession(target.UIN)
-		if targetSession != nil {
-			if h.dispatcher != nil {
-				// Use central dispatcher - routes to correct protocol based on target's version
-				_ = h.dispatcher.SendStatusChange(targetSession, session.UIN, newStatus)
-			} else {
-				// Fallback to V3 format if dispatcher not set
-				statusPkt := h.packetBuilder.BuildUserStatus(
-					targetSession.NextServerSeqNum(),
-					session.UIN,
-					newStatus,
-				)
-				_ = h.sender.SendToSession(targetSession, statusPkt)
-			}
-		}
-	}
-
 	return nil
 }
 
-// handleMessage processes through-server messages (0x010E)
-// From iserverd v3_process_sysmsg(): forwards messages to target user
-// Format: TIMESTAMP(4) + TO_UIN(4) + MSG_TYPE(2) + MSG_LEN(2) + MESSAGE
-//
-// Refactored to use service layer (ProcessMessage) and packet builder.
-// Following the OSCAR pattern: unmarshal -> call service -> route
-func (h *V3Handler) handleMessage(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	// 1. Send ACK using packet builder
-	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, session.UIN))
-
-	// 2. Unmarshal packet to typed request struct
-	req, err := h.parseMessagePacket(data, session.UIN)
-	if err != nil {
-		h.logger.Debug("V3 message parse error", "from", session.UIN, "err", err)
-		return nil
-	}
-
-	h.logger.Info("V3 message received",
-		"from", req.FromUIN,
-		"to", req.ToUIN,
-		"type", fmt.Sprintf("0x%04X", req.MsgType),
-		"msg_len", len(req.Message),
-	)
-
-	// 3. Call service layer with typed request
+// pushOfflineMessages sends the stored messages as messages with a date
+// (0x0208), which the client shows without having asked for them.
+func (h *V3Handler) pushOfflineMessages(session *LegacySession) error {
 	ctx := context.Background()
-	result, err := h.service.ProcessMessage(ctx, session, req)
-	if err != nil {
-		h.logger.Error("message processing failed",
-			"from", req.FromUIN,
-			"to", req.ToUIN,
-			"err", err,
-		)
-		return nil
-	}
-
-	// 4. Route message based on service result
-	if result.TargetOnline {
-		// Target is online - forward message via dispatcher or direct send
-		targetSession := h.sessions.GetSession(req.ToUIN)
-		if targetSession != nil {
-			if h.dispatcher != nil {
-				// Use central dispatcher - routes to correct protocol based on target's version
-				_ = h.dispatcher.SendOnlineMessage(targetSession, req.FromUIN, req.MsgType, req.Message)
-			} else {
-				// Fallback to V3 format if dispatcher not set
-				_ = h.sendOnlineMessage(targetSession, req.FromUIN, req.MsgType, req.Message, seq2)
-			}
-			h.logger.Debug("V3 message forwarded",
-				"from", req.FromUIN,
-				"to", req.ToUIN,
-				"target_version", targetSession.Version,
-			)
-		}
-	} else if result.StoredOffline {
-		// Message was stored for offline delivery by the service layer
-		h.logger.Info("V3 message stored for offline delivery",
-			"from", req.FromUIN,
-			"to", req.ToUIN,
-			"type", fmt.Sprintf("0x%04X", req.MsgType),
-		)
-	}
-
-	return nil
-}
-
-// parseMessagePacket parses a V3 message packet into a typed MessageRequest struct.
-// Format: TIMESTAMP(4) + TO_UIN(4) + MSG_TYPE(2) + MSG_LEN(2) + MESSAGE
-func (h *V3Handler) parseMessagePacket(data []byte, fromUIN uint32) (MessageRequest, error) {
-	req := MessageRequest{
-		FromUIN: fromUIN,
-	}
-
-	if len(data) < 12 {
-		return req, fmt.Errorf("message packet too short: %d bytes", len(data))
-	}
-
-	offset := 0
-
-	// Skip timestamp (4 bytes)
-	offset += 4
-
-	// Target UIN (4 bytes)
-	req.ToUIN = binary.LittleEndian.Uint32(data[offset : offset+4])
-	offset += 4
-
-	// Message type (2 bytes)
-	req.MsgType = binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-
-	// Message length (2 bytes)
-	msgLen := binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-
-	// Message content
-	if msgLen > 0 && offset+int(msgLen) <= len(data) {
-		req.Message = string(data[offset : offset+int(msgLen)])
-		// Remove null terminator if present
-		if len(req.Message) > 0 && req.Message[len(req.Message)-1] == 0 {
-			req.Message = req.Message[:len(req.Message)-1]
-		}
-	}
-
-	return req, nil
-}
-
-// handleUserAdd processes user add to contact list (0x053C)
-// From iserverd v3_process_useradd(): adds user and sends "you were added" notification
-//
-// Refactored to use service layer (ProcessUserAdd) and packet builder.
-// Following the OSCAR pattern: unmarshal -> call service -> send notifications
-func (h *V3Handler) handleUserAdd(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	// 1. Send ACK using packet builder
-	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, session.UIN))
-
-	// 2. Unmarshal packet to typed request struct
-	req, err := h.parseUserAddPacket(data, session.UIN)
-	if err != nil {
-		h.logger.Debug("V3 user add parse error", "uin", session.UIN, "err", err)
-		return nil
-	}
-
-	h.logger.Debug("V3 user add",
-		"from", req.FromUIN,
-		"target", req.TargetUIN,
-	)
-
-	// Add to contact list (handler responsibility - session management)
-	contacts := session.GetContactList()
-	contacts = append(contacts, req.TargetUIN)
-	session.SetContactList(contacts)
-
-	// 3. Call service layer with typed request
-	ctx := context.Background()
-	result, err := h.service.ProcessUserAdd(ctx, session.Instance, req)
-	if err != nil {
-		h.logger.Error("user add processing failed", "from", req.FromUIN, "target", req.TargetUIN, "err", err)
-		return nil
-	}
-
-	// 4. Send notifications based on service result
-	if result.TargetOnline {
-		// Send target's online status to the user who added them
-		_ = h.sendUserOnline(session, req.TargetUIN, result.TargetStatus)
-
-		// Send "you were added" notification to target user if service says to
-		if result.SendYouWereAdded {
-			targetSession := h.sessions.GetSession(req.TargetUIN)
-			if targetSession != nil {
-				// Message format: nick#FE#first#FE#last#FE#email#FE#auth
-				// Using UIN as nick for now since we don't have user info
-				youWereAddedMsg := fmt.Sprintf("%d\xFE\xFE\xFE\xFE0", req.FromUIN)
-
-				if h.dispatcher != nil {
-					// Use dispatcher for cross-protocol support
-					_ = h.dispatcher.SendOnlineMessage(targetSession, req.FromUIN, ICQLegacyMsgAdded, youWereAddedMsg)
-				} else {
-					// Fallback to V3 format
-					_ = h.sendOnlineMessage(targetSession, req.FromUIN, ICQLegacyMsgAdded, youWereAddedMsg, 0)
-				}
-
-				// Also send the adder's online status to the target.
-				// The target receives "you were added" but won't see the
-				// adder as online unless we explicitly tell them.
-				if h.dispatcher != nil {
-					_ = h.dispatcher.SendUserOnline(targetSession, req.FromUIN, session.GetStatus())
-				} else {
-					_ = h.sendUserOnline(targetSession, req.FromUIN, session.GetStatus())
-				}
-
-				h.logger.Debug("V3 sent 'you were added' notification",
-					"from", req.FromUIN,
-					"to", req.TargetUIN,
-				)
-			}
-		}
-	}
-
-	return nil
-}
-
-// parseUserAddPacket parses a V3 user add packet into a typed UserAddRequest struct.
-// Format: TIMESTAMP(4) + TARGET_UIN(4)
-func (h *V3Handler) parseUserAddPacket(data []byte, fromUIN uint32) (UserAddRequest, error) {
-	req := UserAddRequest{
-		FromUIN: fromUIN,
-	}
-
-	if len(data) < 8 {
-		return req, fmt.Errorf("user add packet too short: %d bytes", len(data))
-	}
-
-	// Skip timestamp (4 bytes)
-	// Target UIN (4 bytes)
-	req.TargetUIN = binary.LittleEndian.Uint32(data[4:8])
-
-	return req, nil
-}
-
-// handleGetInfo processes user info request (0x05FA)
-// From iserverd v3_process_getinfo(): sends basic, home, home_web, work, work_web info
-//
-// Refactored to use service layer (GetUserInfoForProtocol) and packet builder.
-// Following the OSCAR pattern: unmarshal -> call service -> build response
-func (h *V3Handler) handleGetInfo(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	// 1. Send ACK using packet builder
-	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, session.UIN))
-
-	// 2. Unmarshal packet to extract target UIN
-	// Format: TIMESTAMP(4) + TARGET_UIN(4)
-	if len(data) < 8 {
-		return nil
-	}
-
-	targetUIN := binary.LittleEndian.Uint32(data[4:8])
-
-	h.logger.Debug("V3 get info request",
-		"from", session.UIN,
-		"target", targetUIN,
-	)
-
-	// 3. Call service layer to get user info
-	ctx := context.Background()
-	info, err := h.service.GetUserInfoForProtocol(ctx, session.UIN, targetUIN)
-	if err != nil {
-		h.logger.Error("failed to get user info", "target", targetUIN, "err", err)
-		// Still send minimal info packets even on error
-		info = &UserInfoResult{
-			UIN:      targetUIN,
-			Nickname: fmt.Sprintf("%d", targetUIN),
-		}
-	}
-
-	// 4. Build and send all user info packets using packet builder
-	// (matching iserverd v3_process_getinfo which sends 5 packets)
-	_ = h.sender.SendToSession(session, h.packetBuilder.BuildBasicInfo(session.NextServerSeqNum(), seq2, session.UIN, info))
-	_ = h.sender.SendToSession(session, h.packetBuilder.BuildHomeInfo(session.NextServerSeqNum(), seq2, session.UIN, info))
-	_ = h.sender.SendToSession(session, h.packetBuilder.BuildHomeWeb(session.NextServerSeqNum(), seq2, session.UIN, info))
-	_ = h.sender.SendToSession(session, h.packetBuilder.BuildWorkInfo(session.NextServerSeqNum(), seq2, session.UIN, info))
-	_ = h.sender.SendToSession(session, h.packetBuilder.BuildWorkWeb(session.NextServerSeqNum(), seq2, session.UIN, info))
-
-	return nil
-}
-
-// V3 packet sending helpers
-
-// sendAck sends ACK packet (V3 format from iserverd v3_send_ack)
-func (h *V3Handler) sendAck(addr *net.UDPAddr, seq1, seq2 uint16, uin uint32) error {
-	// V3 ACK format: VERSION(2) + COMMAND(2) + SEQ1(2) + SEQ2(2) + UIN(4) + RESERVED(4)
-	pkt := make([]byte, 16)
-	binary.LittleEndian.PutUint16(pkt[0:2], ICQLegacyVersionV3)
-	binary.LittleEndian.PutUint16(pkt[2:4], ICQLegacySrvAck)
-	binary.LittleEndian.PutUint16(pkt[4:6], seq1)
-	binary.LittleEndian.PutUint16(pkt[6:8], seq2)
-	binary.LittleEndian.PutUint32(pkt[8:12], uin)
-	binary.LittleEndian.PutUint32(pkt[12:16], 0) // reserved
-
-	return h.sender.SendPacket(addr, pkt)
-}
-
-// sendNotConnected sends not connected error
-func (h *V3Handler) sendNotConnected(addr *net.UDPAddr, seq2 uint16, uin uint32) error {
-	pkt := make([]byte, 16)
-	binary.LittleEndian.PutUint16(pkt[0:2], ICQLegacyVersionV3)
-	binary.LittleEndian.PutUint16(pkt[2:4], ICQLegacySrvNotConnected)
-	binary.LittleEndian.PutUint16(pkt[4:6], 0)
-	binary.LittleEndian.PutUint16(pkt[6:8], seq2)
-	binary.LittleEndian.PutUint32(pkt[8:12], uin)
-	binary.LittleEndian.PutUint32(pkt[12:16], 0)
-
-	return h.sender.SendPacket(addr, pkt)
-}
-
-// sendUserOnline sends user online notification
-// From iserverd v3_send_user_online()
-func (h *V3Handler) sendUserOnline(session *LegacySession, uin uint32, status uint32) error {
-	// V3 USER_ONLINE format from iserverd:
-	// header(16) + UIN(4) + IP(4) + PORT(4) + INT_IP(4) + DC_TYPE(1) + STATUS(2) + ESTAT(2) + DCVER(2) + UNKNOWN(2)
-	// Total: 16 + 4 + 4 + 4 + 4 + 1 + 2 + 2 + 2 + 2 = 41 bytes
-
-	pkt := make([]byte, 41)
-	offset := 0
-
-	// Header
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacyVersionV3)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacySrvUserOnline)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], session.NextServerSeqNum())
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], 0) // seq2
-	offset += 2
-	binary.LittleEndian.PutUint32(pkt[offset:], session.UIN)
-	offset += 4
-	binary.LittleEndian.PutUint32(pkt[offset:], 0) // reserved
-	offset += 4
-
-	// UIN of the user who is online
-	binary.LittleEndian.PutUint32(pkt[offset:], uin)
-	offset += 4
-
-	// IP address (0 for privacy - V3 clients crash on non-V3 client connect)
-	binary.LittleEndian.PutUint32(pkt[offset:], 0)
-	offset += 4
-
-	// TCP port (0 for privacy)
-	binary.LittleEndian.PutUint32(pkt[offset:], 0)
-	offset += 4
-
-	// Internal IP (0 for privacy)
-	binary.LittleEndian.PutUint32(pkt[offset:], 0)
-	offset += 4
-
-	// DC type (0)
-	pkt[offset] = 0
-	offset++
-
-	// Status (low word)
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(status&0xFFFF))
-	offset += 2
-
-	// Extended status (high word)
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(status>>16))
-	offset += 2
-
-	// DC version
-	binary.LittleEndian.PutUint16(pkt[offset:], 0)
-	offset += 2
-
-	// Unknown
-	binary.LittleEndian.PutUint16(pkt[offset:], 0)
-	offset += 2
-
-	h.logger.Debug("sending V3 user online notification",
-		"to", session.UIN,
-		"online_uin", uin,
-		"status", fmt.Sprintf("0x%08X", status),
-	)
-
-	return h.sender.SendToSession(session, pkt[:offset])
-}
-
-// handleOfflineMsgReq processes offline message request (0x044C)
-// From iserverd v3_process_sysmsg_req()
-func (h *V3Handler) handleOfflineMsgReq(session *LegacySession, seq1, seq2 uint16) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	ctx := context.Background()
-
-	// Fetch offline messages from database
-	messages, err := h.service.GetOfflineMessages(ctx, session.UIN)
+	stored, err := h.service.GetOfflineMessages(ctx, session.UIN)
 	if err != nil {
 		h.logger.Error("failed to get offline messages", "uin", session.UIN, "err", err)
-		return h.sendOfflineMsgDone(session, seq2)
-	}
-
-	h.logger.Debug("V3 offline message request",
-		"uin", session.UIN,
-		"message_count", len(messages),
-	)
-
-	// Send each offline message
-	for _, msg := range messages {
-		if err := h.sendOfflineMessage(session, seq2, &msg); err != nil {
-			h.logger.Error("failed to send offline message",
-				"uin", session.UIN,
-				"from", msg.FromUIN,
-				"err", err,
-			)
-		}
-	}
-
-	// Send end of offline messages
-	return h.sendOfflineMsgDone(session, seq2)
-}
-
-// handleSetBasicInfo processes set basic info (0x050A)
-// Format: TIMESTAMP(4) + NICK_LEN(2)+NICK + FIRST_LEN(2)+FIRST + LAST_LEN(2)+LAST + EMAIL_LEN(2)+EMAIL
-func (h *V3Handler) handleSetBasicInfo(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
 		return nil
 	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	if len(data) < 6 {
-		return h.sendReplyOK(session, seq2, 0x01E0)
-	}
-
-	r := bytes.NewReader(data[4:]) // skip timestamp
-	nick, _ := ParseLegacyString(r, true)
-	first, _ := ParseLegacyString(r, true)
-	last, _ := ParseLegacyString(r, true)
-	email, _ := ParseLegacyString(r, true)
-
-	ctx := context.Background()
-	info := state.ICQBasicInfo{
-		Nickname:     nick,
-		FirstName:    first,
-		LastName:     last,
-		EmailAddress: email,
-	}
-	if err := h.service.UpdateBasicInfo(ctx, session.UIN, info); err != nil {
-		h.logger.Error("V3 set basic info failed", "uin", session.UIN, "err", err)
-	}
-
-	return h.sendReplyOK(session, seq2, 0x01E0)
-}
-
-// handleSetHomeInfo processes set home info (0x0582)
-// Format: TIMESTAMP(4) + ADDR_LEN(2)+ADDR + CITY_LEN(2)+CITY + STATE_LEN(2)+STATE + COUNTRY(2) + PHONE_LEN(2)+PHONE + FAX_LEN(2)+FAX + CELL_LEN(2)+CELL + ZIP(4) + GMT(2) + AUTH(1) + WEBAWARE(1) + HIDEIP(1) + PUBLISH_EMAIL(1)
-func (h *V3Handler) handleSetHomeInfo(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
+	if len(stored) == 0 {
 		return nil
 	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	if len(data) < 6 {
-		return h.sendReplyOK(session, seq2, 0x0280)
-	}
-
-	r := bytes.NewReader(data[4:]) // skip timestamp
-	address, _ := ParseLegacyString(r, true)
-	city, _ := ParseLegacyString(r, true)
-	st, _ := ParseLegacyString(r, true)
-	var country uint16
-	_ = binary.Read(r, binary.LittleEndian, &country)
-	phone, _ := ParseLegacyString(r, true)
-	fax, _ := ParseLegacyString(r, true)
-	cell, _ := ParseLegacyString(r, true)
-	var zipCode uint32
-	_ = binary.Read(r, binary.LittleEndian, &zipCode)
-	var gmt uint16
-	_ = binary.Read(r, binary.LittleEndian, &gmt)
-	var auth, webaware uint8
-	_ = binary.Read(r, binary.LittleEndian, &auth)
-	_ = binary.Read(r, binary.LittleEndian, &webaware)
-
-	// Read existing basic info to avoid overwriting nick/first/last/email
-	ctx := context.Background()
-	existing, err := h.service.GetFullUserInfo(ctx, session.UIN, session.UIN)
-	if err == nil && existing != nil {
-		existing.ICQInfo.Basic.Address = address
-		existing.ICQInfo.Basic.City = city
-		existing.ICQInfo.Basic.State = st
-		existing.ICQInfo.Basic.CountryCode = country
-		existing.ICQInfo.Basic.Phone = phone
-		existing.ICQInfo.Basic.Fax = fax
-		existing.ICQInfo.Basic.CellPhone = cell
-		existing.ICQInfo.Basic.ZIPCode = fmt.Sprintf("%d", zipCode)
-		existing.ICQInfo.Basic.GMTOffset = uint8(gmt)
-		if err := h.service.UpdateBasicInfo(ctx, session.UIN, existing.ICQInfo.Basic); err != nil {
-			h.logger.Error("V3 set home info failed", "uin", session.UIN, "err", err)
-		}
-	}
-	if err := h.service.SetAuthMode(ctx, session.UIN, auth == 0); err != nil {
-		h.logger.Error("V3 set home auth failed", "uin", session.UIN, "err", err)
-	}
-
-	return h.sendReplyOK(session, seq2, 0x0280)
-}
-
-// handleSetHomeWeb processes set home web (0x058C)
-// Format: TIMESTAMP(4) + AGE(2) + SEX(1) + HP_LEN(2)+HP + BIRTH_YEAR(2) + BIRTH_MONTH(1) + BIRTH_DAY(1) + LANG1(1) + LANG2(1) + LANG3(1)
-func (h *V3Handler) handleSetHomeWeb(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	if len(data) < 7 {
-		return h.sendReplyOK(session, seq2, 0x0294)
-	}
-
-	r := bytes.NewReader(data[4:]) // skip timestamp
-	var age uint16
-	_ = binary.Read(r, binary.LittleEndian, &age)
-	var sex uint8
-	_ = binary.Read(r, binary.LittleEndian, &sex)
-	hp, _ := ParseLegacyString(r, true)
-	var birthYear uint16
-	_ = binary.Read(r, binary.LittleEndian, &birthYear)
-	var birthMonth, birthDay, lang1, lang2, lang3 uint8
-	_ = binary.Read(r, binary.LittleEndian, &birthMonth)
-	_ = binary.Read(r, binary.LittleEndian, &birthDay)
-	_ = binary.Read(r, binary.LittleEndian, &lang1)
-	_ = binary.Read(r, binary.LittleEndian, &lang2)
-	_ = binary.Read(r, binary.LittleEndian, &lang3)
-
-	ctx := context.Background()
-	info := state.ICQMoreInfo{
-		Gender:       uint16(sex),
-		HomePageAddr: hp,
-		BirthYear:    birthYear,
-		BirthMonth:   birthMonth,
-		BirthDay:     birthDay,
-		Lang1:        lang1,
-		Lang2:        lang2,
-		Lang3:        lang3,
-	}
-	if err := h.service.UpdateMoreInfo(ctx, session.UIN, info); err != nil {
-		h.logger.Error("V3 set home web failed", "uin", session.UIN, "err", err)
-	}
-
-	return h.sendReplyOK(session, seq2, 0x0294)
-}
-
-// handleSetWorkInfo processes set work info (0x0578)
-// Format: TIMESTAMP(4) + ADDR_LEN(2)+ADDR + CITY_LEN(2)+CITY + STATE_LEN(2)+STATE + COUNTRY(2) + COMPANY_LEN(2)+COMPANY + TITLE_LEN(2)+TITLE + DEPT(2) + PHONE_LEN(2)+PHONE + FAX_LEN(2)+FAX + PAGER_LEN(2)+PAGER + ZIP(4)
-func (h *V3Handler) handleSetWorkInfo(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	if len(data) < 6 {
-		return h.sendReplyOK(session, seq2, 0x026C)
-	}
-
-	r := bytes.NewReader(data[4:]) // skip timestamp
-	address, _ := ParseLegacyString(r, true)
-	city, _ := ParseLegacyString(r, true)
-	st, _ := ParseLegacyString(r, true)
-	var country uint16
-	_ = binary.Read(r, binary.LittleEndian, &country)
-	company, _ := ParseLegacyString(r, true)
-	position, _ := ParseLegacyString(r, true)
-	var dept uint16
-	_ = binary.Read(r, binary.LittleEndian, &dept)
-	phone, _ := ParseLegacyString(r, true)
-	fax, _ := ParseLegacyString(r, true)
-	// pager field — not stored in ICQWorkInfo, skip
-	_, _ = ParseLegacyString(r, true)
-	var zipCode uint32
-	_ = binary.Read(r, binary.LittleEndian, &zipCode)
-
-	// Read existing work info to preserve WebPage (set separately via 0x05BE)
-	ctx := context.Background()
-	existing, existErr := h.service.GetFullUserInfo(ctx, session.UIN, session.UIN)
-	if existErr == nil && existing != nil {
-		existing.ICQInfo.Work.Address = address
-		existing.ICQInfo.Work.City = city
-		existing.ICQInfo.Work.State = st
-		existing.ICQInfo.Work.CountryCode = country
-		existing.ICQInfo.Work.Company = company
-		existing.ICQInfo.Work.Position = position
-		existing.ICQInfo.Work.Phone = phone
-		existing.ICQInfo.Work.Fax = fax
-		existing.ICQInfo.Work.ZIPCode = fmt.Sprintf("%d", zipCode)
-		if err := h.service.UpdateWorkInfo(ctx, session.UIN, existing.ICQInfo.Work); err != nil {
-			h.logger.Error("V3 set work info failed", "uin", session.UIN, "err", err)
-		}
-	}
-
-	return h.sendReplyOK(session, seq2, 0x026C)
-}
-
-// handleSetWorkWeb processes set work web (0x05BE)
-// Format: TIMESTAMP(4) + WEB_LEN(2)+WEB
-func (h *V3Handler) handleSetWorkWeb(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	if len(data) < 6 {
-		return h.sendReplyOK(session, seq2, 0x0258)
-	}
-
-	r := bytes.NewReader(data[4:]) // skip timestamp
-	web, _ := ParseLegacyString(r, true)
-
-	// Read existing work info to avoid overwriting other fields
-	ctx := context.Background()
-	existing, err := h.service.GetFullUserInfo(ctx, session.UIN, session.UIN)
-	if err == nil && existing != nil {
-		existing.ICQInfo.Work.WebPage = web
-		if err := h.service.UpdateWorkInfo(ctx, session.UIN, existing.ICQInfo.Work); err != nil {
-			h.logger.Error("V3 set work web failed", "uin", session.UIN, "err", err)
-		}
-	}
-
-	return h.sendReplyOK(session, seq2, 0x0258)
-}
-
-// handleVisibleList processes visible list (0x06AE)
-func (h *V3Handler) handleVisibleList(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	h.logger.Debug("V3 visible list", "uin", session.UIN)
-
-	return nil
-}
-
-// handleInvisibleList processes invisible list (0x06A4)
-func (h *V3Handler) handleInvisibleList(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	h.logger.Debug("V3 invisible list", "uin", session.UIN)
-
-	return nil
-}
-
-// handleUnknownDep processes unknown pre-auth related request (0x0604)
-func (h *V3Handler) handleUnknownDep(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	h.logger.Debug("V3 unknown dep request", "uin", session.UIN)
-
-	return nil
-}
-
-// handleSearchStart processes search user request (0x05C8)
-// From V3 protocol: TIMESTAMP(4) + TYPE(2) + COMP(2) + LEN(2) + STRING
-// Type: 0x00FF=UIN, 0x01FF=Nick, 0x02FF=First, 0x03FF=Last, etc.
-// Comp: 0x0000=contains, 0x0001=doesn't contain, 0x0002=is, etc.
-func (h *V3Handler) handleSearchStart(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	ctx := context.Background()
-
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	// Parse search parameters - format: TIMESTAMP(4) + TYPE(2) + COMP(2) + LEN(2) + STRING
-	if len(data) < 10 {
-		h.logger.Debug("V3 search start - packet too short", "uin", session.UIN, "len", len(data))
-		return h.sendSearchDone(session, seq2)
-	}
-
-	offset := 4 // Skip timestamp
-
-	searchType := binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-	compType := binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-	strLen := binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-
-	var searchStr string
-	if len(data) >= offset+int(strLen) && strLen > 0 {
-		searchStr = string(data[offset : offset+int(strLen)])
-		// Remove null terminator if present
-		if len(searchStr) > 0 && searchStr[len(searchStr)-1] == 0 {
-			searchStr = searchStr[:len(searchStr)-1]
-		}
-	}
-
-	h.logger.Debug("V3 search start",
-		"uin", session.UIN,
-		"search_type", fmt.Sprintf("0x%04X", searchType),
-		"comp_type", compType,
-		"search_str", searchStr,
-	)
-
-	// Handle UIN search (type 0x00FF)
-	if searchType == 0x00FF && searchStr != "" {
-		// Try to parse as UIN
-		var targetUIN uint64
-		_, err := fmt.Sscanf(searchStr, "%d", &targetUIN)
-		if err == nil && targetUIN > 0 {
-			// Search in database first (includes both online and offline users)
-			result, err := h.service.SearchByUIN(ctx, session.UIN, uint32(targetUIN))
-			if err == nil && result != nil {
-				// User found in database - truncate fields for legacy client safety
-				nick := truncateField(result.Nickname, 20, h.logger, "nickname", result.UIN)
-				first := truncateField(result.FirstName, 64, h.logger, "first_name", result.UIN)
-				last := truncateField(result.LastName, 64, h.logger, "last_name", result.UIN)
-				email := truncateField(result.Email, 64, h.logger, "email", result.UIN)
-				_ = h.sendSearchFound(session, seq2, result.UIN, nick, first, last, email, 0)
-				h.logger.Debug("V3 search found user in database",
-					"searcher", session.UIN,
-					"found", result.UIN,
-					"nick", result.Nickname,
-				)
-			} else {
-				h.logger.Debug("V3 search - user not found",
-					"searcher", session.UIN,
-					"target", targetUIN,
-					"err", err,
-				)
-			}
-		}
-	}
-
-	// Send search done
-	return h.sendSearchDone(session, seq2)
-}
-
-// handleGetDeps1 processes in-session pre-auth list request (0x05F0).
-// Historically called "get departments list" in iserverd. Used by the client
-// to replicate the pre-auth response during a normal session.
-// From iserverd v3_process_getdeps1() - sends ICQ_CMDxSND_USERxDEPS_LIST1 (0x0082)
-func (h *V3Handler) handleGetDeps1(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	h.logger.Debug("V3 get deps1 request", "uin", session.UIN)
-
-	// Send deps list using 0x0082 (during session, not login)
-	return h.sendDeptsList1(session, seq2)
-}
-
-// sendDeptsList1 sends the in-session pre-auth list response (0x0082).
-// Historically called "departments list" in iserverd (from its Users_Deps database table).
-// Different from login depslist (0x0032).
-func (h *V3Handler) sendDeptsList1(session *LegacySession, seq2 uint16) error {
-	// V3 DEPS_LIST1 format from iserverd:
-	// VERSION(2) + COMMAND(2) + SEQ1(2) + SEQ2(2) + UIN(4) + RESERVED(4) +
-	// UNKNOWN(2) + DEPLIST_VERSION(4) + COUNT(4) + [deps...] + TRAILER(4)
-
-	// For now, send empty list with version 1
-	pkt := make([]byte, 32)
-	offset := 0
-
-	// Header
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacyVersionV3)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacySrvUserDepsList1) // 0x0082 - ICQ_CMDxSND_USERxDEPS_LIST1
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], session.NextServerSeqNum())
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], seq2)
-	offset += 2
-	binary.LittleEndian.PutUint32(pkt[offset:], session.UIN)
-	offset += 4
-	binary.LittleEndian.PutUint32(pkt[offset:], 0) // reserved
-	offset += 4
-
-	// Unknown field (0x003C from iserverd)
-	binary.LittleEndian.PutUint16(pkt[offset:], 0x003C)
-	offset += 2
-
-	// Deplist version
-	binary.LittleEndian.PutUint32(pkt[offset:], 1)
-	offset += 4
-
-	// Count = 0 (empty deps list)
-	binary.LittleEndian.PutUint32(pkt[offset:], 0)
-	offset += 4
-
-	// Trailer from iserverd
-	binary.LittleEndian.PutUint16(pkt[offset:], 0x0002)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], 0x002a)
-	offset += 2
-
-	return h.sender.SendToSession(session, pkt[:offset])
-}
-
-// sendOfflineMessage sends an offline message to a V3 client
-// From iserverd v3_send_offline_message()
-// Format: header(16) + FROM_UIN(4) + YEAR(2) + MONTH(1) + DAY(1) + HOUR(1) + MINUTE(1) + MSG_TYPE(2) + MSG_LEN(2) + MESSAGE
-func (h *V3Handler) sendOfflineMessage(session *LegacySession, seq2 uint16, msg *LegacyOfflineMessage) error {
-	// Build message data
-	msgBytes := []byte(msg.Message)
-	pktLen := 16 + 4 + 2 + 1 + 1 + 1 + 1 + 2 + 2 + len(msgBytes) + 1
-	pkt := make([]byte, pktLen)
-	offset := 0
-
-	// Header
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacyVersionV3)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacySrvSysMsgOffline) // 0x00DC
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], session.NextServerSeqNum())
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], seq2)
-	offset += 2
-	binary.LittleEndian.PutUint32(pkt[offset:], session.UIN)
-	offset += 4
-	binary.LittleEndian.PutUint32(pkt[offset:], 0) // reserved
-	offset += 4
-
-	// From UIN
-	binary.LittleEndian.PutUint32(pkt[offset:], msg.FromUIN)
-	offset += 4
-
-	// Timestamp: YEAR(2) + MONTH(1) + DAY(1) + HOUR(1) + MINUTE(1)
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(msg.Timestamp.Year()))
-	offset += 2
-	pkt[offset] = byte(msg.Timestamp.Month())
-	offset++
-	pkt[offset] = byte(msg.Timestamp.Day())
-	offset++
-	pkt[offset] = byte(msg.Timestamp.Hour())
-	offset++
-	pkt[offset] = byte(msg.Timestamp.Minute())
-	offset++
-
-	// Message type
-	binary.LittleEndian.PutUint16(pkt[offset:], msg.MsgType)
-	offset += 2
-
-	// Message length (including null terminator)
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(len(msgBytes)+1))
-	offset += 2
-
-	// Message content
-	copy(pkt[offset:], msgBytes)
-	offset += len(msgBytes)
-	pkt[offset] = 0 // null terminator
-
-	h.logger.Debug("sending V3 offline message",
-		"to", session.UIN,
-		"from", msg.FromUIN,
-		"type", fmt.Sprintf("0x%04X", msg.MsgType),
-		"timestamp", msg.Timestamp,
-	)
-
-	return h.sender.SendToSession(session, pkt)
-}
-
-// sendOfflineMsgDone sends end of offline messages
-func (h *V3Handler) sendOfflineMsgDone(session *LegacySession, seq2 uint16) error {
-	pkt := make([]byte, 16)
-	binary.LittleEndian.PutUint16(pkt[0:2], ICQLegacyVersionV3)
-	binary.LittleEndian.PutUint16(pkt[2:4], 0x00E6) // ICQ_CMDxSND_SYSxMSGxDONE
-	binary.LittleEndian.PutUint16(pkt[4:6], session.NextServerSeqNum())
-	binary.LittleEndian.PutUint16(pkt[6:8], seq2)
-	binary.LittleEndian.PutUint32(pkt[8:12], session.UIN)
-	binary.LittleEndian.PutUint32(pkt[12:16], 0)
-
-	return h.sender.SendToSession(session, pkt)
-}
-
-// sendReplyOK sends a generic OK response
-func (h *V3Handler) sendReplyOK(session *LegacySession, seq2 uint16, command uint16) error {
-	pkt := make([]byte, 16)
-	binary.LittleEndian.PutUint16(pkt[0:2], ICQLegacyVersionV3)
-	binary.LittleEndian.PutUint16(pkt[2:4], command)
-	binary.LittleEndian.PutUint16(pkt[4:6], session.NextServerSeqNum())
-	binary.LittleEndian.PutUint16(pkt[6:8], seq2)
-	binary.LittleEndian.PutUint32(pkt[8:12], session.UIN)
-	binary.LittleEndian.PutUint32(pkt[12:16], 0)
-
-	return h.sender.SendToSession(session, pkt)
-}
-
-// sendSearchDone sends search complete response
-// From iserverd v3_send_search_finished()
-// Packet format (17 bytes total):
-//
-//	VERSION(2) + COMMAND(2) + SEQ1(2) + SEQ2(2) + UIN(4) + RESERVED(4) + MORE(1)
-//
-// The 'more' parameter indicates if there are more search results available:
-//
-//	0 = no more results, 1 = more results available (pagination)
-func (h *V3Handler) sendSearchDone(session *LegacySession, seq2 uint16, more ...bool) error {
-	pkt := make([]byte, 17)
-	binary.LittleEndian.PutUint16(pkt[0:2], ICQLegacyVersionV3)
-	binary.LittleEndian.PutUint16(pkt[2:4], 0x00A0) // ICQ_CMDxSND_SEARCHxDONE
-	binary.LittleEndian.PutUint16(pkt[4:6], session.NextServerSeqNum())
-	binary.LittleEndian.PutUint16(pkt[6:8], seq2)
-	binary.LittleEndian.PutUint32(pkt[8:12], session.UIN)
-	binary.LittleEndian.PutUint32(pkt[12:16], 0) // reserved
-
-	// Set 'more' flag - indicates if more search results are available
-	if len(more) > 0 && more[0] {
-		pkt[16] = 1 // more results available
-	} else {
-		pkt[16] = 0 // no more results
-	}
-
-	return h.sender.SendToSession(session, pkt)
-}
-
-// sendSearchFound sends a search result
-// From iserverd v3_send_found_info()
-// Format: header(16) + UIN(4) + NICK_LEN(2) + NICK + FIRST_LEN(2) + FIRST +
-//
-//	LAST_LEN(2) + LAST + EMAIL_LEN(2) + EMAIL + AUTH(1)
-func (h *V3Handler) sendSearchFound(session *LegacySession, seq2 uint16, foundUIN uint32, nick, first, last, email string, auth uint8) error {
-	// Calculate packet size
-	pktSize := 16 + 4 + 2 + len(nick) + 1 + 2 + len(first) + 1 + 2 + len(last) + 1 + 2 + len(email) + 1 + 1
-	pkt := make([]byte, pktSize)
-	offset := 0
-
-	// Header
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacyVersionV3)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], 0x008C) // ICQ_CMDxSND_SEARCHxFOUND
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], session.NextServerSeqNum())
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], seq2)
-	offset += 2
-	binary.LittleEndian.PutUint32(pkt[offset:], session.UIN)
-	offset += 4
-	binary.LittleEndian.PutUint32(pkt[offset:], 0) // reserved
-	offset += 4
-
-	// Found user UIN
-	binary.LittleEndian.PutUint32(pkt[offset:], foundUIN)
-	offset += 4
-
-	// Nick (length-prefixed with null terminator)
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(len(nick)+1))
-	offset += 2
-	copy(pkt[offset:], nick)
-	offset += len(nick)
-	pkt[offset] = 0
-	offset++
-
-	// First name
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(len(first)+1))
-	offset += 2
-	copy(pkt[offset:], first)
-	offset += len(first)
-	pkt[offset] = 0
-	offset++
-
-	// Last name
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(len(last)+1))
-	offset += 2
-	copy(pkt[offset:], last)
-	offset += len(last)
-	pkt[offset] = 0
-	offset++
-
-	// Email
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(len(email)+1))
-	offset += 2
-	copy(pkt[offset:], email)
-	offset += len(email)
-	pkt[offset] = 0
-	offset++
-
-	// Auth flag
-	pkt[offset] = auth
-	offset++
-
-	h.logger.Debug("V3 sending search found",
-		"to", session.UIN,
-		"found_uin", foundUIN,
-		"nick", nick,
-		"packet_hex", fmt.Sprintf("%X", pkt[:offset]),
-		"packet_len", offset,
-	)
-
-	return h.sender.SendToSession(session, pkt[:offset])
-}
-
-// sendOnlineMessage sends an online system message to a V3/V4 client
-// From iserverd v3_send_user_message()
-// Format: header(16) + FROM_UIN(4) + MSG_TYPE(2) + MSG_LEN(2) + MESSAGE
-// Note: V3 packets do NOT have a checkcode - they have a reserved field (always 0)
-func (h *V3Handler) sendOnlineMessage(session *LegacySession, fromUIN uint32, msgType uint16, message string, seq2 uint16) error {
-	msgBytes := []byte(message)
-
-	h.logger.Debug("V3 sending online message",
-		"to", session.UIN,
-		"from", fromUIN,
-		"type", fmt.Sprintf("0x%04X", msgType),
-		"msg_len", len(msgBytes),
-	)
-
-	// Send V3 format packet
-	pktSize := 16 + 4 + 2 + 2 + len(msgBytes) + 1
-	pkt := make([]byte, pktSize)
-	offset := 0
-
-	// Header
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacyVersionV3)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacySrvSysMsgOnline) // 0x0104
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], session.NextServerSeqNum())
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], seq2)
-	offset += 2
-	binary.LittleEndian.PutUint32(pkt[offset:], session.UIN)
-	offset += 4
-	binary.LittleEndian.PutUint32(pkt[offset:], 0) // reserved (V3 has NO checkcode!)
-	offset += 4
-
-	// From UIN
-	binary.LittleEndian.PutUint32(pkt[offset:], fromUIN)
-	offset += 4
-
-	// Message type (mask high byte for V3 clients)
-	binary.LittleEndian.PutUint16(pkt[offset:], msgType&0x00FF)
-	offset += 2
-
-	// Message length (including null terminator)
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(len(msgBytes)+1))
-	offset += 2
-
-	// Message content
-	copy(pkt[offset:], msgBytes)
-	offset += len(msgBytes)
-	pkt[offset] = 0 // null terminator
-	offset++
-
-	h.logger.Debug("V3 sending online message packet",
-		"to", session.UIN,
-		"from", fromUIN,
-		"packet_hex", fmt.Sprintf("%X", pkt[:offset]),
-	)
-
-	return h.sender.SendToSession(session, pkt[:offset])
-}
-
-// sendUserOffline sends user offline notification
-// From iserverd v3_send_user_offline()
-func (h *V3Handler) sendUserOffline(session *LegacySession, uin uint32) error {
-	// V3 USER_OFFLINE format: header(16) + UIN(4)
-	pkt := make([]byte, 20)
-	offset := 0
-
-	// Header
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacyVersionV3)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacySrvUserOffline)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], session.NextServerSeqNum())
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], 0) // seq2
-	offset += 2
-	binary.LittleEndian.PutUint32(pkt[offset:], session.UIN)
-	offset += 4
-	binary.LittleEndian.PutUint32(pkt[offset:], 0) // reserved
-	offset += 4
-
-	// UIN of the user who went offline
-	binary.LittleEndian.PutUint32(pkt[offset:], uin)
-	offset += 4
-
-	h.logger.Debug("sending V3 user offline notification",
-		"to", session.UIN,
-		"offline_uin", uin,
-	)
-
-	return h.sender.SendToSession(session, pkt[:offset])
-}
-
-// sendUserStatus sends user status change notification
-// From iserverd v3_send_user_status() in make_packet.cpp
-// This is used when a user changes status while already online
-// (e.g., Away -> Online, Online -> DND)
-// Format: header(16) + UIN(4) + STATUS(2) + ESTAT(2)
-func (h *V3Handler) sendUserStatus(session *LegacySession, uin uint32, status uint32) error {
-	// V3 USER_STATUS format from iserverd:
-	// VERSION(2) + COMMAND(2) + SEQ1(2) + SEQ2(2) + UIN(4) + RESERVED(4) +
-	// TARGET_UIN(4) + STATUS(2) + ESTAT(2)
-	pkt := make([]byte, 24)
-	offset := 0
-
-	// Header
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacyVersionV3)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacySrvUserStatus) // 0x01A4
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], session.NextServerSeqNum())
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], 0) // seq2
-	offset += 2
-	binary.LittleEndian.PutUint32(pkt[offset:], session.UIN)
-	offset += 4
-	binary.LittleEndian.PutUint32(pkt[offset:], 0) // reserved
-	offset += 4
-
-	// UIN of the user whose status changed
-	binary.LittleEndian.PutUint32(pkt[offset:], uin)
-	offset += 4
-
-	// Status (low word)
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(status&0xFFFF))
-	offset += 2
-
-	// Extended status (high word)
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(status>>16))
-	offset += 2
-
-	h.logger.Debug("sending V3 user status change notification",
-		"to", session.UIN,
-		"changed_uin", uin,
-		"status", fmt.Sprintf("0x%08X", status),
-	)
-
-	return h.sender.SendToSession(session, pkt[:offset])
-}
-
-// handleGetNotes processes get notes request (0x05AA)
-// From iserverd v3_process_notes() - returns user's notes
-func (h *V3Handler) handleGetNotes(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	// Parse: TIMESTAMP(4) + TARGET_UIN(4)
-	if len(data) < 8 {
-		return nil
-	}
-
-	targetUIN := binary.LittleEndian.Uint32(data[4:8])
-
-	h.logger.Debug("V3 get notes", "uin", session.UIN, "target", targetUIN)
-
-	// Retrieve notes from database via service layer
-	ctx := context.Background()
-	notes, err := h.service.GetNotes(ctx, targetUIN)
-	if err != nil {
-		h.logger.Debug("V3 get notes failed", "uin", session.UIN, "target", targetUIN, "err", err)
-		// Send empty notes on error
-		notes = ""
-	}
-
-	// Send notes response
-	return h.sendNotes(session, seq2, targetUIN, notes)
-}
-
-// handleSetNotes processes set notes request (0x0596)
-// From iserverd v3_process_setnotes()
-// Data format: TIMESTAMP(4) + NOTES_LEN(2) + NOTES
-func (h *V3Handler) handleSetNotes(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	// Parse notes from packet
-	// Format: TIMESTAMP(4) + NOTES_LEN(2) + NOTES
-	if len(data) < 6 {
-		h.logger.Debug("V3 set notes - data too short", "uin", session.UIN, "len", len(data))
-		return h.sendReplyOK(session, seq2, 0x01CC)
-	}
-
-	offset := 4 // Skip timestamp
-
-	// Read notes length (2 bytes)
-	notesLen := binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-
-	// Read notes content
-	var notes string
-	if notesLen > 0 && offset+int(notesLen) <= len(data) {
-		notes = string(data[offset : offset+int(notesLen)])
-		// Remove null terminator if present
-		if len(notes) > 0 && notes[len(notes)-1] == 0 {
-			notes = notes[:len(notes)-1]
-		}
-	}
-
-	h.logger.Debug("V3 set notes", "uin", session.UIN, "notes_len", len(notes))
-
-	// Save notes to database via service layer
-	ctx := context.Background()
-	if err := h.service.SetNotes(ctx, session.UIN, notes); err != nil {
-		h.logger.Error("V3 set notes failed", "uin", session.UIN, "err", err)
-		// Still send OK response to client (matching iserverd behavior)
-	}
-
-	// Send OK response (0x01CC = ICQ_CMDxSND_USERxSET_NOTES_OK)
-	return h.sendReplyOK(session, seq2, 0x01CC)
-}
-
-// handleSetPassword processes set password request (0x049C)
-// From iserverd v3_process_setpass()
-// Data format: TIMESTAMP(4) + PASSWORD_LEN(2) + NEW_PASSWORD
-// Note: iserverd doesn't validate old password, just updates to new password
-func (h *V3Handler) handleSetPassword(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	// Parse password from data
-	// Format: TIMESTAMP(4) + PASSWORD_LEN(2) + NEW_PASSWORD
-	if len(data) < 6 {
-		h.logger.Debug("V3 set password - data too short", "uin", session.UIN, "len", len(data))
-		return h.sendReplyOK(session, seq2, 0x0140)
-	}
-
-	offset := 0
-
-	// Skip timestamp (4 bytes)
-	offset += 4
-
-	// Read password length (2 bytes)
-	pwdLen := binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-
-	// Sanity check password length
-	if pwdLen > 32 {
-		pwdLen = 32
-	}
-
-	// Read new password
-	if offset+int(pwdLen) > len(data) {
-		h.logger.Debug("V3 set password - password truncated", "uin", session.UIN)
-		return h.sendReplyOK(session, seq2, 0x0140)
-	}
-	newPassword := string(data[offset : offset+int(pwdLen)])
-	// Remove null terminator if present
-	if len(newPassword) > 0 && newPassword[len(newPassword)-1] == 0 {
-		newPassword = newPassword[:len(newPassword)-1]
-	}
-
-	h.logger.Info("V3 set password request",
-		"uin", session.UIN,
-		"new_password_len", len(newPassword),
-	)
-
-	// Update password using service
-	// Note: iserverd doesn't validate old password, so we pass empty string
-	ctx := context.Background()
-	if err := h.service.SetPassword(ctx, session.UIN, "", newPassword); err != nil {
-		h.logger.Error("V3 set password failed",
-			"uin", session.UIN,
-			"err", err,
-		)
-		// Still send OK response to match iserverd behavior
-		// (iserverd doesn't have error handling for this)
-	} else {
-		h.logger.Info("V3 password updated successfully", "uin", session.UIN)
-	}
-
-	// Send OK response (0x0140 = ICQ_CMDxSND_USERxSET_PASSWD_OK)
-	return h.sendReplyOK(session, seq2, 0x0140)
-}
-
-// handleSetAuth processes set auth mode request (0x0514)
-// From iserverd v3_process_setauth()
-// Data format: TIMESTAMP(4) + AUTH_MODE(1)
-// - AUTH_MODE: 0 = no auth required, 1 = auth required
-func (h *V3Handler) handleSetAuth(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	// Parse auth mode - format: TIMESTAMP(4) + AUTH_MODE(1)
-	// From iserverd v3_process_setauth():
-	// int_pack >> ... >> temp_stamp;
-	// auth_mode = 0;
-	// int_pack >> auth_mode;
-	authRequired := false
-	if len(data) >= 5 {
-		// Skip timestamp (4 bytes), read auth_mode (1 byte)
-		authMode := data[4]
-		authRequired = authMode != 0
-	}
-
-	h.logger.Debug("V3 set auth",
-		"uin", session.UIN,
-		"auth_required", authRequired,
-	)
-
-	// Update auth mode in database
-	ctx := context.Background()
-	if err := h.service.SetAuthMode(ctx, session.UIN, authRequired); err != nil {
-		h.logger.Error("V3 set auth failed",
-			"uin", session.UIN,
-			"err", err,
-		)
-		// Still send OK response to match iserverd behavior
-	}
-
-	// Send OK response (0x01F4 = ICQ_CMDxSND_USERxSET_AUTH_OK)
-	return h.sendReplyOK(session, seq2, 0x01F4)
-}
-
-// handleSetState processes set client state request (0x0528)
-// From iserverd v3_process_state() - client state/mode changes
-// This is the V3 status change command - when a user changes their status
-// (e.g., Online -> Away, Away -> DND), this handler updates the session
-// and broadcasts the status change to all contacts.
-//
-// Data format: TIMESTAMP(4) + STATUS(4) + ESTATUS(4)
-// - STATUS: Low 16 bits of status (Online=0, Away=1, DND=2, NA=4, etc.)
-// - ESTATUS: High 16 bits of status (extended status flags)
-func (h *V3Handler) handleSetState(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	// Parse status - format: TIMESTAMP(4) + STATUS(4) + ESTATUS(4)
-	// From iserverd v3_process_status():
-	// int_pack >> ... >> new_status >> new_estatus;
-	if len(data) < 12 {
-		h.logger.Debug("V3 set state - data too short", "uin", session.UIN, "len", len(data))
-		return nil
-	}
-
-	// Skip timestamp (4 bytes)
-	offset := 4
-
-	// Read status (4 bytes) - low word is status, high word is extended status
-	newStatus := binary.LittleEndian.Uint32(data[offset : offset+4])
-	offset += 4
-
-	// Read extended status (4 bytes) - some clients send this separately
-	newEStatus := binary.LittleEndian.Uint32(data[offset : offset+4])
-
-	// Combine status and extended status (iserverd: user.status = new_status, user.estat = new_estatus)
-	// The full status is stored as: status | (estatus << 16)
-	fullStatus := newStatus | (newEStatus << 16)
-
-	oldStatus := session.GetStatus()
-	session.SetStatus(fullStatus)
-
-	h.logger.Info("V3 status change",
-		"uin", session.UIN,
-		"old_status", fmt.Sprintf("0x%08X", oldStatus),
-		"new_status", fmt.Sprintf("0x%08X", fullStatus),
-	)
-
-	// Broadcast status change to all contacts who have this user in their list
-	// From iserverd v3_process_status(): broadcast_status(user, old_status)
-	h.broadcastStatusChange(session, fullStatus)
-
-	return nil
-}
-
-// broadcastStatusChange notifies all contacts who have this user in their list
-// that the user's status has changed.
-// From iserverd broadcast_status() in broadcast.cpp - this function finds all
-// online users who have the target user in their contact list and sends them
-// a status update notification.
-func (h *V3Handler) broadcastStatusChange(session *LegacySession, newStatus uint32) {
-	if h.dispatcher == nil {
-		return
-	}
-
-	// Find all sessions that have this user in their contact list
-	// This is the same logic used for online/offline notifications
-	contactsToNotify := h.sessions.NotifyContactsOfStatus(session)
-
-	h.logger.Debug("broadcasting status change to contacts",
-		"uin", session.UIN,
-		"new_status", fmt.Sprintf("0x%08X", newStatus),
-		"contacts_to_notify", contactsToNotify,
-	)
-
-	for _, contactUIN := range contactsToNotify {
-		contactSession := h.sessions.GetSession(contactUIN)
-		if contactSession != nil {
-			// Use dispatcher to send status change in correct protocol format
-			// This routes to V3 or V5 handler based on the contact's protocol version
-			_ = h.dispatcher.SendStatusChange(contactSession, session.UIN, newStatus)
-		}
-	}
-}
-
-// handleUsageStats processes usage statistics (0x0532)
-// From iserverd v3_process_usagestats() - client sends usage data
-func (h *V3Handler) handleUsageStats(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	h.logger.Debug("V3 usage stats", "uin", session.UIN)
-
-	return nil
-}
-
-// handleGetExternals processes get externals request (0x04C4)
-// From iserverd v3_process_getext() - returns external services list
-func (h *V3Handler) handleGetExternals(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	h.logger.Debug("V3 get externals", "uin", session.UIN)
-
-	// Send externals response (empty list)
-	return h.sendExternals(session, seq2)
-}
-
-// handleSysAck processes system message acknowledgment (0x0442)
-// From iserverd v3_process_sysack() - client acknowledges receipt of offline messages
-// After receiving this, we delete the offline messages from the database
-func (h *V3Handler) handleSysAck(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	ctx := context.Background()
-
-	// Delete offline messages for this user
 	if err := h.service.AckOfflineMessages(ctx, session.UIN); err != nil {
 		h.logger.Error("failed to delete offline messages", "uin", session.UIN, "err", err)
-	} else {
-		h.logger.Debug("V3 offline messages deleted", "uin", session.UIN)
+		return nil
 	}
-
-	return nil
+	for _, msg := range stored {
+		err = errors.Join(err, session.sendMessage(msg, func() error {
+			return h.sendDatedMessage(session, ICQLegacySrvSysMsgDated, msg)
+		}))
+	}
+	return err
 }
 
-// handleOnlineInfo processes reconnect/online info request (0x015E)
-// From iserverd v3_process_onlineinfo()
-func (h *V3Handler) handleOnlineInfo(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	_ = h.sendAck(session.Addr, seq1, seq2, session.UIN)
-
-	h.logger.Debug("V3 online info", "uin", session.UIN)
-
-	return nil
-}
-
-// handleGetInfo1 processes get basic info only request (0x0460)
-// From iserverd v3_process_getinfo1() - sends only basic info (not full 5-packet set)
-//
-// Refactored to use service layer (GetUserInfoForProtocol) and packet builder.
-// Following the OSCAR pattern: unmarshal -> call service -> build response
-func (h *V3Handler) handleGetInfo1(session *LegacySession, seq1, seq2 uint16, data []byte) error {
-	if session == nil {
-		return nil
-	}
-
-	// 1. Send ACK using packet builder
-	_ = h.sender.SendPacket(session.Addr, h.packetBuilder.BuildAck(seq1, seq2, session.UIN))
-
-	// 2. Unmarshal packet to extract target UIN
-	// Format: TIMESTAMP(4) + TARGET_UIN(4)
-	if len(data) < 8 {
-		return nil
-	}
-
-	targetUIN := binary.LittleEndian.Uint32(data[4:8])
-
-	h.logger.Debug("V3 get info1", "uin", session.UIN, "target", targetUIN)
-
-	// 3. Call service layer to get user info
-	ctx := context.Background()
-	info, err := h.service.GetUserInfoForProtocol(ctx, session.UIN, targetUIN)
-	if err != nil {
-		h.logger.Error("failed to get user info", "target", targetUIN, "err", err)
-		// Still send minimal info packet even on error
-		info = &UserInfoResult{
-			UIN:      targetUIN,
-			Nickname: fmt.Sprintf("%d", targetUIN),
+// sendDatedMessage sends a stored message with its send time.
+func (h *V3Handler) sendDatedMessage(session *LegacySession, command uint16, msg LegacyOfflineMessage) error {
+	for _, part := range v3Messages(msg.MsgType, msg.Message) {
+		sent := msg.Timestamp
+		body := binary.LittleEndian.AppendUint16(v3UINBody(msg.FromUIN), uint16(sent.Year()))
+		body = append(body, byte(sent.Month()), byte(sent.Day()), byte(sent.Hour()), byte(sent.Minute()))
+		body = binary.LittleEndian.AppendUint16(body, part.msgType)
+		if err := h.send(session, command, appendString(body, part.text)); err != nil {
+			return err
 		}
 	}
-
-	// 4. Build and send only basic info using packet builder
-	// (unlike handleGetInfo which sends all 5 packets)
-	return h.sender.SendToSession(session, h.packetBuilder.BuildBasicInfo(session.NextServerSeqNum(), seq2, session.UIN, info))
+	return nil
 }
 
-// sendNotes sends notes response (0x0352)
-// From iserverd v3_send_notes()
-func (h *V3Handler) sendNotes(session *LegacySession, seq2 uint16, targetUIN uint32, notes string) error {
-	pktSize := 16 + 2 + len(notes) + 1 + 12 // header + notes + timestamps
-	pkt := make([]byte, pktSize)
-	offset := 0
-
-	// Header
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacyVersionV3)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], 0x0352) // ICQ_CMDxSND_USERxNOTES
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], session.NextServerSeqNum())
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], seq2)
-	offset += 2
-	binary.LittleEndian.PutUint32(pkt[offset:], session.UIN)
-	offset += 4
-	binary.LittleEndian.PutUint32(pkt[offset:], 0)
-	offset += 4
-
-	// Notes (length-prefixed)
-	binary.LittleEndian.PutUint16(pkt[offset:], uint16(len(notes)+1))
-	offset += 2
-	copy(pkt[offset:], notes)
-	offset += len(notes)
-	pkt[offset] = 0
-	offset++
-
-	// Timestamps: nupdate(4) + lastlogin(4) + ip_addr(4)
-	binary.LittleEndian.PutUint32(pkt[offset:], 0)
-	offset += 4
-	binary.LittleEndian.PutUint32(pkt[offset:], 0)
-	offset += 4
-	binary.LittleEndian.PutUint32(pkt[offset:], 0)
-	offset += 4
-
-	return h.sender.SendToSession(session, pkt[:offset])
-}
-
-// sendExternals sends externals list response (0x00B4)
-// From iserverd v3_send_externals()
-func (h *V3Handler) sendExternals(session *LegacySession, seq2 uint16) error {
-	pkt := make([]byte, 20)
-	offset := 0
-
-	// Header
-	binary.LittleEndian.PutUint16(pkt[offset:], ICQLegacyVersionV3)
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], 0x00B4) // ICQ_CMDxSND_USERxEXTERNALS
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], session.NextServerSeqNum())
-	offset += 2
-	binary.LittleEndian.PutUint16(pkt[offset:], seq2)
-	offset += 2
-	binary.LittleEndian.PutUint32(pkt[offset:], session.UIN)
-	offset += 4
-	binary.LittleEndian.PutUint32(pkt[offset:], 0)
-	offset += 4
-
-	// Count = 0 (no externals)
-	binary.LittleEndian.PutUint32(pkt[offset:], 0)
-	offset += 4
-
-	return h.sender.SendToSession(session, pkt[:offset])
-}
-
-// isV3PreAuthCommand reports whether a V3 command is accepted without a
-// session for the packet's header UIN.
-func isV3PreAuthCommand(command uint16) bool {
-	switch command {
-	case ICQLegacyCmdAck, ICQLegacyCmdFirstLogin,
-		ICQLegacyCmdGetDeps, ICQLegacyCmdLogin:
-		return true
+// handleUserAdd adds one contact to the list of the session (0x053C) and
+// reports it when it is online.
+func (h *V3Handler) handleUserAdd(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	target := r.uint32()
+	if r.failed {
+		h.malformed(session, pkt)
+		return nil
 	}
-	return false
+	session.AddContacts([]uint32{target})
+	result, err := h.service.ProcessUserAdd(context.Background(), session.Instance, UserAddRequest{
+		FromUIN:   session.UIN,
+		TargetUIN: target,
+	})
+	if err != nil {
+		h.logger.Error("failed to add contact", "uin", session.UIN, "target", target, "err", err)
+		return nil
+	}
+	if result.AuthRequired {
+		return h.sendAuthNeeded(session, target)
+	}
+	if !result.TargetOnline {
+		return nil
+	}
+	return h.sendUserOnline(session, target, result.TargetStatus)
+}
+
+// sendAuthNeeded tells the client that the user has no authorization from a
+// contact (0x01B8). The client shows that contact as waiting for authorization.
+func (h *V3Handler) sendAuthNeeded(session *LegacySession, uin uint32) error {
+	return h.send(session, ICQLegacySrvAuthNeeded, v3UINBody(uin))
+}
+
+// sendUserOnline reports a contact as online.
+func (h *V3Handler) sendUserOnline(session *LegacySession, uin uint32, status uint32) error {
+	session.MarkContactOnline(uin)
+	return h.send(session, ICQLegacySrvUserOnline, v3UserOnlineBody(uin, v3Status(status), h.peerAddress(uin)))
+}
+
+// sendUserOffline reports a contact as offline.
+func (h *V3Handler) sendUserOffline(session *LegacySession, uin uint32) error {
+	session.MarkContactOffline(uin)
+	return h.send(session, ICQLegacySrvUserOffline, v3UINBody(uin))
+}
+
+// sendUserStatus reports the new status of a contact. A contact that the client
+// shows as offline is reported as online.
+func (h *V3Handler) sendUserStatus(session *LegacySession, uin uint32, status uint32) error {
+	if !session.MarkContactOnline(uin) {
+		return h.sendUserOnline(session, uin, status)
+	}
+	return h.send(session, ICQLegacySrvUserStatus, v3StatusBody(uin, v3Status(status)))
+}
+
+// peerAddress returns the address at which V3 clients reach a user. A user who
+// accepts no direct connections is reached through the server.
+func (h *V3Handler) peerAddress(uin uint32) v3PeerAddress {
+	peer := h.sessions.directPeer(uin, ICQLegacyVersionV3)
+	if peer == nil {
+		return v3PeerAddress{mode: v3ServerOnlyMode, version: ICQLegacyVersionV3}
+	}
+	endpoint := h.sessions.endpointOf(peer)
+	peer.mu.RLock()
+	defer peer.mu.RUnlock()
+	return v3PeerAddress{
+		ip: endpoint.ip, port: endpoint.port, localIP: endpoint.localIP, mode: endpoint.mode,
+		version: peer.DCVersion, subver: peer.DCSubversion,
+	}
+}
+
+// sendOnlineMessage delivers a message in a form that V3 clients display.
+func (h *V3Handler) sendOnlineMessage(session *LegacySession, fromUIN uint32, msgType uint16, text string) error {
+	messages := v3Messages(msgType, text)
+	if len(messages) == 0 {
+		h.logger.Debug("message type has no V3 form", "to", session.UIN, "from", fromUIN, "type", msgType)
+	}
+	original := LegacyOfflineMessage{
+		FromUIN: fromUIN, ToUIN: session.UIN, MsgType: msgType, Message: text, Timestamp: time.Now(),
+	}
+	return session.sendMessage(original, func() error {
+		for _, msg := range messages {
+			body := binary.LittleEndian.AppendUint16(v3UINBody(fromUIN), msg.msgType)
+			if err := h.send(session, ICQLegacySrvSysMsgOnline, appendString(body, msg.text)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// handleMessage passes on a message (0x010E, 0x0456).
+func (h *V3Handler) handleMessage(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	target, msgType, text := r.uint32(), r.uint16(), r.string()
+	if r.failed {
+		h.malformed(session, pkt)
+		return nil
+	}
+	h.routeMessage(session, target, msgType, text)
+	return nil
+}
+
+// handleSetStatus changes the status of the user (0x04D8).
+func (h *V3Handler) handleSetStatus(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	status := r.uint32()
+	if r.failed {
+		h.malformed(session, pkt)
+		return nil
+	}
+	h.changeStatus(session, status)
+	return nil
+}
+
+// handlePrivacyList replaces the invisible (0x06A4) or the visible (0x06AE) list
+// of the user.
+func (h *V3Handler) handlePrivacyList(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	uins := r.uins()
+	if r.failed {
+		h.malformed(session, pkt)
+		return nil
+	}
+	if pkt.Command == ICQLegacyCmdVisibleList {
+		h.changeVisibility(session, func() { session.SetVisibleList(uins) })
+		return nil
+	}
+	h.changeVisibility(session, func() { session.SetInvisibleList(uins) })
+	h.invisibleListArrived(session)
+	h.releasePresence(session)
+	return nil
+}
+
+// handlePrivacyChange adds a user to the invisible or the visible list or
+// removes one (0x06B8).
+func (h *V3Handler) handlePrivacyChange(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	target, list, add := r.uint32(), r.uint8(), r.uint8() != 0
+	if r.failed {
+		h.malformed(session, pkt)
+		return nil
+	}
+	h.changeVisibility(session, func() { session.changePrivacyList(target, list == v3PrivacyInvisible, add) })
+	return nil
+}
+
+// handleOfflineMsgReq sends the stored messages (0x044C). The end of the list
+// follows also when there are none. The messages are deleted when the client
+// confirms them.
+func (h *V3Handler) handleOfflineMsgReq(session *LegacySession, pkt *v3Packet) error {
+	session.takeOfflineRequest()
+	stored, err := h.service.GetOfflineMessages(context.Background(), session.UIN)
+	if err != nil {
+		h.logger.Error("failed to get offline messages", "uin", session.UIN, "err", err)
+	}
+	for _, msg := range stored {
+		if err := h.sendDatedMessage(session, ICQLegacySrvSysMsgOffline, msg); err != nil {
+			return err
+		}
+	}
+	return h.reply(session, pkt.RequestID, ICQLegacySrvSysMsgDone, nil)
+}
+
+// handleOfflineMsgAck deletes the stored messages after their delivery (0x0442).
+func (h *V3Handler) handleOfflineMsgAck(session *LegacySession, _ *v3Packet) error {
+	if err := h.service.AckOfflineMessages(context.Background(), session.UIN); err != nil {
+		h.logger.Error("failed to delete offline messages", "uin", session.UIN, "err", err)
+	}
+	return nil
+}
+
+// handleSearchUIN searches for a user by UIN (0x041A).
+func (h *V3Handler) handleSearchUIN(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	target := r.uint32()
+	if r.failed {
+		h.malformed(session, pkt)
+		return h.sendSearchResults(session, pkt.RequestID, nil)
+	}
+	return h.sendSearchResults(session, pkt.RequestID, []uint32{target})
+}
+
+// handleSearchUser searches for users by name or email address (0x0424).
+func (h *V3Handler) handleSearchUser(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	nick, first, last, email := h.text(session, &r), h.text(session, &r), h.text(session, &r), h.text(session, &r)
+	if r.failed {
+		h.malformed(session, pkt)
+		return h.sendSearchResults(session, pkt.RequestID, nil)
+	}
+	results, err := h.service.SearchByName(context.Background(), session.UIN, nick, first, last, email)
+	if err != nil {
+		h.logger.Debug("V3 search failed", "uin", session.UIN, "err", err)
+	}
+	uins := make([]uint32, 0, len(results))
+	for _, result := range results {
+		uins = append(uins, result.UIN)
+	}
+	return h.sendSearchResults(session, pkt.RequestID, uins)
+}
+
+// sendSearchResults sends the users that exist, then the end of the search with
+// a byte that is 1 when there were more results.
+func (h *V3Handler) sendSearchResults(session *LegacySession, requestID uint16, uins []uint32) error {
+	var tooMany byte
+	if len(uins) > v3MaxSearchResults {
+		uins, tooMany = uins[:v3MaxSearchResults], 1
+	}
+	for _, uin := range uins {
+		info := h.userProfile(session.UIN, uin, session.textCharset(h.charset), v3ProfileLimits)
+		if info == nil {
+			continue
+		}
+		if err := h.reply(session, requestID, ICQLegacySrvSearchFound, v3NamesBody(v3UINBody(uin), info)); err != nil {
+			return err
+		}
+	}
+	return h.reply(session, requestID, ICQLegacySrvSearchDone, []byte{tooMany})
+}
+
+// handleInfoReq sends the basic info of a user (0x0460).
+func (h *V3Handler) handleInfoReq(session *LegacySession, pkt *v3Packet) error {
+	info := h.requestedProfile(session, pkt)
+	if info == nil {
+		return h.reply(session, pkt.RequestID, ICQLegacySrvInvalidUIN, nil)
+	}
+	body := v3NamesBody(v3UINBody(info.UIN), info)
+	if info.WebAware {
+		body = append(body, 1)
+	} else {
+		body = append(body, 0)
+	}
+	return h.reply(session, pkt.RequestID, ICQLegacySrvInfoReply, body)
+}
+
+// handleExtInfoReq sends the extended info of a user (0x046A).
+func (h *V3Handler) handleExtInfoReq(session *LegacySession, pkt *v3Packet) error {
+	info := h.requestedProfile(session, pkt)
+	if info == nil {
+		return h.reply(session, pkt.RequestID, ICQLegacySrvNoExtInfo, nil)
+	}
+	return h.reply(session, pkt.RequestID, ICQLegacySrvExtInfoReply, v3ExtInfoBody(info))
+}
+
+// requestedProfile returns the profile of the user whose UIN is the body of a
+// request, or nil when there is no such user.
+func (h *V3Handler) requestedProfile(session *LegacySession, pkt *v3Packet) *LegacyUserInfo {
+	r := bodyReader{data: pkt.Data}
+	target := r.uint32()
+	if r.failed {
+		h.malformed(session, pkt)
+		return nil
+	}
+	return h.userProfile(session.UIN, target, session.textCharset(h.charset), v3ProfileLimits)
+}
+
+// v3ExtInfoBody returns the body of the extended user info reply.
+func v3ExtInfoBody(info *LegacyUserInfo) []byte {
+	body := appendString(v3UINBody(info.UIN), info.City)
+	body = binary.LittleEndian.AppendUint16(body, info.Country)
+	body = append(body, info.TimeZone)
+	body = appendString(body, info.State)
+	body = binary.LittleEndian.AppendUint16(body, info.Age)
+	body = append(body, info.Gender)
+	for _, s := range []string{info.Phone, info.Homepage, info.About} {
+		body = appendString(body, s)
+	}
+	return binary.LittleEndian.AppendUint32(body, *info.ZIP)
+}
+
+// basicInfo reads the names and the email address of the user.
+func (h *V3Handler) basicInfo(session *LegacySession, r *bodyReader) LegacyUserInfo {
+	return LegacyUserInfo{Nickname: h.text(session, r), FirstName: h.text(session, r), LastName: h.text(session, r), Email: h.text(session, r)}
+}
+
+// handleRegisterBasic stores the basic info and the privacy settings of a new
+// user (0x04A6).
+func (h *V3Handler) handleRegisterBasic(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	info := h.basicInfo(session, &r)
+	authRequired, webAware := r.uint8() == 0, r.uint8() != 0
+	err := errMalformedRequest
+	if !r.failed {
+		err = errors.Join(
+			h.storeBasicInfo(session.UIN, info),
+			h.storePermissions(session.UIN, authRequired, webAware),
+		)
+	}
+	return h.result(session, pkt, err, ICQLegacySrvUpdatedBasic, ICQLegacySrvSetBasicFail)
+}
+
+// handleSetBasic stores changed basic info (0x050A).
+func (h *V3Handler) handleSetBasic(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	info := h.basicInfo(session, &r)
+	err := errMalformedRequest
+	if !r.failed {
+		err = h.storeBasicInfo(session.UIN, info)
+	}
+	return h.result(session, pkt, err, ICQLegacySrvUpdatedBasicV4, ICQLegacySrvUpdateBasicFailV4)
+}
+
+// handleUpdateDetail stores the extended info of the user (0x04B0).
+func (h *V3Handler) handleUpdateDetail(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	info := LegacyUserInfo{
+		City:     h.text(session, &r),
+		Country:  r.uint16(),
+		TimeZone: r.uint8(),
+		State:    h.text(session, &r),
+		Age:      r.uint16(),
+		Gender:   r.uint8(),
+		Phone:    h.text(session, &r),
+		Homepage: h.text(session, &r),
+		About:    h.text(session, &r),
+	}
+	zip := r.uint32()
+	info.ZIP = &zip
+	err := errMalformedRequest
+	if !r.failed {
+		err = h.storeExtInfo(session.UIN, info)
+	}
+	return h.result(session, pkt, err, ICQLegacySrvUpdatedDetail, ICQLegacySrvUpdateDetailFail)
+}
+
+// handleSetAuth stores the privacy settings of the user (0x0514): 0 =
+// authorization required, 1 = anyone may add, then 1 = online presence shown on
+// the web.
+func (h *V3Handler) handleSetAuth(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	authRequired, webAware := r.uint8() == 0, r.uint8() != 0
+	err := errMalformedRequest
+	if !r.failed {
+		err = h.storePermissions(session.UIN, authRequired, webAware)
+	}
+	return h.result(session, pkt, err, ICQLegacySrvAuthSet, ICQLegacySrvAuthSetFail)
+}
+
+// handleSetPassword changes the password of the user (0x049C).
+func (h *V3Handler) handleSetPassword(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	password := r.string()
+	err := errMalformedRequest
+	if !r.failed && password != "" {
+		err = h.service.SetPassword(context.Background(), session.UIN, "", password)
+	}
+	return h.result(session, pkt, err, ICQLegacySrvPasswordChanged, ICQLegacySrvSetBasicFail)
+}
+
+// handleUnregister closes the account whose UIN and password are given
+// (0x0500), which may be another one than that of the session. Wrong passwords
+// count as failed logins from the address of the client.
+func (h *V3Handler) handleUnregister(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	target, password := r.uint32(), r.string()
+	unused := make([]byte, 4)
+
+	ctx := context.Background()
+	ok, err := false, errMalformedRequest
+	if !r.failed {
+		ok, err = h.service.ValidateCredentials(ctx, session.Addr, target, password)
+	}
+	if err == nil && ok {
+		err = h.service.Unregister(ctx, target, password)
+	}
+	if err != nil || !ok {
+		h.logger.Info("V3 account deletion refused", "uin", session.UIN, "target", target, "err", err)
+		return h.reply(session, pkt.RequestID, ICQLegacySrvUnregisterFail, unused)
+	}
+
+	if err := h.reply(session, pkt.RequestID, ICQLegacySrvUnregistered, unused); err != nil {
+		return err
+	}
+	if deleted := h.sessions.GetSession(target); deleted != nil {
+		h.sessions.expire([]*LegacySession{deleted})
+	}
+	return nil
+}
+
+// handleReverseConnect asks another client to open a peer connection to this
+// one (0x015E). A request that cannot be passed on is answered with a failure.
+func (h *V3Handler) handleReverseConnect(session *LegacySession, pkt *v3Packet) error {
+	target, request, ok := parseV3PeerRequest(session.UIN, pkt.Data)
+	if !ok {
+		h.malformed(session, pkt)
+		return nil
+	}
+	peer := h.sessions.directPeer(target, ICQLegacyVersionV3)
+	if peer != nil && h.sessions.isVisibleTo(peer, session.UIN) {
+		err := h.dispatcher.SendPeerRequest(peer, h.sessions.relayedRequest(peer, request))
+		if err == nil {
+			return nil
+		}
+		h.logger.Debug("failed to pass on V3 peer request", "uin", session.UIN, "to", target, "err", err)
+	}
+	return h.sendPeerRequestFailed(session, target, request.OwnPort, request.TargetPort)
+}
+
+// sendPeerRequest asks a client to open a peer connection (0x015E).
+func (h *V3Handler) sendPeerRequest(session *LegacySession, request PeerRequest) error {
+	return h.send(session, ICQLegacySrvReconnect, v3PeerRequestBody(request))
+}
+
+// handleReverseConnectFailed tells the requester of a peer connection that this
+// client could not open it (0x0168).
+func (h *V3Handler) handleReverseConnectFailed(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	requester := h.sessions.directPeer(r.uint32(), ICQLegacyVersionV3)
+	ownPort, targetPort := r.uint32(), r.uint32()
+	if r.failed || requester == nil {
+		return nil
+	}
+	return h.dispatcher.SendPeerRequestFailed(requester, session.UIN, ownPort, targetPort)
+}
+
+// sendPeerRequestFailed reports a failed peer request (0x0168).
+func (h *V3Handler) sendPeerRequestFailed(session *LegacySession, fromUIN uint32, ownPort uint32, targetPort uint32) error {
+	return h.send(session, ICQLegacySrvReconnectFail, v3ReconnectFailBody(fromUIN, ownPort, targetPort))
+}
+
+// handleRandomSet stores the group in which others can find the user for a random
+// chat (0x0564).
+func (h *V3Handler) handleRandomSet(session *LegacySession, pkt *v3Packet) error {
+	setRandomGroup(session, pkt.Data)
+	return nil
+}
+
+// handleRandomFind answers a search for a random chat partner (0x056E). A record
+// of zeros means that nobody was found.
+func (h *V3Handler) handleRandomFind(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	group := r.uint32()
+	if r.failed {
+		h.malformed(session, pkt)
+		return nil
+	}
+	body := v3UserOnlineBody(0, 0, v3PeerAddress{})
+	if partner := h.randomPartner(session, group); partner != nil {
+		body = v3UserOnlineBody(partner.UIN, v3Status(partner.GetStatus()), h.peerAddress(partner.UIN))
+	}
+	return h.reply(session, pkt.RequestID, ICQLegacySrvRandomFound, body)
+}
+
+// handleCatalogReq sends the record after the version of the client from the
+// server list (0x04BA), the external programs (0x04C4), the tips (0x04CE)
+// or the random chat groups (0x0640).
+// The client asks again after each record.
+func (h *V3Handler) handleCatalogReq(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	if pkt.Command == ICQLegacyCmdGetChatGroups {
+		r.uint16() // kind of the list
+	}
+	body := h.nextCatalogPacket(pkt.Command, r.uint32(), v3CatalogClient, session.textCharset(h.charset))
+	if r.failed || body == nil {
+		return nil
+	}
+	return h.send(session, ICQLegacySrvCatalog, body)
+}
+
+// handleUsageReport stores the usage report of the client (0x0532).
+func (h *V3Handler) handleUsageReport(session *LegacySession, pkt *v3Packet) error {
+	h.saveUsageReport(session, pkt.Data)
+	return nil
+}
+
+// handleSignupWatchReq stores a request about a person who is not registered yet
+// (0x0474, 0x047E).
+func (h *V3Handler) handleSignupWatchReq(session *LegacySession, pkt *v3Packet) error {
+	h.handleSignupWatch(session, pkt.Command, pkt.Data)
+	return nil
+}
+
+// handleAnnouncementsReq sends the announcement after the last one of the client
+// (0x04F6). The client asks again after each one.
+func (h *V3Handler) handleAnnouncementsReq(session *LegacySession, pkt *v3Packet) error {
+	r := bodyReader{data: pkt.Data}
+	last := r.uint32()
+	if r.failed {
+		return nil
+	}
+	records := h.announcementsAfter(last)
+	if len(records) == 0 {
+		return nil
+	}
+	return h.send(session, ICQLegacySrvAnnouncement, announcementBody98a(records[0], session.textCharset(h.charset)))
 }

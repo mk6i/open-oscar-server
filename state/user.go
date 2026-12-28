@@ -160,6 +160,14 @@ type ICQInfo struct {
 	// HomepageCategory contains homepage category information for the user.
 	// Used by V5 META_SET_HPCAT (0x0442) command.
 	HomepageCategory ICQHomepageCategory
+	// Charset is the code page of the user's legacy client, as a value of
+	// ICBM_LEGACY_CHARSET. When it is empty, the server chooses one.
+	Charset string
+	// MustChangePassword means that ICQ Groupware asks the user for a new password
+	// at the next login.
+	MustChangePassword bool
+	// CanBroadcast means that the user may send broadcasts with ICQ Groupware.
+	CanBroadcast bool
 }
 
 // ToUTF8 converts profile text sent in the legacy charset to UTF-8.
@@ -180,6 +188,7 @@ func (i *ICQInfo) ToUTF8(enc encoding.Encoding) {
 	i.Work.Company = wire.LegacyTextToUTF8(enc, i.Work.Company)
 	i.Work.Department = wire.LegacyTextToUTF8(enc, i.Work.Department)
 	i.Work.Fax = wire.LegacyTextToUTF8(enc, i.Work.Fax)
+	i.Work.Pager = wire.LegacyTextToUTF8(enc, i.Work.Pager)
 	i.Work.Phone = wire.LegacyTextToUTF8(enc, i.Work.Phone)
 	i.Work.Position = wire.LegacyTextToUTF8(enc, i.Work.Position)
 	i.Work.State = wire.LegacyTextToUTF8(enc, i.Work.State)
@@ -190,6 +199,8 @@ func (i *ICQInfo) ToUTF8(enc encoding.Encoding) {
 	i.Basic.CellPhone = wire.LegacyTextToUTF8(enc, i.Basic.CellPhone)
 	i.Basic.City = wire.LegacyTextToUTF8(enc, i.Basic.City)
 	i.Basic.EmailAddress = wire.LegacyTextToUTF8(enc, i.Basic.EmailAddress)
+	i.Basic.SecondEmail = wire.LegacyTextToUTF8(enc, i.Basic.SecondEmail)
+	i.Basic.OldEmail = wire.LegacyTextToUTF8(enc, i.Basic.OldEmail)
 	i.Basic.Fax = wire.LegacyTextToUTF8(enc, i.Basic.Fax)
 	i.Basic.FirstName = wire.LegacyTextToUTF8(enc, i.Basic.FirstName)
 	i.Basic.LastName = wire.LegacyTextToUTF8(enc, i.Basic.LastName)
@@ -315,6 +326,12 @@ type ICQBasicInfo struct {
 	CountryCode uint16
 	// EmailAddress is the user's primary email address.
 	EmailAddress string
+	// SecondEmail is another email address of the user. PublishEmail holds for it
+	// too.
+	SecondEmail string
+	// OldEmail is a former email address of the user. PublishEmail holds for it
+	// too.
+	OldEmail string
 	// Fax is the user's fax number.
 	Fax string
 	// FirstName is the user's first name.
@@ -438,10 +455,15 @@ type ICQWorkInfo struct {
 	CountryCode uint16
 	// Department is the name of the department within the user's company.
 	Department string
+	// DepartmentCode is the code of the user's department in the list of
+	// departments of this server, or 0.
+	DepartmentCode uint32
 	// Fax is the fax number for the user's workplace.
 	Fax string
 	// OccupationCode is the code representing the user's occupation.
 	OccupationCode uint16
+	// Pager is the number of the user's pager at work.
+	Pager string
 	// Phone is the phone number for the user's workplace.
 	Phone string
 	// Position is the user's job title or position within the company.

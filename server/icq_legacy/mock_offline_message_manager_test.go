@@ -6,6 +6,7 @@ package icq_legacy
 
 import (
 	"context"
+	"time"
 
 	"github.com/mk6i/open-oscar-server/state"
 	mock "github.com/stretchr/testify/mock"
@@ -100,6 +101,69 @@ func (_c *mockOfflineMessageManager_DeleteMessages_Call) Return(err error) *mock
 }
 
 func (_c *mockOfflineMessageManager_DeleteMessages_Call) RunAndReturn(run func(ctx context.Context, recip state.IdentScreenName) error) *mockOfflineMessageManager_DeleteMessages_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DeleteMessagesUntil provides a mock function for the type mockOfflineMessageManager
+func (_mock *mockOfflineMessageManager) DeleteMessagesUntil(ctx context.Context, recip state.IdentScreenName, until time.Time) error {
+	ret := _mock.Called(ctx, recip, until)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteMessagesUntil")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName, time.Time) error); ok {
+		r0 = returnFunc(ctx, recip, until)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockOfflineMessageManager_DeleteMessagesUntil_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteMessagesUntil'
+type mockOfflineMessageManager_DeleteMessagesUntil_Call struct {
+	*mock.Call
+}
+
+// DeleteMessagesUntil is a helper method to define mock.On call
+//   - ctx context.Context
+//   - recip state.IdentScreenName
+//   - until time.Time
+func (_e *mockOfflineMessageManager_Expecter) DeleteMessagesUntil(ctx any, recip any, until any) *mockOfflineMessageManager_DeleteMessagesUntil_Call {
+	return &mockOfflineMessageManager_DeleteMessagesUntil_Call{Call: _e.mock.On("DeleteMessagesUntil", ctx, recip, until)}
+}
+
+func (_c *mockOfflineMessageManager_DeleteMessagesUntil_Call) Run(run func(ctx context.Context, recip state.IdentScreenName, until time.Time)) *mockOfflineMessageManager_DeleteMessagesUntil_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.IdentScreenName
+		if args[1] != nil {
+			arg1 = args[1].(state.IdentScreenName)
+		}
+		var arg2 time.Time
+		if args[2] != nil {
+			arg2 = args[2].(time.Time)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockOfflineMessageManager_DeleteMessagesUntil_Call) Return(err error) *mockOfflineMessageManager_DeleteMessagesUntil_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockOfflineMessageManager_DeleteMessagesUntil_Call) RunAndReturn(run func(ctx context.Context, recip state.IdentScreenName, until time.Time) error) *mockOfflineMessageManager_DeleteMessagesUntil_Call {
 	_c.Call.Return(run)
 	return _c
 }

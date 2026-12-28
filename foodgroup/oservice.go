@@ -338,14 +338,8 @@ func (s OServiceService) SetUserInfoFields(ctx context.Context, instance *state.
 
 	// presence is announced at sign-on, so don't broadcast changes before then
 	if (statusChanged || statusMsgChanged) && instance.SignonComplete() {
-		if instance.Session().Invisible() {
-			if err := s.buddyBroadcaster.BroadcastBuddyDeparted(ctx, instance.IdentScreenName()); err != nil {
-				return err
-			}
-		} else {
-			if err := s.buddyBroadcaster.BroadcastBuddyArrived(ctx, instance.IdentScreenName(), instance.Session().TLVUserInfo()); err != nil {
-				return err
-			}
+		if err := s.buddyBroadcaster.BroadcastPresence(ctx, instance.Session(), nil); err != nil {
+			return err
 		}
 	}
 

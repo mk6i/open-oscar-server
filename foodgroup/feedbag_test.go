@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"golang.org/x/text/encoding/charmap"
 )
 
 func TestFeedbagService_Query(t *testing.T) {
@@ -341,7 +342,7 @@ func TestFeedbagService_UpsertItem_AlInfoRejected(t *testing.T) {
 	// messageRelayer expects no calls — handler returns early with error response
 	messageRelayer := newMockMessageRelayer(t)
 
-	svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, nil)
+	svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, nil, charmap.Windows1251)
 	output, err := svc.UpsertItem(context.Background(), instance, inFrame, items)
 	assert.NoError(t, err)
 	assert.Equal(t, &wire.SNACMessage{
@@ -398,7 +399,7 @@ func TestFeedbagService_DeleteItem_AlInfoIgnored(t *testing.T) {
 }
 
 func TestFeedbagService_RightsQuery(t *testing.T) {
-	svc := NewFeedbagService(nil, nil, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+	svc := NewFeedbagService(nil, nil, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), charmap.Windows1251)
 
 	outputSNAC := svc.RightsQuery(context.Background(), wire.SNACFrame{RequestID: 1234})
 	expectSNAC := wire.SNACMessage{
@@ -3268,7 +3269,7 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 				assert.Equal(t, wantBody, haveBody)
 				return nil, nil
 			}
-			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, bartItemManager, nil, sessionRetriever, contactPreAuth, nil, buddyAddedDeduper)
+			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, bartItemManager, nil, sessionRetriever, contactPreAuth, nil, buddyAddedDeduper, charmap.Windows1251)
 			svc.buddyBroadcaster = buddyUpdateBroadcaster
 			svc.icbmSender = icbmSender
 			output, err := svc.UpsertItem(context.Background(), tc.instance, tc.inputSNAC.Frame,
@@ -3855,7 +3856,7 @@ func TestFeedbagService_Use(t *testing.T) {
 					Return(params.err)
 			}
 
-			svc := NewFeedbagService(slog.Default(), nil, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), nil, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), charmap.Windows1251)
 			svc.buddyBroadcaster = buddyUpdateBroadcaster
 
 			haveErr := svc.Use(context.Background(), tt.instance)
@@ -4080,7 +4081,7 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 									authReqSender.ICQInfo.Basic.LastName,
 									authReqSender.ICQInfo.Basic.EmailAddress,
 									1,
-									utf8ToLatin1("please add me"),
+									"please add me",
 								),
 							}),
 							wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
@@ -4149,7 +4150,7 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 									authReqSender.ICQInfo.Basic.LastName,
 									"",
 									1,
-									utf8ToLatin1("please add me"),
+									"please add me",
 								),
 							}),
 							wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
@@ -4222,7 +4223,7 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 									authReqSender.ICQInfo.Basic.LastName,
 									authReqSender.ICQInfo.Basic.EmailAddress,
 									1,
-									utf8ToLatin1("please add me"),
+									"please add me",
 								),
 							}),
 							wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
@@ -4291,7 +4292,7 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 									authReqSender.ICQInfo.Basic.LastName,
 									authReqSender.ICQInfo.Basic.EmailAddress,
 									0,
-									utf8ToLatin1("please add me"),
+									"please add me",
 								),
 							}),
 							wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
@@ -4360,7 +4361,7 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 									authReqSender.ICQInfo.Basic.LastName,
 									authReqSender.ICQInfo.Basic.EmailAddress,
 									1,
-									utf8ToLatin1("please add me"),
+									"please add me",
 								),
 							}),
 							wire.NewTLVBE(wire.ICBMTLVStore, []byte{}),
@@ -4565,7 +4566,7 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 					Return(params.result, params.err)
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, relationshipFetcher, sessionRetriever, contactPreAuth, userManager, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, relationshipFetcher, sessionRetriever, contactPreAuth, userManager, newMockBuddyAddedNotifierDeduper(t), charmap.Windows1251)
 			svc.icbmSender = icbmSender
 
 			haveErr := svc.RequestAuthorizeToHost(
@@ -5125,7 +5126,7 @@ func TestFeedbagService_RespondAuthorizeToHost(t *testing.T) {
 				return nil, tt.wantErr
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t), charmap.Windows1251)
 			svc.buddyBroadcaster = buddyBroadcaster
 			svc.icbmSender = icbmSender
 
@@ -5460,7 +5461,7 @@ func TestFeedbagService_PreAuthorizeBuddy(t *testing.T) {
 				return nil, nil
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t), charmap.Windows1251)
 			svc.icbmSender = icbmSender
 
 			out, err := svc.PreAuthorizeBuddy(context.Background(), alice, tt.inFrame, tt.inBody)
@@ -5842,7 +5843,7 @@ func TestFeedbagService_RemoveMe(t *testing.T) {
 					Return(params.err)
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, sessionRetriever, nil, nil, nil)
+			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, sessionRetriever, nil, nil, nil, charmap.Windows1251)
 			svc.buddyBroadcaster = buddyBroadcaster
 
 			err := svc.RemoveMe(context.Background(), tt.instance, wire.SNACFrame{FoodGroup: wire.Feedbag, SubGroup: wire.FeedbagRemoveMe}, tt.inBody)
@@ -5851,38 +5852,48 @@ func TestFeedbagService_RemoveMe(t *testing.T) {
 	}
 }
 
-func TestUtf8ToLatin1(t *testing.T) {
+func TestEncodeICQField(t *testing.T) {
 	tests := []struct {
-		name  string
-		input string
-		want  string
+		name    string
+		charset *charmap.Charmap
+		input   string
+		want    string
 	}{
-		{
-			name:  "pure ASCII string returned unchanged",
-			input: "hello world",
-			want:  "hello world",
-		},
-		{
-			name:  "Latin-1 characters converted to single bytes",
-			input: "caf\u00e9", // é = U+00E9
-			want:  "caf\xe9",
-		},
-		{
-			name:  "non-Latin-1 character replaced with question mark",
-			input: "price: \u20ac", // € = U+20AC (> 0xFF)
-			want:  "price: ?",
-		},
-		{
-			name:  "mixed input: ASCII and Latin-1 kept, non-Latin-1 replaced",
-			input: "r\u00e9sum\u00e9 \u20ac100", // résumé €100
-			want:  "r\xe9sum\xe9 ?100",
-		},
+		{name: "ASCII", charset: charmap.Windows1251, input: "hello", want: "hello"},
+		{name: "Cyrillic", charset: charmap.Windows1251, input: "Привіт", want: "\xcf\xf0\xe8\xe2\xb3\xf2"},
+		{name: "letter encoded as the field separator", charset: charmap.Windows1251, input: "люблю", want: "\xebyu\xe1\xebyu"},
+		{name: "western text", charset: charmap.Windows1252, input: "café €", want: "caf\xe9 \x80"},
+		{name: "western separator byte", charset: charmap.Windows1252, input: "þ", want: "?"},
+		{name: "character outside the code page", charset: charmap.Windows1251, input: "日", want: "?"},
+		{name: "already in the code page", charset: charmap.Windows1251, input: "\xcf\xf0", want: "\xcf\xf0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, utf8ToLatin1(tt.input))
+			assert.Equal(t, tt.want, encodeICQField(tt.charset, tt.input))
 		})
 	}
+}
+
+func TestDecodeICQText(t *testing.T) {
+	assert.Equal(t, "Привіт", decodeICQText(charmap.Windows1251, "\xcf\xf0\xe8\xe2\xb3\xf2"))
+	assert.Equal(t, "Привіт", decodeICQText(charmap.Windows1251, "Привіт"))
+}
+
+func TestFeedbagService_ForwardICQAuthEvents_requestReasonCharset(t *testing.T) {
+	sender, recipient := state.NewIdentScreenName("100001"), state.NewIdentScreenName("100002")
+
+	relayer := newMockMessageRelayer(t)
+	relayer.EXPECT().RelayToScreenName(mock.Anything, recipient, mock.MatchedBy(func(msg wire.SNACMessage) bool {
+		body, ok := msg.Body.(wire.SNAC_0x13_0x19_FeedbagRequestAuthorizeToClient)
+		return ok && body.ScreenName == "100001" && body.Reason == "люблю"
+	}))
+	svc := NewFeedbagService(slog.Default(), relayer, nil, nil, nil, nil, nil, nil, nil, charmap.Windows1251)
+
+	err := svc.ForwardICQAuthEvents(context.Background(), sender, recipient, wire.ICBMCh4Message{
+		MessageType: wire.ICBMMsgTypeAuthReq,
+		Message:     "a\xFEb\xFEc\xFEd\xFE1\xFE\xeb\xfe\xe1\xeb\xfe",
+	})
+	assert.NoError(t, err)
 }
 
 func TestFeedbagBuddyPref(t *testing.T) {
@@ -6048,7 +6059,7 @@ func TestFeedbagService_StartCluster(t *testing.T) {
 			Body: inBody,
 		})
 
-	svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+	svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), charmap.Windows1251)
 	svc.StartCluster(context.Background(), instance, inFrame, inBody)
 
 	assert.True(t, instance.InNotifyTxn())
@@ -6129,7 +6140,7 @@ func TestFeedbagService_EndCluster(t *testing.T) {
 					Return(params.err)
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), charmap.Windows1251)
 			svc.buddyBroadcaster = buddyBroadcaster
 			err := svc.EndCluster(context.Background(), tc.instance, endFrame)
 			assert.NoError(t, err)
@@ -6184,7 +6195,7 @@ func TestFeedbagService_notifyTxnCluster(t *testing.T) {
 			Return(nil).
 			Once()
 
-		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), charmap.Windows1251)
 		svc.buddyBroadcaster = buddyBroadcaster
 
 		svc.StartCluster(context.Background(), instance, startFrame, startBody)
@@ -6226,7 +6237,7 @@ func TestFeedbagService_notifyTxnCluster(t *testing.T) {
 			Return(nil).
 			Once()
 
-		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), charmap.Windows1251)
 		svc.buddyBroadcaster = buddyBroadcaster
 
 		svc.StartCluster(context.Background(), instance, startFrame, startBody)
@@ -6265,7 +6276,7 @@ func TestFeedbagService_notifyTxnCluster(t *testing.T) {
 			Return(nil).
 			Once()
 
-		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), charmap.Windows1251)
 		svc.buddyBroadcaster = buddyBroadcaster
 
 		svc.StartCluster(context.Background(), instance, startFrame, startBody)
@@ -6570,7 +6581,7 @@ func TestFeedbagService_ForwardICQAuthEvents(t *testing.T) {
 				return nil, tt.wantErr
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t), charmap.Windows1251)
 			svc.icbmSender = icbmSender
 
 			err := svc.ForwardICQAuthEvents(context.Background(), sender.IdentScreenName(), recipient, tt.authMsg)

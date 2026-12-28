@@ -168,6 +168,69 @@ func (_c *mockbuddyBroadcaster_BroadcastBuddyDeparted_Call) RunAndReturn(run fun
 	return _c
 }
 
+// BroadcastPresence provides a mock function for the type mockbuddyBroadcaster
+func (_mock *mockbuddyBroadcaster) BroadcastPresence(ctx context.Context, you *state.Session, viewers []state.IdentScreenName) error {
+	ret := _mock.Called(ctx, you, viewers)
+
+	if len(ret) == 0 {
+		panic("no return value specified for BroadcastPresence")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *state.Session, []state.IdentScreenName) error); ok {
+		r0 = returnFunc(ctx, you, viewers)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockbuddyBroadcaster_BroadcastPresence_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BroadcastPresence'
+type mockbuddyBroadcaster_BroadcastPresence_Call struct {
+	*mock.Call
+}
+
+// BroadcastPresence is a helper method to define mock.On call
+//   - ctx context.Context
+//   - you *state.Session
+//   - viewers []state.IdentScreenName
+func (_e *mockbuddyBroadcaster_Expecter) BroadcastPresence(ctx any, you any, viewers any) *mockbuddyBroadcaster_BroadcastPresence_Call {
+	return &mockbuddyBroadcaster_BroadcastPresence_Call{Call: _e.mock.On("BroadcastPresence", ctx, you, viewers)}
+}
+
+func (_c *mockbuddyBroadcaster_BroadcastPresence_Call) Run(run func(ctx context.Context, you *state.Session, viewers []state.IdentScreenName)) *mockbuddyBroadcaster_BroadcastPresence_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 *state.Session
+		if args[1] != nil {
+			arg1 = args[1].(*state.Session)
+		}
+		var arg2 []state.IdentScreenName
+		if args[2] != nil {
+			arg2 = args[2].([]state.IdentScreenName)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockbuddyBroadcaster_BroadcastPresence_Call) Return(err error) *mockbuddyBroadcaster_BroadcastPresence_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockbuddyBroadcaster_BroadcastPresence_Call) RunAndReturn(run func(ctx context.Context, you *state.Session, viewers []state.IdentScreenName) error) *mockbuddyBroadcaster_BroadcastPresence_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // BroadcastVisibility provides a mock function for the type mockbuddyBroadcaster
 func (_mock *mockbuddyBroadcaster) BroadcastVisibility(ctx context.Context, you *state.SessionInstance, filter []state.IdentScreenName, sendDepartures bool) error {
 	ret := _mock.Called(ctx, you, filter, sendDepartures)
