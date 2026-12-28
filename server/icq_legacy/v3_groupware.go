@@ -174,6 +174,8 @@ func (h *GroupwareHandler) command(command uint16) func(*LegacySession, *v3Packe
 		return h.handleOfflineMessages
 	case ICQLegacyCmdBroadcastsReq:
 		return h.handleBroadcastsReq
+	case ICQLegacyCmdBroadcastAll, ICQLegacyCmdBroadcastOnl:
+		return h.handleBroadcast
 	case ICQLegacyCmdGetDeps1:
 		return h.handleDepartmentsReq
 	case ICQLegacyCmdSearchStart:
@@ -439,7 +441,16 @@ func (h *GroupwareHandler) completeLogin(session *LegacySession, requestID uint1
 		body = binary.LittleEndian.AppendUint16(body, id)
 	}
 	body = binary.LittleEndian.AppendUint32(body, h.departments(context.Background()).Version)
-	body = append(body, 0, 0) // no change of the password needed, no right to broadcast
+	body = append(body, 0) // no change of the password needed
+	canBroadcast, err := h.service.CanBroadcast(context.Background(), session.UIN)
+	if err != nil {
+		h.logger.Error("failed to get the right to broadcast", "uin", session.UIN, "err", err)
+	}
+	if canBroadcast {
+		body = append(body, 1)
+	} else {
+		body = append(body, 0)
+	}
 	for _, word := range groupwareLoginWords {
 		body = binary.LittleEndian.AppendUint16(body, word)
 	}
@@ -705,12 +716,6 @@ func groupwareBatch(stored []LegacyOfflineMessage) []LegacyOfflineMessage {
 		end++
 	}
 	return batch[:end]
-}
-
-// handleBroadcastsReq answers a request for stored broadcasts (0x0604), of which
-// there are none.
-func (h *GroupwareHandler) handleBroadcastsReq(session *LegacySession, pkt *v3Packet) error {
-	return h.reply(session, pkt.RequestID, ICQLegacySrvBroadcastsDone, []byte{0})
 }
 
 // handleDepartmentsReq sends the department list (0x05F0).

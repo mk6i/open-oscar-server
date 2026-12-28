@@ -64,6 +64,7 @@ func TestICQLegacyService_CompleteMessage(t *testing.T) {
 		{"request", ICQLegacyMsgAuthReq, "a\xfeb\xfec\xfed\xfe1\xfewhy", ICQLegacyMsgAuthReq, "a\xfeb\xfec\xfed\xfe1\xfewhy"},
 		{"URL without a description", ICQLegacyMsgURL, "http://a", ICQLegacyMsgText, "http://a"},
 		{"pager without fields", ICQLegacyMsgWWP | multiRecipientFlag, "a\xfeb", ICQLegacyMsgText | multiRecipientFlag, "a\r\nb"},
+		{"broadcast without details", ICQLegacyMsgBroadcast, "a\xfeb\xfec\xfed", ICQLegacyMsgBroadcast, details + "\xfea\xfeb\xfec\xfed"},
 		{"granted", ICQLegacyMsgAuthGrant, "", ICQLegacyMsgAuthGrant, ""},
 	}
 	for _, tt := range tests {

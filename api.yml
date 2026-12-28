@@ -407,6 +407,11 @@ paths:
                       Windows code page of a client before ICQ 2002, one of the values of
                       ICBM_LEGACY_CHARSET. Empty means that the server chooses it from the
                       country of the user. An update without this field keeps the stored one.
+                  can_broadcast:
+                    type: boolean
+                    description: |
+                      Lets the user send broadcasts with ICQ Groupware from the next login on. An
+                      update without this field keeps the stored value.
         '400':
           description: The user is not an ICQ account
         '404':
@@ -415,7 +420,7 @@ paths:
       summary: Replace the ICQ profile of a user
       description: |
         Replace the whole ICQ profile of a user. Fields that are not sent become
-        empty, except charset.
+        empty, except those whose description says otherwise.
       parameters:
         - in: path
           name: screenname
@@ -587,6 +592,11 @@ paths:
                     Windows code page of a client before ICQ 2002, one of the values of
                     ICBM_LEGACY_CHARSET. Empty means that the server chooses it from the
                     country of the user. An update without this field keeps the stored one.
+                can_broadcast:
+                  type: boolean
+                  description: |
+                    Lets the user send broadcasts with ICQ Groupware from the next login on. An
+                    update without this field keeps the stored value.
       responses:
         '204':
           description: Profile updated
@@ -1514,6 +1524,83 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ICQCatalogMessage'
+  /icq/broadcast:
+    get:
+      summary: Get the stored broadcasts.
+      responses:
+        '200':
+          description: The broadcasts in the order of their times.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ICQBroadcast'
+    post:
+      summary: Store a broadcast from the administrator.
+      description: |
+        Only ICQ Groupware clients get it. They ask for new broadcasts after the login and
+        once an hour. A client that has not shown any broadcast yet doesn't get stored ones.
+        Broadcasts are kept for a year.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                department:
+                  type: integer
+                  description: Code of the receiving department, 0 for all users.
+                subject:
+                  type: string
+                  description: Up to 128 characters.
+                text:
+                  type: string
+                  description: Up to 2000 characters.
+                url:
+                  type: string
+                  description: Up to 256 characters.
+                button:
+                  type: string
+                  description: Label of the button that opens the URL. Up to 128 characters.
+      responses:
+        '201':
+          description: Broadcast stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQBroadcast'
+        '400':
+          description: Malformed input, a text that is too long, no text at all or an unknown department.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+  /icq/broadcast/{id}:
+    delete:
+      summary: Delete a stored broadcast.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Broadcast deleted.
+        '400':
+          description: Invalid ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
+        '404':
+          description: Broadcast not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICQCatalogMessage'
   /icq/department:
     get:
       summary: Get the departments.
@@ -2310,6 +2397,29 @@ components:
           type: integer
           description: Time for which the send windows were open. ICQ 1.x reports none.
 
+    ICQBroadcast:
+      type: object
+      properties:
+        id:
+          type: integer
+        sender:
+          type: integer
+          description: UIN of the sender, 1 for the administrator.
+        department:
+          type: integer
+          description: Code of the receiving department, 0 for all users.
+        subject:
+          type: string
+        text:
+          type: string
+        url:
+          type: string
+        button:
+          type: string
+          description: Label of the button that opens the URL.
+        sent:
+          type: string
+          format: date-time
     ICQDepartment:
       type: object
       properties:

@@ -460,6 +460,17 @@ type DepartmentStore interface {
 	SetICQDepartment(ctx context.Context, name state.IdentScreenName, code uint32, pager string) error
 }
 
+// BroadcastStore stores the broadcasts of Groupware clients.
+type BroadcastStore interface {
+	// ICQBroadcastsAfter returns the oldest broadcasts after a time that a user
+	// gets, at most limit.
+	ICQBroadcastsAfter(ctx context.Context, uin uint32, after time.Time, limit int) ([]state.ICQBroadcast, error)
+	// ICQDepartmentMembers returns the UINs of the members of a department.
+	ICQDepartmentMembers(ctx context.Context, code uint32) ([]uint32, error)
+	// SaveICQBroadcast stores a broadcast and returns it with its time.
+	SaveICQBroadcast(ctx context.Context, broadcast state.ICQBroadcast) (state.ICQBroadcast, error)
+}
+
 // SignupWatchStore stores the requests of users about people who are not
 // registered yet.
 type SignupWatchStore interface {

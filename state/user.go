@@ -163,6 +163,8 @@ type ICQInfo struct {
 	// Charset is the code page of the user's legacy client, as a value of
 	// ICBM_LEGACY_CHARSET. When it is empty, the server chooses one.
 	Charset string
+	// CanBroadcast means that the user may send broadcasts with ICQ Groupware.
+	CanBroadcast bool
 }
 
 // ToUTF8 converts profile text sent in the legacy charset to UTF-8.

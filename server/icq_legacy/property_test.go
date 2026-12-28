@@ -85,6 +85,8 @@ func TestProperty_ServiceBehavioralEquivalence(t *testing.T) {
 			nil,   // activeListStore
 			nil,   // departmentStore
 			false, // departmentsEnabled
+			nil,   // broadcastStore
+			false, // broadcastEnabled
 			charmap.Windows1251,
 			&LegacySessionManager{sessions: map[uint32]*LegacySession{}},
 			newUnlimitedLoginLimiter(),

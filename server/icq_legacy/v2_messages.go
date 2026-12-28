@@ -31,7 +31,7 @@ func v2Messages(msgType uint16, text string, mac bool) []legacyMessage {
 	case 19:
 		text = contactsText(fields)
 	case 23:
-		return []legacyMessage{{9, cutText(broadcastText(fields), v2MaxText)}}
+		return broadcastMessages(0, fields, v2MaxText)
 	case 1:
 	default:
 		text = joinNonEmpty(fields, "\r\n")

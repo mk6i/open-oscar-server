@@ -8,17 +8,14 @@ const v4MaxText = 511
 
 // v4Client says which message windows a V4 client has.
 type v4Client struct {
-	windowsCE     bool
-	hasBroadcasts bool
+	windowsCE bool
 }
 
-// v4ClientOf returns the kind of client of a session. Clients that encrypt their
-// peer packets have no window for broadcasts and end when one is opened.
+// v4ClientOf returns the kind of client of a session.
 func v4ClientOf(session *LegacySession) v4Client {
 	session.mu.RLock()
 	defer session.mu.RUnlock()
-	windowsCE := session.ClientBuild == uint32(v4BuildCE)
-	return v4Client{windowsCE: windowsCE, hasBroadcasts: !windowsCE && session.DCVersion < v4MinPeerEncrypted}
+	return v4Client{windowsCE: session.ClientBuild == uint32(v4BuildCE)}
 }
 
 // v4Messages converts a message for a V4 client. Types without a window in that
@@ -49,10 +46,7 @@ func v4Messages(client v4Client, msgType uint16, text string) []legacyMessage {
 			text = joinNonEmpty(fields, "\r\n")
 		}
 	case 23:
-		if !client.hasBroadcasts || !v4ShowsBroadcast(fields) {
-			msgType, text = 9, broadcastText(fields)
-		}
-		return []legacyMessage{{msgType | flag, cutText(text, v4MaxText)}}
+		return broadcastMessages(flag, fields, v4MaxText)
 	default:
 		text = joinNonEmpty(fields, "\r\n")
 	}
@@ -62,21 +56,6 @@ func v4Messages(client v4Client, msgType uint16, text string) []legacyMessage {
 		messages[i].msgType |= flag
 	}
 	return messages
-}
-
-// v4ShowsBroadcast reports whether a broadcast has a subject, a text, a URL and
-// a button label after the five sender fields. The client skips empty fields
-// and would take the next one in their place.
-func v4ShowsBroadcast(fields []string) bool {
-	if len(fields) != 9 {
-		return false
-	}
-	for _, field := range fields[5:] {
-		if field == "" {
-			return false
-		}
-	}
-	return true
 }
 
 // v4Status maps a status to the values that V4 clients send: Online (0), Away

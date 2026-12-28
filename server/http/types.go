@@ -95,6 +95,21 @@ type ChatSessionRetriever interface {
 	AllSessions(cookie string) []*state.Session
 }
 
+// ICQBroadcastManager defines methods for managing the broadcasts to ICQ Groupware
+// clients.
+type ICQBroadcastManager interface {
+	// DeleteICQBroadcast removes a broadcast. It returns state.ErrNoICQBroadcast
+	// when there is no such broadcast.
+	DeleteICQBroadcast(ctx context.Context, id int64) error
+
+	// ICQBroadcasts returns all broadcasts in the order of their times.
+	ICQBroadcasts(ctx context.Context) ([]state.ICQBroadcast, error)
+
+	// SaveICQBroadcast stores a broadcast and returns it with its ID and time. It
+	// returns state.ErrICQBroadcast for a broadcast that is not valid.
+	SaveICQBroadcast(ctx context.Context, broadcast state.ICQBroadcast) (state.ICQBroadcast, error)
+}
+
 // ICQDepartmentManager defines methods for managing the departments that ICQ
 // Groupware clients offer.
 type ICQDepartmentManager interface {
@@ -472,6 +487,9 @@ type icqProfileHandle struct {
 	// Charset is the code page of the legacy client. An update without it keeps
 	// the stored one.
 	Charset *string `json:"charset,omitempty"`
+	// CanBroadcast lets the user send broadcasts with ICQ Groupware. An update
+	// without it keeps the stored value.
+	CanBroadcast *bool `json:"can_broadcast,omitempty"`
 }
 
 type icqBasicInfoHandle struct {

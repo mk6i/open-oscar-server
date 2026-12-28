@@ -60,6 +60,10 @@ func (s *ICQLegacyService) CompleteMessage(
 		if len(fields) < 5 {
 			return msgType, s.senderDetails(ctx, fromUIN, charset)
 		}
+	case ICQLegacyMsgBroadcast:
+		if len(fields) == 4 {
+			return msgType, s.senderDetails(ctx, fromUIN, charset) + fieldSeparator + text
+		}
 	case ICQLegacyMsgURL:
 		if len(fields) < 2 {
 			return ICQLegacyMsgText | flag, text

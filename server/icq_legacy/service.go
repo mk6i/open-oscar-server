@@ -58,6 +58,8 @@ type ICQLegacyService struct {
 	departmentStore       DepartmentStore
 	// departmentsEnabled tells whether clients get the list of departments.
 	departmentsEnabled bool
+	broadcastStore     BroadcastStore
+	broadcastEnabled   bool
 	activeListUpdate   sync.Mutex        // held while an entry is changed
 	charset            encoding.Encoding // code page of the legacy clients
 	// legacySessionManager tracks legacy ICQ UDP sessions for presence, messaging,
@@ -100,6 +102,8 @@ func NewICQLegacyService(
 	activeListStore ActiveListStore,
 	departmentStore DepartmentStore,
 	departmentsEnabled bool,
+	broadcastStore BroadcastStore,
+	broadcastEnabled bool,
 	charset encoding.Encoding,
 	legacySessionManager *LegacySessionManager,
 	loginLimiter *IPRateLimiter,
@@ -127,6 +131,8 @@ func NewICQLegacyService(
 		activeListStore:       activeListStore,
 		departmentStore:       departmentStore,
 		departmentsEnabled:    departmentsEnabled,
+		broadcastStore:        broadcastStore,
+		broadcastEnabled:      broadcastEnabled,
 		charset:               charset,
 		legacySessionManager:  legacySessionManager,
 		loginLimiter:          loginLimiter,

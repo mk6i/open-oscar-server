@@ -63,6 +63,7 @@ func (f SQLiteUserStore) ICQDepartments(ctx context.Context) (ICQDepartmentList,
 
 // SetICQDepartments replaces the list of departments. The profiles of the members
 // get the new name of their department, and none when it is not on the list.
+// Broadcasts to departments that are no longer on the list are deleted.
 func (f SQLiteUserStore) SetICQDepartments(ctx context.Context, departments []ICQDepartment) error {
 	codes, size := map[uint32]bool{}, 0
 	for _, department := range departments {
@@ -101,6 +102,7 @@ func (f SQLiteUserStore) SetICQDepartments(ctx context.Context, departments []IC
 		WHERE icq_workInfo_departmentCode != 0`,
 		`UPDATE users SET icq_workInfo_departmentCode = 0
 		WHERE icq_workInfo_departmentCode NOT IN (SELECT code FROM icqDepartment)`,
+		`DELETE FROM icqBroadcast WHERE department != 0 AND department NOT IN (SELECT code FROM icqDepartment)`,
 	} {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("setting departments: %w", err)

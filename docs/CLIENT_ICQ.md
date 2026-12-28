@@ -305,6 +305,22 @@ curl -X PUT http://localhost:8080/icq/department \
 Clients get a changed list at their next login. Other ICQ versions show the name of
 the department in the work details.
 
+### Broadcasts
+
+Users of ICQ Groupware can send a message to everyone or to a department. The menu
+item **Broadcast** needs a permission, which takes effect at the next login of the
+user. Read the profile of the user with `GET /user/{screenname}/icq`, set
+`can_broadcast` to `true` and send it back with `PUT`.
+
+- **Online User Only** reaches the users who are online. Clients of other ICQ
+  versions show it as a system message. AIM and ICQ 2000b or later don't get it.
+- **Offline or Online Users** is also stored for a year. Groupware clients fetch
+  missed broadcasts after the login, but only if they have already shown one before.
+- The administrator can store a broadcast with `POST /icq/broadcast`. Groupware
+  clients ask for it within an hour.
+
+`ICQ_LEGACY_BROADCAST_ENABLED=false` switches broadcasts off.
+
 ### Future Users
 
 When a search by email finds nobody, a client can ask to be told as soon as the

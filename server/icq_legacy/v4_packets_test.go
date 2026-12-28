@@ -91,9 +91,7 @@ func TestV4Messages(t *testing.T) {
 		text    string
 		want    []legacyMessage
 	}{
-		{"broadcast to 1.07", release107, 23, broadcast, []legacyMessage{{23, broadcast}}},
-		{"broadcast to beta 120", beta120, 23, broadcast,
-			[]legacyMessage{{9, fields("n", "f", "l", "e", "1", "subj\r\ntext\r\nurl")}}},
+		{"broadcast to 1.07", release107, 23, broadcast, []legacyMessage{{9, fields("n", "f", "l", "e", "1", "subj\r\ntext\r\nurl")}}},
 		{"incomplete broadcast", release107, 23, fields("n", "f", "l", "e", "1", "subj"),
 			[]legacyMessage{{9, fields("n", "f", "l", "e", "1", "subj")}}},
 		{"contacts", beta120, 19, contacts, []legacyMessage{{19, contacts}}},

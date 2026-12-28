@@ -186,10 +186,28 @@ func contactsText(fields []string) string {
 // after the sender fields.
 func broadcastText(fields []string) string {
 	if len(fields) > 5 {
-		body := strings.Join(fields[5:min(len(fields), 8)], "\r\n")
+		body := joinNonEmpty(fields[5:min(len(fields), 8)], "\r\n")
 		fields = append(fields[:5:5], body)
 	}
 	return strings.Join(fields, fieldSeparator)
+}
+
+// broadcastMessages returns a broadcast as system messages of at most maxLen
+// bytes, each with the sender fields.
+func broadcastMessages(flag uint16, fields []string, maxLen int) []legacyMessage {
+	text := broadcastText(fields)
+	if len(text) <= maxLen || len(fields) <= 5 {
+		return []legacyMessage{{ICQLegacyMsgServer | flag, cutText(text, maxLen)}}
+	}
+	sender := strings.Join(fields[:5], fieldSeparator) + fieldSeparator
+	if len(sender) >= maxLen {
+		sender = strings.Repeat(fieldSeparator, 5)
+	}
+	messages := splitText(text[len(strings.Join(fields[:5], fieldSeparator))+1:], maxLen-len(sender))
+	for i := range messages {
+		messages[i] = legacyMessage{ICQLegacyMsgServer | flag, sender + messages[i].text}
+	}
+	return messages
 }
 
 // joinNonEmpty joins the parts that are not empty.

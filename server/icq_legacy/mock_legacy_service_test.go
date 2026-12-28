@@ -312,6 +312,220 @@ func (_c *mockLegacyService_AuthenticateUser_Call) RunAndReturn(run func(ctx con
 	return _c
 }
 
+// BroadcastReceivers provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) BroadcastReceivers(ctx context.Context, broadcast state.ICQBroadcast) ([]*LegacySession, error) {
+	ret := _mock.Called(ctx, broadcast)
+
+	if len(ret) == 0 {
+		panic("no return value specified for BroadcastReceivers")
+	}
+
+	var r0 []*LegacySession
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.ICQBroadcast) ([]*LegacySession, error)); ok {
+		return returnFunc(ctx, broadcast)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.ICQBroadcast) []*LegacySession); ok {
+		r0 = returnFunc(ctx, broadcast)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*LegacySession)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, state.ICQBroadcast) error); ok {
+		r1 = returnFunc(ctx, broadcast)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_BroadcastReceivers_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BroadcastReceivers'
+type mockLegacyService_BroadcastReceivers_Call struct {
+	*mock.Call
+}
+
+// BroadcastReceivers is a helper method to define mock.On call
+//   - ctx context.Context
+//   - broadcast state.ICQBroadcast
+func (_e *mockLegacyService_Expecter) BroadcastReceivers(ctx any, broadcast any) *mockLegacyService_BroadcastReceivers_Call {
+	return &mockLegacyService_BroadcastReceivers_Call{Call: _e.mock.On("BroadcastReceivers", ctx, broadcast)}
+}
+
+func (_c *mockLegacyService_BroadcastReceivers_Call) Run(run func(ctx context.Context, broadcast state.ICQBroadcast)) *mockLegacyService_BroadcastReceivers_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.ICQBroadcast
+		if args[1] != nil {
+			arg1 = args[1].(state.ICQBroadcast)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_BroadcastReceivers_Call) Return(legacySessions []*LegacySession, err error) *mockLegacyService_BroadcastReceivers_Call {
+	_c.Call.Return(legacySessions, err)
+	return _c
+}
+
+func (_c *mockLegacyService_BroadcastReceivers_Call) RunAndReturn(run func(ctx context.Context, broadcast state.ICQBroadcast) ([]*LegacySession, error)) *mockLegacyService_BroadcastReceivers_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// BroadcastsAfter provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) BroadcastsAfter(ctx context.Context, uin uint32, after time.Time, limit int) ([]state.ICQBroadcast, error) {
+	ret := _mock.Called(ctx, uin, after, limit)
+
+	if len(ret) == 0 {
+		panic("no return value specified for BroadcastsAfter")
+	}
+
+	var r0 []state.ICQBroadcast
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, time.Time, int) ([]state.ICQBroadcast, error)); ok {
+		return returnFunc(ctx, uin, after, limit)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, time.Time, int) []state.ICQBroadcast); ok {
+		r0 = returnFunc(ctx, uin, after, limit)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]state.ICQBroadcast)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32, time.Time, int) error); ok {
+		r1 = returnFunc(ctx, uin, after, limit)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_BroadcastsAfter_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BroadcastsAfter'
+type mockLegacyService_BroadcastsAfter_Call struct {
+	*mock.Call
+}
+
+// BroadcastsAfter is a helper method to define mock.On call
+//   - ctx context.Context
+//   - uin uint32
+//   - after time.Time
+//   - limit int
+func (_e *mockLegacyService_Expecter) BroadcastsAfter(ctx any, uin any, after any, limit any) *mockLegacyService_BroadcastsAfter_Call {
+	return &mockLegacyService_BroadcastsAfter_Call{Call: _e.mock.On("BroadcastsAfter", ctx, uin, after, limit)}
+}
+
+func (_c *mockLegacyService_BroadcastsAfter_Call) Run(run func(ctx context.Context, uin uint32, after time.Time, limit int)) *mockLegacyService_BroadcastsAfter_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint32
+		if args[1] != nil {
+			arg1 = args[1].(uint32)
+		}
+		var arg2 time.Time
+		if args[2] != nil {
+			arg2 = args[2].(time.Time)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_BroadcastsAfter_Call) Return(iCQBroadcasts []state.ICQBroadcast, err error) *mockLegacyService_BroadcastsAfter_Call {
+	_c.Call.Return(iCQBroadcasts, err)
+	return _c
+}
+
+func (_c *mockLegacyService_BroadcastsAfter_Call) RunAndReturn(run func(ctx context.Context, uin uint32, after time.Time, limit int) ([]state.ICQBroadcast, error)) *mockLegacyService_BroadcastsAfter_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CanBroadcast provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) CanBroadcast(ctx context.Context, uin uint32) (bool, error) {
+	ret := _mock.Called(ctx, uin)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CanBroadcast")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) (bool, error)); ok {
+		return returnFunc(ctx, uin)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32) bool); ok {
+		r0 = returnFunc(ctx, uin)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32) error); ok {
+		r1 = returnFunc(ctx, uin)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_CanBroadcast_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CanBroadcast'
+type mockLegacyService_CanBroadcast_Call struct {
+	*mock.Call
+}
+
+// CanBroadcast is a helper method to define mock.On call
+//   - ctx context.Context
+//   - uin uint32
+func (_e *mockLegacyService_Expecter) CanBroadcast(ctx any, uin any) *mockLegacyService_CanBroadcast_Call {
+	return &mockLegacyService_CanBroadcast_Call{Call: _e.mock.On("CanBroadcast", ctx, uin)}
+}
+
+func (_c *mockLegacyService_CanBroadcast_Call) Run(run func(ctx context.Context, uin uint32)) *mockLegacyService_CanBroadcast_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint32
+		if args[1] != nil {
+			arg1 = args[1].(uint32)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_CanBroadcast_Call) Return(b bool, err error) *mockLegacyService_CanBroadcast_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *mockLegacyService_CanBroadcast_Call) RunAndReturn(run func(ctx context.Context, uin uint32) (bool, error)) *mockLegacyService_CanBroadcast_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CatalogEntries provides a mock function for the type mockLegacyService
 func (_mock *mockLegacyService) CatalogEntries(ctx context.Context, catalog state.ICQCatalog) ([]state.ICQCatalogEntry, error) {
 	ret := _mock.Called(ctx, catalog)
@@ -454,6 +668,90 @@ func (_c *mockLegacyService_CheckActiveListPassword_Call) Return(b bool, err err
 }
 
 func (_c *mockLegacyService_CheckActiveListPassword_Call) RunAndReturn(run func(ctx context.Context, addr *net.UDPAddr, uin uint32, password string) (bool, error)) *mockLegacyService_CheckActiveListPassword_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CompleteMessage provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) CompleteMessage(ctx context.Context, fromUIN uint32, charset encoding.Encoding, msgType uint16, text string) (uint16, string) {
+	ret := _mock.Called(ctx, fromUIN, charset, msgType, text)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CompleteMessage")
+	}
+
+	var r0 uint16
+	var r1 string
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, encoding.Encoding, uint16, string) (uint16, string)); ok {
+		return returnFunc(ctx, fromUIN, charset, msgType, text)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uint32, encoding.Encoding, uint16, string) uint16); ok {
+		r0 = returnFunc(ctx, fromUIN, charset, msgType, text)
+	} else {
+		r0 = ret.Get(0).(uint16)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, uint32, encoding.Encoding, uint16, string) string); ok {
+		r1 = returnFunc(ctx, fromUIN, charset, msgType, text)
+	} else {
+		r1 = ret.Get(1).(string)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_CompleteMessage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CompleteMessage'
+type mockLegacyService_CompleteMessage_Call struct {
+	*mock.Call
+}
+
+// CompleteMessage is a helper method to define mock.On call
+//   - ctx context.Context
+//   - fromUIN uint32
+//   - charset encoding.Encoding
+//   - msgType uint16
+//   - text string
+func (_e *mockLegacyService_Expecter) CompleteMessage(ctx any, fromUIN any, charset any, msgType any, text any) *mockLegacyService_CompleteMessage_Call {
+	return &mockLegacyService_CompleteMessage_Call{Call: _e.mock.On("CompleteMessage", ctx, fromUIN, charset, msgType, text)}
+}
+
+func (_c *mockLegacyService_CompleteMessage_Call) Run(run func(ctx context.Context, fromUIN uint32, charset encoding.Encoding, msgType uint16, text string)) *mockLegacyService_CompleteMessage_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uint32
+		if args[1] != nil {
+			arg1 = args[1].(uint32)
+		}
+		var arg2 encoding.Encoding
+		if args[2] != nil {
+			arg2 = args[2].(encoding.Encoding)
+		}
+		var arg3 uint16
+		if args[3] != nil {
+			arg3 = args[3].(uint16)
+		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_CompleteMessage_Call) Return(v uint16, s string) *mockLegacyService_CompleteMessage_Call {
+	_c.Call.Return(v, s)
+	return _c
+}
+
+func (_c *mockLegacyService_CompleteMessage_Call) RunAndReturn(run func(ctx context.Context, fromUIN uint32, charset encoding.Encoding, msgType uint16, text string) (uint16, string)) *mockLegacyService_CompleteMessage_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -2434,6 +2732,72 @@ func (_c *mockLegacyService_SetPassword_Call) Return(err error) *mockLegacyServi
 }
 
 func (_c *mockLegacyService_SetPassword_Call) RunAndReturn(run func(ctx context.Context, uin uint32, oldPassword string, newPassword string) error) *mockLegacyService_SetPassword_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// StoreBroadcast provides a mock function for the type mockLegacyService
+func (_mock *mockLegacyService) StoreBroadcast(ctx context.Context, broadcast state.ICQBroadcast) (state.ICQBroadcast, error) {
+	ret := _mock.Called(ctx, broadcast)
+
+	if len(ret) == 0 {
+		panic("no return value specified for StoreBroadcast")
+	}
+
+	var r0 state.ICQBroadcast
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.ICQBroadcast) (state.ICQBroadcast, error)); ok {
+		return returnFunc(ctx, broadcast)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.ICQBroadcast) state.ICQBroadcast); ok {
+		r0 = returnFunc(ctx, broadcast)
+	} else {
+		r0 = ret.Get(0).(state.ICQBroadcast)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, state.ICQBroadcast) error); ok {
+		r1 = returnFunc(ctx, broadcast)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockLegacyService_StoreBroadcast_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StoreBroadcast'
+type mockLegacyService_StoreBroadcast_Call struct {
+	*mock.Call
+}
+
+// StoreBroadcast is a helper method to define mock.On call
+//   - ctx context.Context
+//   - broadcast state.ICQBroadcast
+func (_e *mockLegacyService_Expecter) StoreBroadcast(ctx any, broadcast any) *mockLegacyService_StoreBroadcast_Call {
+	return &mockLegacyService_StoreBroadcast_Call{Call: _e.mock.On("StoreBroadcast", ctx, broadcast)}
+}
+
+func (_c *mockLegacyService_StoreBroadcast_Call) Run(run func(ctx context.Context, broadcast state.ICQBroadcast)) *mockLegacyService_StoreBroadcast_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.ICQBroadcast
+		if args[1] != nil {
+			arg1 = args[1].(state.ICQBroadcast)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *mockLegacyService_StoreBroadcast_Call) Return(iCQBroadcast state.ICQBroadcast, err error) *mockLegacyService_StoreBroadcast_Call {
+	_c.Call.Return(iCQBroadcast, err)
+	return _c
+}
+
+func (_c *mockLegacyService_StoreBroadcast_Call) RunAndReturn(run func(ctx context.Context, broadcast state.ICQBroadcast) (state.ICQBroadcast, error)) *mockLegacyService_StoreBroadcast_Call {
 	_c.Call.Return(run)
 	return _c
 }

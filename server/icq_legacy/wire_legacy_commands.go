@@ -60,8 +60,8 @@ const (
 	ICQLegacyCmdGetDeps1       uint16 = 0x05F0 // Pre-auth pseudo-login (alternate)
 	ICQLegacyCmdUserGetInfo    uint16 = 0x05FA // Get user info
 	ICQLegacyCmdBroadcastsReq  uint16 = 0x0604 // Request stored broadcasts (Groupware)
-	ICQLegacyCmdBroadcastAll   uint16 = 0x060E // Broadcast to all users
-	ICQLegacyCmdBroadcastOnl   uint16 = 0x0618 // Broadcast to online users
+	ICQLegacyCmdBroadcastAll   uint16 = 0x060E // Broadcast to online users, stored for the others (Groupware)
+	ICQLegacyCmdBroadcastOnl   uint16 = 0x0618 // Broadcast to online users (Groupware)
 	ICQLegacyCmdWWPMsg         uint16 = 0x0622 // Web pager message
 	ICQLegacyCmdInvisibleList  uint16 = 0x06A4 // Set invisible list
 	ICQLegacyCmdVisibleList    uint16 = 0x06AE // Set visible list
@@ -138,6 +138,8 @@ const (
 	ICQLegacySrvBoard             uint16 = 0x0352 // Message board of a user (Groupware)
 	ICQLegacySrvBoardNone         uint16 = 0x035C // No such user for a message board (Groupware)
 	ICQLegacySrvMultipart         uint16 = 0x0366 // Part of a long reply (Groupware)
+	ICQLegacySrvBroadcast         uint16 = 0x038E // Stored broadcast (Groupware)
+	ICQLegacySrvBroadcastOnline   uint16 = 0x03A2 // Broadcast to online users (Groupware)
 	ICQLegacySrvBroadcastsDone    uint16 = 0x0398 // End of stored broadcasts (Groupware)
 	ICQLegacySrvUserInfoBasic     uint16 = 0x02E4 // Basic user info (nick, first, last, email, auth) - from v3_defines.h ICQ_CMDxSND_USERxINFO_BASIC
 	ICQLegacySrvUserInfoWork      uint16 = 0x02F8 // Work info - from v3_defines.h ICQ_CMDxSND_USERxINFO_WORK
@@ -228,6 +230,7 @@ const (
 	ICQLegacyMsgAuthDeny   uint16 = 0x0007 // Authorization denied
 	ICQLegacyMsgAuthGrant  uint16 = 0x0008 // Authorization granted
 	ICQLegacyMsgServer     uint16 = 0x0009 // Server message
+	ICQLegacyMsgBroadcast  uint16 = 0x0017 // Broadcast
 	ICQLegacyMsgAddMe      uint16 = 0x000B // Request to add the sender as a contact
 	ICQLegacyMsgAdded      uint16 = 0x000C // "You were added" notification
 	ICQLegacyMsgWWP        uint16 = 0x000D // Web pager message

@@ -41,6 +41,8 @@ type v3Env struct {
 	catalog   testCatalog
 	// departments is the list of departments of the server.
 	departments state.ICQDepartmentList
+	// broadcaster is the UIN of the user who may broadcast.
+	broadcaster uint32
 }
 
 func newV3Env(t *testing.T, groupware bool) *v3Env {
@@ -51,9 +53,12 @@ func newV3Env(t *testing.T, groupware bool) *v3Env {
 	e.service.EXPECT().Departments(mock.Anything).RunAndReturn(func(context.Context) (state.ICQDepartmentList, error) {
 		return e.departments, nil
 	}).Maybe()
+	e.service.EXPECT().CanBroadcast(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, uin uint32) (bool, error) {
+		return uin == e.broadcaster, nil
+	}).Maybe()
 	e.sessions = NewLegacySessionManager(newTestLegacySessionManager().sessionMgr,
 		config.ICQLegacyConfig{DirectConnections: []int{3}}, slog.Default())
-	record := func(addr *net.UDPAddr, packet []byte) {
+	record := func(addr *net.UDPAddr, packet []byte, groupware bool) {
 		if groupware {
 			assert.Zero(t, binary.LittleEndian.Uint32(packet[v3CheckOffset:]))
 		} else {
@@ -63,9 +68,10 @@ func newV3Env(t *testing.T, groupware bool) *v3Env {
 		clear(packet[v3CheckOffset:v3HeaderLen])
 		e.sent[addr.String()] = append(e.sent[addr.String()], hex.EncodeToString(packet))
 	}
-	sender.EXPECT().SendPacket(mock.Anything, mock.Anything).Run(record).Return(nil).Maybe()
+	sender.EXPECT().SendPacket(mock.Anything, mock.Anything).
+		Run(func(addr *net.UDPAddr, packet []byte) { record(addr, packet, groupware) }).Return(nil).Maybe()
 	sender.EXPECT().SendToSession(mock.Anything, mock.Anything).
-		Run(func(session *LegacySession, packet []byte) { record(session.Addr, packet) }).Return(nil).Maybe()
+		Run(func(session *LegacySession, packet []byte) { record(session.Addr, packet, session.Groupware) }).Return(nil).Maybe()
 
 	e.v3 = NewV3Handler(e.sessions, e.service, sender, charmap.Windows1251, slog.Default())
 	e.gw = NewGroupwareHandler(e.sessions, e.service, sender, charmap.Windows1251, slog.Default())
@@ -404,15 +410,16 @@ func TestV3Messages(t *testing.T) {
 		{"file request", 3, "x", nil},
 		{"contacts", 19, fields("1", "100208", "Taras", ""), []legacyMessage{{19, fields("1", "100208", "Taras", "")}}},
 		{"unknown type", 77, fields("a", "", "b"), []legacyMessage{{1, "a\r\nb"}}},
-		{"complete broadcast", 23, fields("n", "f", "l", "e", "1", "subj", "text", "url", "label"),
-			[]legacyMessage{{23, fields("n", "f", "l", "e", "1", "subj", "text", "url", "label")}}},
+		{"broadcast", 23, fields("n", "f", "l", "e", "1", "subj", "text", "url", "label"),
+			[]legacyMessage{{9, fields("n", "f", "l", "e", "1", "subj\r\ntext\r\nurl")}}},
+		{"broadcast without a link", 23, fields("n", "f", "l", "e", "1", "subj", "text", "", ""),
+			[]legacyMessage{{9, fields("n", "f", "l", "e", "1", "subj\r\ntext")}}},
+		{"long broadcast", 0x8017, fields("n", "f", "l", "e", "1", "", long, "", ""), []legacyMessage{
+			{0x8009, fields("n", "f", "l", "e", "1", long[:v3MaxText-10])}, {0x8009, fields("n", "f", "l", "e", "1", long[v3MaxText-10:])}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { assert.Equal(t, tt.want, v3Messages(tt.msgType, tt.text)) })
 	}
-	incomplete := v3Messages(23, fields("n", "f", "l", "e", "1", "subj", "text", "", ""))
-	require.Len(t, incomplete, 1)
-	assert.Equal(t, uint16(9), incomplete[0].msgType)
 }
 
 func TestV3Status(t *testing.T) {

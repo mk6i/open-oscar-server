@@ -87,7 +87,7 @@ func groupwareJoinable(command uint16) bool {
 	switch command {
 	case ICQLegacySrvSysMsgOffline, ICQLegacySrvSysMsgOnline, ICQLegacySrvInfoReply, ICQLegacySrvUserInfoBasic,
 		ICQLegacySrvUserInfoWork, ICQLegacySrvUserInfoWWeb, ICQLegacySrvUserInfoHome, ICQLegacySrvUserInfoHWeb,
-		ICQLegacySrvBoard, ICQLegacySrvRegisterInfo:
+		ICQLegacySrvBoard, ICQLegacySrvRegisterInfo, ICQLegacySrvBroadcast, ICQLegacySrvBroadcastOnline:
 		return true
 	}
 	return false
@@ -196,7 +196,7 @@ func groupwareMessages(msgType uint16, text string) []legacyMessage {
 	case 4, 6, 7, 8, 9, 11, 12, 13, 14, 19:
 		return []legacyMessage{{msgType, cutText(text, groupwareMaxText)}}
 	case 23:
-		return []legacyMessage{{9, cutText(broadcastText(fields), groupwareMaxText)}}
+		return broadcastMessages(0, fields, groupwareMaxText)
 	default:
 		text = joinNonEmpty(fields, "\r\n")
 	}

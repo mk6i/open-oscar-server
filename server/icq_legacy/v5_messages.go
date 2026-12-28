@@ -72,7 +72,11 @@ func v5Messages(family v5Family, msgType uint16, text string) []v5Message {
 		}
 		text = contactsText(fields)
 	case 23:
-		return []v5Message{{msgType: 9 | flag, text: cutText(broadcastText(fields), v5MaxText)}}
+		var messages []v5Message
+		for _, msg := range broadcastMessages(flag, fields, v5MaxText) {
+			messages = append(messages, v5Message{msgType: msg.msgType, text: msg.text})
+		}
+		return messages
 	default:
 		text = joinNonEmpty(fields, "\r\n")
 	}

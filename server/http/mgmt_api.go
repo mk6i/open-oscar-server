@@ -23,7 +23,7 @@ import (
 	"github.com/mk6i/open-oscar-server/wire"
 )
 
-func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, icqCatalogManager ICQCatalogManager, icqUsageReportManager ICQUsageReportManager, icqActiveListManager ICQActiveListManager, icqDepartmentManager ICQDepartmentManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
+func NewManagementAPI(bld config.Build, listener string, userManager UserManager, sessionRetriever SessionRetriever, buddyBroadcaster BuddyBroadcaster, chatRoomRetriever ChatRoomRetriever, chatRoomCreator ChatRoomCreator, chatRoomDeleter ChatRoomDeleter, chatSessionRetriever ChatSessionRetriever, directoryManager DirectoryManager, messageRelayer MessageRelayer, icbmSender ICBMSender, popupDisplayer PopupDisplayer, bartAssetManager BARTAssetManager, feedbagRetriever FeedBagRetriever, feedbagManager FeedbagManager, accountManager AccountManager, profileRetriever ProfileRetriever, icqProfileManager ICQProfileManager, icqCatalogManager ICQCatalogManager, icqUsageReportManager ICQUsageReportManager, icqActiveListManager ICQActiveListManager, icqDepartmentManager ICQDepartmentManager, icqBroadcastManager ICQBroadcastManager, createAccount state.CreateAccountFunc, logger *slog.Logger) *Server {
 	mux := http.NewServeMux()
 
 	// Handlers for '/user' route
@@ -166,6 +166,17 @@ func NewManagementAPI(bld config.Build, listener string, userManager UserManager
 	// Handlers for '/icq/activelist/{uin}' route
 	mux.HandleFunc("DELETE /icq/activelist/{uin}", func(w http.ResponseWriter, r *http.Request) {
 		deleteICQActiveListHandler(w, r, icqActiveListManager, logger)
+	})
+
+	// Handlers for '/icq/broadcast' route
+	mux.HandleFunc("GET /icq/broadcast", func(w http.ResponseWriter, r *http.Request) {
+		getICQBroadcastsHandler(w, r, icqBroadcastManager, logger)
+	})
+	mux.HandleFunc("POST /icq/broadcast", func(w http.ResponseWriter, r *http.Request) {
+		postICQBroadcastHandler(w, r, icqBroadcastManager, logger)
+	})
+	mux.HandleFunc("DELETE /icq/broadcast/{id}", func(w http.ResponseWriter, r *http.Request) {
+		deleteICQBroadcastHandler(w, r, icqBroadcastManager, logger)
 	})
 
 	// Handlers for '/icq/department' route
@@ -1227,6 +1238,78 @@ func deleteICQUsageHandler(w http.ResponseWriter, r *http.Request, manager ICQUs
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// getICQBroadcastsHandler handles the GET /icq/broadcast endpoint.
+func getICQBroadcastsHandler(w http.ResponseWriter, r *http.Request, manager ICQBroadcastManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	broadcasts, err := manager.ICQBroadcasts(r.Context())
+	if err != nil {
+		logger.Error("error in GET /icq/broadcast", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if err := json.NewEncoder(w).Encode(broadcasts); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// postICQBroadcastHandler handles the POST /icq/broadcast endpoint, which stores a
+// broadcast from the administrator.
+func postICQBroadcastHandler(w http.ResponseWriter, r *http.Request, manager ICQBroadcastManager, logger *slog.Logger) {
+	w.Header().Set("Content-Type", "application/json")
+
+	var input struct {
+		Department uint32 `json:"department"`
+		Subject    string `json:"subject"`
+		Text       string `json:"text"`
+		URL        string `json:"url"`
+		Button     string `json:"button"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		errorMsg(w, "malformed input", http.StatusBadRequest)
+		return
+	}
+	broadcast, err := manager.SaveICQBroadcast(r.Context(), state.ICQBroadcast{
+		Sender: state.ICQAdministrator, Department: input.Department, Subject: input.Subject, Text: input.Text,
+		URL: input.URL, Button: input.Button,
+	})
+	if errors.Is(err, state.ErrICQBroadcast) {
+		errorMsg(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		logger.Error("error in POST /icq/broadcast", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	if err := json.NewEncoder(w).Encode(broadcast); err != nil {
+		errorMsg(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// deleteICQBroadcastHandler handles the DELETE /icq/broadcast/{id} endpoint.
+func deleteICQBroadcastHandler(w http.ResponseWriter, r *http.Request, manager ICQBroadcastManager, logger *slog.Logger) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		errorMsg(w, "invalid ID", http.StatusBadRequest)
+		return
+	}
+	err = manager.DeleteICQBroadcast(r.Context(), id)
+	if errors.Is(err, state.ErrNoICQBroadcast) {
+		errorMsg(w, "broadcast not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		logger.Error("error in DELETE /icq/broadcast/{id}", "err", err.Error())
+		errorMsg(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // getICQDepartmentsHandler handles the GET /icq/department endpoint.
 func getICQDepartmentsHandler(w http.ResponseWriter, r *http.Request, manager ICQDepartmentManager, logger *slog.Logger) {
 	w.Header().Set("Content-Type", "application/json")
@@ -1588,8 +1671,9 @@ func getICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 	}
 
 	out := icqProfileHandle{
-		UIN:     user.IdentScreenName.UIN(),
-		Charset: &user.ICQInfo.Charset,
+		UIN:          user.IdentScreenName.UIN(),
+		Charset:      &user.ICQInfo.Charset,
+		CanBroadcast: &user.ICQInfo.CanBroadcast,
 		BasicInfo: icqBasicInfoHandle{
 			Nickname:          user.ICQInfo.Basic.Nickname,
 			FirstName:         user.ICQInfo.Basic.FirstName,
@@ -1963,6 +2047,9 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 		}
 	}
 	merged.ICQInfo.Charset = charset
+	if input.CanBroadcast != nil {
+		merged.ICQInfo.CanBroadcast = *input.CanBroadcast
+	}
 	if err := mgr.SetICQInfo(r.Context(), sn, merged.ICQInfo); err != nil {
 		logger.Error("error setting ICQ info (origin fields)", "err", err.Error())
 		http.Error(w, "internal server error", http.StatusInternalServerError)

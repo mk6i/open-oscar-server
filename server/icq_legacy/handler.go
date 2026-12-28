@@ -676,6 +676,24 @@ type LegacyService interface {
 	// UpdateBasicInfo updates a user's basic profile information.
 	UpdateBasicInfo(ctx context.Context, uin uint32, info state.ICQBasicInfo) error
 
+	// CompleteMessage adds the fields that a legacy client needs to display a typed
+	// message, in the given code page.
+	CompleteMessage(ctx context.Context, fromUIN uint32, charset encoding.Encoding, msgType uint16, text string) (uint16, string)
+
+	// CanBroadcast reports whether a user may send broadcasts.
+	CanBroadcast(ctx context.Context, uin uint32) (bool, error)
+
+	// StoreBroadcast stores a broadcast and returns it with its time.
+	StoreBroadcast(ctx context.Context, broadcast state.ICQBroadcast) (state.ICQBroadcast, error)
+
+	// BroadcastsAfter returns the oldest stored broadcasts to a user after a time,
+	// at most limit.
+	BroadcastsAfter(ctx context.Context, uin uint32, after time.Time, limit int) ([]state.ICQBroadcast, error)
+
+	// BroadcastReceivers returns the sessions of the online users who get a
+	// broadcast.
+	BroadcastReceivers(ctx context.Context, broadcast state.ICQBroadcast) ([]*LegacySession, error)
+
 	// Departments returns the list of departments.
 	Departments(ctx context.Context) (state.ICQDepartmentList, error)
 

@@ -30,10 +30,7 @@ func v3Messages(msgType uint16, text string) []legacyMessage {
 		}
 		text = contactsText(fields)
 	case 23:
-		if !v3ShowsBroadcast(fields) {
-			msgType, text = 9, broadcastText(fields)
-		}
-		return []legacyMessage{{msgType | flag, cutText(text, v3MaxText)}}
+		return broadcastMessages(flag, fields, v3MaxText)
 	default:
 		text = joinNonEmpty(fields, "\r\n")
 	}
@@ -43,21 +40,6 @@ func v3Messages(msgType uint16, text string) []legacyMessage {
 		messages[i].msgType |= flag
 	}
 	return messages
-}
-
-// v3ShowsBroadcast reports whether a broadcast has a subject, a text, a URL and
-// a button label after the five sender fields. The client skips empty fields
-// and would take the next one in their place.
-func v3ShowsBroadcast(fields []string) bool {
-	if len(fields) != 9 {
-		return false
-	}
-	for _, field := range fields[5:] {
-		if field == "" {
-			return false
-		}
-	}
-	return true
 }
 
 // v3Status maps a status to the values that V3 clients send: Online (0), Away

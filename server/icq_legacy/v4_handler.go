@@ -38,9 +38,6 @@ const (
 	// v4BuildCE is the build number of the client for Windows CE, which has no
 	// connections to other clients.
 	v4BuildCE uint16 = 100
-	// v4MinPeerEncrypted is the first version of the peer protocol with encrypted
-	// packets.
-	v4MinPeerEncrypted uint16 = 4
 )
 
 // v4LoginWords are the 16-bit values of the login reply after the address. The

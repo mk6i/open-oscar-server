@@ -159,6 +159,7 @@ func TestPutICQProfileHandler_OtherEmailsAndDepartment(t *testing.T) {
 	}
 	changed := stored
 	changed.Basic.SecondEmail, changed.Basic.OldEmail = "d@test.lan", ""
+	changed.CanBroadcast = true
 	changed.Work = state.ICQWorkInfo{Department: "Sales", DepartmentCode: 2, Pager: "22"}
 	for _, tc := range []struct {
 		name string
@@ -167,7 +168,7 @@ func TestPutICQProfileHandler_OtherEmailsAndDepartment(t *testing.T) {
 		want state.ICQInfo
 	}{
 		{"not sent", `{}`, http.StatusNoContent, stored},
-		{"changed", `{"basic_info":{"second_email":"d@test.lan","old_email":""},"work_info":{"department_code":2,"pager":"22"}}`,
+		{"changed", `{"basic_info":{"second_email":"d@test.lan","old_email":""},"work_info":{"department_code":2,"pager":"22"},"can_broadcast":true}`,
 			http.StatusNoContent, changed},
 		{"unknown department", `{"work_info":{"department_code":3}}`, http.StatusBadRequest, state.ICQInfo{}},
 		{"long email", `{"basic_info":{"old_email":"` + strings.Repeat("a", 65) + `"}}`, http.StatusBadRequest, state.ICQInfo{}},
