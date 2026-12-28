@@ -254,12 +254,7 @@ func validateConfigMigration() error {
 
 // Helper function to check if a slice contains a string
 func contains(slice []string, item string) bool {
-	for _, s := range slice {
-		if s == item {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(slice, item)
 }
 
 // Helper function to get environment variable or return default
@@ -374,7 +369,7 @@ func OSCAR(deps Container) *oscar.Server {
 		buddyService,
 		logger,
 		oServiceService,
-		oscar.Handler{
+		oscar.SNACHandler{
 			AdminService:      adminService,
 			BARTService:       bartService,
 			BuddyService:      buddyService,

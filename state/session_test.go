@@ -852,13 +852,11 @@ func TestSession_SendAndRecvMessage_ExpectSessSendOK(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		defer s.CloseInstance()
 		status := s.RelayMessageToInstance(msg)
 		assert.Equal(t, SessSendOK, status)
-	}()
+	})
 
 loop:
 	for {
@@ -885,7 +883,7 @@ func TestSession_SendMessage_SessQueueFull(t *testing.T) {
 	s := NewSession().AddInstance()
 	s.SetSignonComplete()
 	// Fill up the message channel (default buffer size is 1000)
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		assert.Equal(t, SessSendOK, s.RelayMessageToInstance(wire.SNACMessage{}))
 	}
 	assert.Equal(t, SessQueueFull, s.RelayMessageToInstance(wire.SNACMessage{}))
@@ -977,7 +975,7 @@ func TestSession_EvaluateRateLimit_ObserveRateChanges(t *testing.T) {
 		rateClass := rateClasses.Get(3)
 		instance.Session().SubscribeRateLimits([]wire.RateLimitClassID{rateClass.ID})
 
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			now = now.Add(5 * time.Second)
 			have := instance.Session().EvaluateRateLimit(now, rateClass.ID)
 			assert.Equal(t, wire.RateLimitStatusClear, have)
@@ -1017,7 +1015,7 @@ func TestSession_EvaluateRateLimit_ObserveRateChanges(t *testing.T) {
 			wire.RateLimitStatusLimited,
 			wire.RateLimitStatusDisconnect,
 		}
-		for i := 0; i < len(want); i++ {
+		for i := range want {
 			now = now.Add(1 * time.Second)
 			have := sess.EvaluateRateLimit(now, rateClass.ID)
 			assert.Equal(t, want[i], have)
@@ -1054,7 +1052,7 @@ func TestSession_EvaluateRateLimit_ObserveRateChanges(t *testing.T) {
 			wire.RateLimitStatusAlert,
 			wire.RateLimitStatusLimited,
 		}
-		for i := 0; i < len(want); i++ {
+		for i := range want {
 			now = now.Add(1 * time.Second)
 			have := instance.Session().EvaluateRateLimit(now, rateClass.ID)
 			assert.Equal(t, want[i], have)
@@ -1083,7 +1081,7 @@ func TestSession_EvaluateRateLimit_ObserveRateChanges(t *testing.T) {
 		// indicate the time rate limiting kicked in
 		timeLimited := now
 
-		for i := 0; i < timeToRecover; i++ {
+		for i := range timeToRecover {
 			now = now.Add(1 * time.Second)
 			classDelta, stateDelta := instance.Session().ObserveRateChanges(now)
 			assert.Empty(t, classDelta)
@@ -1141,7 +1139,7 @@ func TestSession_EvaluateRateLimit_ObserveRateChanges(t *testing.T) {
 		instance.SetUserInfoFlag(wire.OServiceUserFlagBot)
 		instance.Session().SetRateClasses(now, rateClasses)
 
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			now = now.Add(1 * time.Second)
 			have := instance.Session().EvaluateRateLimit(now, wire.RateLimitClassID(1))
 			assert.Equal(t, wire.RateLimitStatusClear, have)
@@ -1573,7 +1571,7 @@ func TestSessionGroup_InstanceCount(t *testing.T) {
 			name: "multiple instances should return correct count",
 			setupGroup: func() *Session {
 				sg := NewSession()
-				for i := 0; i < 3; i++ {
+				for range 3 {
 					sg.AddInstance()
 				}
 				return sg
@@ -2036,7 +2034,7 @@ func TestSession_ScaleWarningAndRateLimit(t *testing.T) {
 			}
 		}()
 
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			instance.Session().ScaleWarningAndRateLimit(100, 3)
 		}
 
@@ -2272,11 +2270,9 @@ func TestSession_RunOnce(t *testing.T) {
 			var wg sync.WaitGroup
 			errs := make([]error, 2)
 			for i := range errs {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					errs[i] = s.RunOnce(func() error { return assert.AnError })
-				}()
+				})
 			}
 			wg.Wait()
 
@@ -2858,7 +2854,7 @@ func TestSession_InstanceNumberAssignment(t *testing.T) {
 
 		// Fill up all 255 instance numbers
 		instances := make([]*SessionInstance, 255)
-		for i := 0; i < 255; i++ {
+		for i := range 255 {
 			instances[i] = s.AddInstance()
 		}
 

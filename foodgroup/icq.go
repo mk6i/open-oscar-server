@@ -105,7 +105,7 @@ func (s *ICQService) FindByICQName(ctx context.Context, instance *state.SessionI
 		return s.reportNoSearchResults(ctx, instance, seq, inFrame.RequestID)
 	}
 
-	for i := 0; i < len(res); i++ {
+	for i := range res {
 		last := i == len(res)-1
 		resp := s.createResult(res[i], instance.IdentScreenName())
 		if err := s.replySearchHit(ctx, instance, resp, inFrame.RequestID, last, seq); err != nil {
@@ -165,7 +165,7 @@ func (s *ICQService) FindByICQInterests(ctx context.Context, instance *state.Ses
 		return s.reportNoSearchResults(ctx, instance, seq, inFrame.RequestID)
 	}
 
-	for i := 0; i < len(res); i++ {
+	for i := range res {
 		last := i == len(res)-1
 		resp := s.createResult(res[i], instance.IdentScreenName())
 		if err := s.replySearchHit(ctx, instance, resp, inFrame.RequestID, last, seq); err != nil {

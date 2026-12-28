@@ -885,7 +885,7 @@ func staticGIF(t *testing.T, width, height int) []byte {
 func animatedGIF(t *testing.T, width, height int) []byte {
 	pal := color.Palette{color.RGBA{}, color.RGBA{R: 0xff, A: 0xff}, color.RGBA{B: 0xff, A: 0xff}}
 	first := image.NewPaletted(image.Rect(0, 0, width, height), pal)
-	for y := 0; y < height; y++ {
+	for y := range height {
 		for x := width / 2; x < width; x++ {
 			first.SetColorIndex(x, y, 1)
 		}
@@ -959,8 +959,8 @@ func TestScaleBuddyIcon_PNGFallbackDrawsTransparencyOnWhite(t *testing.T) {
 	// Noise everywhere but a transparent top-left corner, so the PNG doesn't
 	// fit.
 	img := noisyImage(300, 300)
-	for y := 0; y < 50; y++ {
-		for x := 0; x < 50; x++ {
+	for y := range 50 {
+		for x := range 50 {
 			img.SetRGBA(x, y, color.RGBA{})
 		}
 	}

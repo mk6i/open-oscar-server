@@ -82,11 +82,9 @@ func TestInMemorySessionManager_AddSession_WaitsForClosedSessionTeardown(t *test
 				// The account's last instance departs, running onSessCloseFn on
 				// its own goroutine as a closing connection does.
 				wg := &sync.WaitGroup{}
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					inst1.CloseInstance()
-				}()
+				})
 
 				// Let the teardown get under way and park mid-flight. The
 				// session is closed the moment its last instance departs, but
@@ -585,10 +583,8 @@ func TestInMemorySessionManager_SessionReplacement_NoMultiSess_NoMultiSess(t *te
 		sess1.SetSignonComplete()
 
 		wg := &sync.WaitGroup{}
-		wg.Add(1)
 
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			// add the session again. this call blocks until RemoveSession makes
 			// room for the new session
 			sess2, err := sm.AddSession(context.Background(), "user-screen-name-1", false)
@@ -597,7 +593,7 @@ func TestInMemorySessionManager_SessionReplacement_NoMultiSess_NoMultiSess(t *te
 				sess2.SetSignonComplete()
 				assert.Equal(t, sess1.DisplayScreenName(), sess2.DisplayScreenName())
 			}
-		}()
+		})
 
 		// wait for second call to AddSession() to block
 		synctest.Wait()
@@ -630,10 +626,8 @@ func TestInMemorySessionManager_SessionReplacement_MultiSess_NoMultiSess(t *test
 		assert.Equal(t, len(sessList), sessList[0].Session().InstanceCount())
 
 		wg := &sync.WaitGroup{}
-		wg.Add(1)
 
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			// add the session again. this call blocks until RemoveSession makes
 			// room for the new session
 			sess, err := sm.AddSession(context.Background(), "user-screen-name-1", false)
@@ -642,7 +636,7 @@ func TestInMemorySessionManager_SessionReplacement_MultiSess_NoMultiSess(t *test
 			sess.SetSignonComplete()
 			assert.Equal(t, "user-screen-name-1", sess.DisplayScreenName().String())
 			assert.Equal(t, 1, sess.Session().InstanceCount())
-		}()
+		})
 
 		// wait for the last call to AddSession() to block
 		synctest.Wait()
@@ -672,10 +666,8 @@ func TestInMemorySessionManager_SessionReplacement_NoMultiSess_MultiSess(t *test
 		sess1.SetSignonComplete()
 
 		wg := &sync.WaitGroup{}
-		wg.Add(1)
 
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			// add the session again. this call blocks until RemoveSession makes
 			// room for the new session
 			sess2, err := sm.AddSession(context.Background(), "user-screen-name-1", true)
@@ -683,7 +675,7 @@ func TestInMemorySessionManager_SessionReplacement_NoMultiSess_MultiSess(t *test
 			assert.NotNil(t, sess2)
 			assert.Equal(t, sess1.DisplayScreenName(), sess2.DisplayScreenName())
 			sess2.SetSignonComplete()
-		}()
+		})
 
 		// wait for second call to AddSession() to block
 		synctest.Wait()
@@ -706,7 +698,7 @@ func TestInMemorySessionManager_RemoveSession_DoubleLogin_NoMultiSess_Chaos(t *t
 	wg := &sync.WaitGroup{}
 	sm := NewInMemorySessionManager(slog.Default())
 
-	for i := 0; i < 1000; i++ { // shake out race conditions
+	for range 1000 { // shake out race conditions
 		wg.Add(1)
 
 		time.Sleep(time.Duration(rand.Intn(1000)) * time.Microsecond)
@@ -839,7 +831,7 @@ func TestInMemoryChatSessionManager_RemoveSession(t *testing.T) {
 }
 
 func TestInMemoryChatSessionManager_RemoveSession_DoubleLogin(t *testing.T) {
-	for i := 0; i < 50; i++ { // shake out race conditions
+	for range 50 { // shake out race conditions
 
 		synctest.Test(t, func(t *testing.T) {
 			sm := NewInMemoryChatSessionManager(slog.Default())
@@ -849,9 +841,8 @@ func TestInMemoryChatSessionManager_RemoveSession_DoubleLogin(t *testing.T) {
 			chatSess1.SetSignonComplete()
 
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
 
-			go func() {
+			wg.Go(func() {
 				// add the session again. this call blocks until RemoveSession makes
 				// room for the new session
 				chatSess2, err := sm.AddSession(context.Background(), "chat-room-1", "user-screen-name-1")
@@ -859,8 +850,7 @@ func TestInMemoryChatSessionManager_RemoveSession_DoubleLogin(t *testing.T) {
 				assert.NotNil(t, chatSess2)
 				chatSess2.SetSignonComplete()
 				assert.Equal(t, chatSess1.DisplayScreenName(), chatSess2.DisplayScreenName())
-				wg.Done()
-			}()
+			})
 
 			// wait for second call to AddSession() to block
 			synctest.Wait()
@@ -1071,7 +1061,7 @@ func TestInMemoryChatSessionManager_AddSession_RoomEmptiesDuringJoin(t *testing.
 func TestInMemoryChatSessionManager_AddSession_ConcurrentJoinsBySameUser(t *testing.T) {
 	const joiners = 8
 
-	for i := 0; i < 200; i++ { // shake out race conditions
+	for range 200 { // shake out race conditions
 		sm := NewInMemoryChatSessionManager(slog.Default())
 		cookie := "the-cookie"
 		removeOnClose := func(sess *Session) {
@@ -1083,10 +1073,8 @@ func TestInMemoryChatSessionManager_AddSession_ConcurrentJoinsBySameUser(t *test
 		errs := make(chan error, joiners)
 		panics := make(chan any, joiners)
 		wg := &sync.WaitGroup{}
-		for j := 0; j < joiners; j++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range joiners {
+			wg.Go(func() {
 				defer func() {
 					if r := recover(); r != nil {
 						panics <- r
@@ -1098,7 +1086,7 @@ func TestInMemoryChatSessionManager_AddSession_ConcurrentJoinsBySameUser(t *test
 					return
 				}
 				instance.SetSignonComplete()
-			}()
+			})
 		}
 		wg.Wait()
 		close(errs)

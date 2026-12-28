@@ -591,12 +591,12 @@ func TestAimHandler_StartSession_RemoteAddr(t *testing.T) {
 		{
 			name:       "IPv4 client from an x_forwarded_for listener",
 			remoteAddr: "203.0.113.7:0",
-			want:       ptrTo(netip.MustParseAddrPort("203.0.113.7:0")),
+			want:       new(netip.MustParseAddrPort("203.0.113.7:0")),
 		},
 		{
 			name:       "IPv6 client",
 			remoteAddr: "[2001:db8::7]:1234",
-			want:       ptrTo(netip.MustParseAddrPort("[2001:db8::7]:1234")),
+			want:       new(netip.MustParseAddrPort("[2001:db8::7]:1234")),
 		},
 		{
 			name:       "unparsable address leaves the session without one",
@@ -631,5 +631,3 @@ func TestAimHandler_StartSession_RemoteAddr(t *testing.T) {
 		})
 	}
 }
-
-func ptrTo[T any](v T) *T { return &v }

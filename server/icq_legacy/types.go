@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -169,36 +170,21 @@ func (s *LegacySession) SetInvisibleList(invisible []uint32) {
 func (s *LegacySession) IsOnVisibleList(uin uint32) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for _, v := range s.VisibleList {
-		if v == uin {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.VisibleList, uin)
 }
 
 // IsOnInvisibleList checks if a UIN is on the invisible list
 func (s *LegacySession) IsOnInvisibleList(uin uint32) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for _, v := range s.InvisibleList {
-		if v == uin {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.InvisibleList, uin)
 }
 
 // IsContact checks if a UIN is in the contact list
 func (s *LegacySession) IsContact(uin uint32) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for _, c := range s.ContactList {
-		if c == uin {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.ContactList, uin)
 }
 
 // MarkContactOnline marks a contact as known-online. Returns true if the

@@ -3508,13 +3508,11 @@ func TestICBMService_EvilRequest(t *testing.T) {
 
 			var wg sync.WaitGroup
 			if tc.waitForWarnMsg {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					for _, sess := range tc.mockParams.retrieveSessionParams {
 						<-sess.result.WarningCh()
 					}
-				}()
+				})
 			}
 			outputSNAC, err := svc.EvilRequest(context.Background(), tc.instance, tc.inputSNAC.Frame,
 				tc.inputSNAC.Body.(wire.SNAC_0x04_0x08_ICBMEvilRequest))
@@ -4278,7 +4276,7 @@ func TestRingBuffer(t *testing.T) {
 		rb := &ringBuffer{}
 
 		// Perform many operations to test circular behavior
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			rb.set(time.Now().Add(time.Duration(i) * time.Hour))
 		}
 
@@ -4560,8 +4558,7 @@ func TestICBMService_RestoreWarningLevel(t *testing.T) {
 				userManager:    userManager,
 			}
 
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			ctx := t.Context()
 
 			statesBefore := instance.RateLimitStates()
 

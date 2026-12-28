@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/mock"
 )
 
-func TestHandler_AdminConfirmRequest(t *testing.T) {
+func TestSNACHandler_AdminConfirmRequest(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x07_0x06_AdminConfirmRequest
@@ -66,7 +66,7 @@ func TestHandler_AdminConfirmRequest(t *testing.T) {
 				ConfirmRequest(mock.Anything, mock.Anything, input.Frame).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				AdminService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -93,7 +93,7 @@ func TestHandler_AdminConfirmRequest(t *testing.T) {
 	}
 }
 
-func TestHandler_AdminInfoQuery_RegistrationStatus(t *testing.T) {
+func TestSNACHandler_AdminInfoQuery_RegistrationStatus(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x07_0x02_AdminInfoQuery
@@ -166,7 +166,7 @@ func TestHandler_AdminInfoQuery_RegistrationStatus(t *testing.T) {
 				InfoQuery(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				AdminService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -193,7 +193,7 @@ func TestHandler_AdminInfoQuery_RegistrationStatus(t *testing.T) {
 	}
 }
 
-func TestHandler_AdminInfoChangeRequest_ScreenNameFormatted(t *testing.T) {
+func TestSNACHandler_AdminInfoChangeRequest_ScreenNameFormatted(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x07_0x04_AdminInfoChangeRequest
@@ -266,7 +266,7 @@ func TestHandler_AdminInfoChangeRequest_ScreenNameFormatted(t *testing.T) {
 				InfoChangeRequest(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				AdminService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -293,7 +293,7 @@ func TestHandler_AdminInfoChangeRequest_ScreenNameFormatted(t *testing.T) {
 	}
 }
 
-func TestHandler_AlertNotifyCapabilities(t *testing.T) {
+func TestSNACHandler_AlertNotifyCapabilities(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNACFrame
@@ -319,7 +319,7 @@ func TestHandler_AlertNotifyCapabilities(t *testing.T) {
 				Body: tt.inputBody,
 			}
 
-			h := Handler{
+			h := SNACHandler{
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
 				},
@@ -338,7 +338,7 @@ func TestHandler_AlertNotifyCapabilities(t *testing.T) {
 	}
 }
 
-func TestHandler_AlertNotifyDisplayCapabilities(t *testing.T) {
+func TestSNACHandler_AlertNotifyDisplayCapabilities(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNACFrame
@@ -364,7 +364,7 @@ func TestHandler_AlertNotifyDisplayCapabilities(t *testing.T) {
 				Body: tt.inputBody,
 			}
 
-			h := Handler{
+			h := SNACHandler{
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
 				},
@@ -383,7 +383,7 @@ func TestHandler_AlertNotifyDisplayCapabilities(t *testing.T) {
 	}
 }
 
-func TestHandler_BARTDownloadQuery(t *testing.T) {
+func TestSNACHandler_BARTDownloadQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x10_0x04_BARTDownloadQuery
@@ -433,7 +433,7 @@ func TestHandler_BARTDownloadQuery(t *testing.T) {
 				RetrieveItem(mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				BARTService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -460,7 +460,7 @@ func TestHandler_BARTDownloadQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_BARTDownload2Query(t *testing.T) {
+func TestSNACHandler_BARTDownload2Query(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x10_0x06_BARTDownload2Query
@@ -512,7 +512,7 @@ func TestHandler_BARTDownload2Query(t *testing.T) {
 				RetrieveItemV2(mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				BARTService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -541,7 +541,7 @@ func TestHandler_BARTDownload2Query(t *testing.T) {
 	}
 }
 
-func TestHandler_BARTUploadQuery(t *testing.T) {
+func TestSNACHandler_BARTUploadQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x10_0x02_BARTUploadQuery
@@ -597,7 +597,7 @@ func TestHandler_BARTUploadQuery(t *testing.T) {
 				UpsertItem(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				BARTService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -624,7 +624,7 @@ func TestHandler_BARTUploadQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_BuddyRightsQuery(t *testing.T) {
+func TestSNACHandler_BuddyRightsQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x03_0x02_BuddyRightsQuery
@@ -683,7 +683,7 @@ func TestHandler_BuddyRightsQuery(t *testing.T) {
 				RightsQuery(mock.Anything, input.Frame).
 				Return(output)
 
-			h := Handler{
+			h := SNACHandler{
 				BuddyService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -708,7 +708,7 @@ func TestHandler_BuddyRightsQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_BuddyAddBuddies(t *testing.T) {
+func TestSNACHandler_BuddyAddBuddies(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x03_0x04_BuddyAddBuddies
@@ -758,7 +758,7 @@ func TestHandler_BuddyAddBuddies(t *testing.T) {
 				AddBuddies(mock.Anything, mock.Anything, mock.Anything, input.Body).
 				Return(nil, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				BuddyService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -780,7 +780,7 @@ func TestHandler_BuddyAddBuddies(t *testing.T) {
 	}
 }
 
-func TestHandler_BuddyDelBuddies(t *testing.T) {
+func TestSNACHandler_BuddyDelBuddies(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x03_0x05_BuddyDelBuddies
@@ -830,7 +830,7 @@ func TestHandler_BuddyDelBuddies(t *testing.T) {
 				DelBuddies(mock.Anything, mock.Anything, input.Body).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				BuddyService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -852,7 +852,7 @@ func TestHandler_BuddyDelBuddies(t *testing.T) {
 	}
 }
 
-func TestHandler_BuddyAddTempBuddies(t *testing.T) {
+func TestSNACHandler_BuddyAddTempBuddies(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x03_0x0F_BuddyAddTempBuddies
@@ -902,7 +902,7 @@ func TestHandler_BuddyAddTempBuddies(t *testing.T) {
 				AddTempBuddies(mock.Anything, mock.Anything, mock.Anything, input.Body).
 				Return(nil, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				BuddyService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -924,7 +924,7 @@ func TestHandler_BuddyAddTempBuddies(t *testing.T) {
 	}
 }
 
-func TestHandler_BuddyDelTempBuddies(t *testing.T) {
+func TestSNACHandler_BuddyDelTempBuddies(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x03_0x10_BuddyDelTempBuddies
@@ -974,7 +974,7 @@ func TestHandler_BuddyDelTempBuddies(t *testing.T) {
 				DelTempBuddies(mock.Anything, mock.Anything, input.Body).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				BuddyService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -996,7 +996,7 @@ func TestHandler_BuddyDelTempBuddies(t *testing.T) {
 	}
 }
 
-func TestHandler_ChatNavCreateRoom(t *testing.T) {
+func TestSNACHandler_ChatNavCreateRoom(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x0E_0x02_ChatRoomInfoUpdate
@@ -1052,7 +1052,7 @@ func TestHandler_ChatNavCreateRoom(t *testing.T) {
 				CreateRoom(mock.Anything, instance, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				ChatNavService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -1079,7 +1079,7 @@ func TestHandler_ChatNavCreateRoom(t *testing.T) {
 	}
 }
 
-func TestHandler_ChatNavCreateRoom_ReadErr(t *testing.T) {
+func TestSNACHandler_ChatNavCreateRoom_ReadErr(t *testing.T) {
 	input := wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.ChatNav,
@@ -1104,7 +1104,7 @@ func TestHandler_ChatNavCreateRoom_ReadErr(t *testing.T) {
 		CreateRoom(mock.Anything, instance, input.Frame, input.Body).
 		Return(output, nil)
 
-	h := Handler{
+	h := SNACHandler{
 		ChatNavService: svc,
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
@@ -1122,7 +1122,7 @@ func TestHandler_ChatNavCreateRoom_ReadErr(t *testing.T) {
 	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, instance, input.Frame, buf, ss, config.Endpoint{}))
 }
 
-func TestHandler_ChatNavRequestChatRights(t *testing.T) {
+func TestSNACHandler_ChatNavRequestChatRights(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     struct{}
@@ -1163,7 +1163,7 @@ func TestHandler_ChatNavRequestChatRights(t *testing.T) {
 				RequestChatRights(mock.Anything, input.Frame).
 				Return(output)
 
-			h := Handler{
+			h := SNACHandler{
 				ChatNavService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -1188,7 +1188,7 @@ func TestHandler_ChatNavRequestChatRights(t *testing.T) {
 	}
 }
 
-func TestHandler_ChatNavRequestRoomInfo(t *testing.T) {
+func TestSNACHandler_ChatNavRequestRoomInfo(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x0D_0x04_ChatNavRequestRoomInfo
@@ -1242,7 +1242,7 @@ func TestHandler_ChatNavRequestRoomInfo(t *testing.T) {
 				RequestRoomInfo(mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				ChatNavService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -1269,7 +1269,7 @@ func TestHandler_ChatNavRequestRoomInfo(t *testing.T) {
 	}
 }
 
-func TestHandler_ChatNavRequestExchangeInfo(t *testing.T) {
+func TestSNACHandler_ChatNavRequestExchangeInfo(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x0D_0x03_ChatNavRequestExchangeInfo
@@ -1323,7 +1323,7 @@ func TestHandler_ChatNavRequestExchangeInfo(t *testing.T) {
 				ExchangeInfo(mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				ChatNavService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -1350,7 +1350,7 @@ func TestHandler_ChatNavRequestExchangeInfo(t *testing.T) {
 	}
 }
 
-func TestHandler_ChatChannelMsgToHost(t *testing.T) {
+func TestSNACHandler_ChatChannelMsgToHost(t *testing.T) {
 	tests := []struct {
 		name            string
 		inputBody       wire.SNAC_0x0E_0x05_ChatChannelMsgToHost
@@ -1441,7 +1441,7 @@ func TestHandler_ChatChannelMsgToHost(t *testing.T) {
 				ChannelMsgToHost(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(tt.serviceResponse, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				ChatService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -1468,7 +1468,7 @@ func TestHandler_ChatChannelMsgToHost(t *testing.T) {
 	}
 }
 
-func TestHandler_FeedbagDeleteItem(t *testing.T) {
+func TestSNACHandler_FeedbagDeleteItem(t *testing.T) {
 	tests := []struct {
 		name           string
 		inputBody      wire.SNAC_0x13_0x0A_FeedbagDeleteItem
@@ -1566,7 +1566,7 @@ func TestHandler_FeedbagDeleteItem(t *testing.T) {
 				DeleteItem(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(tt.expectedOutput, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				FeedbagService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -1593,7 +1593,7 @@ func TestHandler_FeedbagDeleteItem(t *testing.T) {
 	}
 }
 
-func TestHandler_FeedbagEndCluster(t *testing.T) {
+func TestSNACHandler_FeedbagEndCluster(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     struct{}
@@ -1620,7 +1620,7 @@ func TestHandler_FeedbagEndCluster(t *testing.T) {
 				EndCluster(mock.Anything, mock.Anything, input.Frame).
 				Return(nil)
 
-			h := Handler{
+			h := SNACHandler{
 				FeedbagService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -1641,7 +1641,7 @@ func TestHandler_FeedbagEndCluster(t *testing.T) {
 	}
 }
 
-func TestHandler_FeedbagInsertItem(t *testing.T) {
+func TestSNACHandler_FeedbagInsertItem(t *testing.T) {
 	tests := []struct {
 		name           string
 		inputBody      wire.SNAC_0x13_0x08_FeedbagInsertItem
@@ -1739,7 +1739,7 @@ func TestHandler_FeedbagInsertItem(t *testing.T) {
 				UpsertItem(mock.Anything, mock.Anything, input.Frame, tt.inputBody.Items).
 				Return(tt.expectedOutput, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				FeedbagService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -1766,7 +1766,7 @@ func TestHandler_FeedbagInsertItem(t *testing.T) {
 	}
 }
 
-func TestHandler_FeedbagQuery(t *testing.T) {
+func TestSNACHandler_FeedbagQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x13_0x02_FeedbagRightsQuery
@@ -1843,7 +1843,7 @@ func TestHandler_FeedbagQuery(t *testing.T) {
 				Query(mock.Anything, mock.Anything, input.Frame).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				FeedbagService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -1870,7 +1870,7 @@ func TestHandler_FeedbagQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_FeedbagQueryIfModified(t *testing.T) {
+func TestSNACHandler_FeedbagQueryIfModified(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x13_0x05_FeedbagQueryIfModified
@@ -1926,7 +1926,7 @@ func TestHandler_FeedbagQueryIfModified(t *testing.T) {
 				QueryIfModified(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				FeedbagService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -1953,7 +1953,7 @@ func TestHandler_FeedbagQueryIfModified(t *testing.T) {
 	}
 }
 
-func TestHandler_FeedbagRightsQuery(t *testing.T) {
+func TestSNACHandler_FeedbagRightsQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x13_0x02_FeedbagRightsQuery
@@ -2021,7 +2021,7 @@ func TestHandler_FeedbagRightsQuery(t *testing.T) {
 				RightsQuery(mock.Anything, input.Frame).
 				Return(output)
 
-			h := Handler{
+			h := SNACHandler{
 				FeedbagService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -2046,7 +2046,7 @@ func TestHandler_FeedbagRightsQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_FeedbagStartCluster(t *testing.T) {
+func TestSNACHandler_FeedbagStartCluster(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x13_0x11_FeedbagStartCluster
@@ -2081,7 +2081,7 @@ func TestHandler_FeedbagStartCluster(t *testing.T) {
 			svc.EXPECT().
 				StartCluster(mock.Anything, mock.Anything, input.Frame, input.Body)
 
-			h := Handler{
+			h := SNACHandler{
 				FeedbagService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -2103,7 +2103,7 @@ func TestHandler_FeedbagStartCluster(t *testing.T) {
 	}
 }
 
-func TestHandler_FeedbagUpdateItem(t *testing.T) {
+func TestSNACHandler_FeedbagUpdateItem(t *testing.T) {
 	tests := []struct {
 		name           string
 		inputBody      wire.SNAC_0x13_0x09_FeedbagUpdateItem
@@ -2201,7 +2201,7 @@ func TestHandler_FeedbagUpdateItem(t *testing.T) {
 				UpsertItem(mock.Anything, mock.Anything, input.Frame, tt.inputBody.Items).
 				Return(tt.expectedOutput, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				FeedbagService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -2228,7 +2228,7 @@ func TestHandler_FeedbagUpdateItem(t *testing.T) {
 	}
 }
 
-func TestHandler_FeedbagUse(t *testing.T) {
+func TestSNACHandler_FeedbagUse(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     struct{}
@@ -2262,7 +2262,7 @@ func TestHandler_FeedbagUse(t *testing.T) {
 				Use(mock.Anything, mock.Anything).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				FeedbagService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -2283,7 +2283,7 @@ func TestHandler_FeedbagUse(t *testing.T) {
 	}
 }
 
-func TestHandler_FeedbagRespondAuthorizeToHost(t *testing.T) {
+func TestSNACHandler_FeedbagRespondAuthorizeToHost(t *testing.T) {
 	input := wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Feedbag,
@@ -2299,7 +2299,7 @@ func TestHandler_FeedbagRespondAuthorizeToHost(t *testing.T) {
 		RespondAuthorizeToHost(mock.Anything, mock.Anything, input.Frame, input.Body).
 		Return(nil)
 
-	h := Handler{
+	h := SNACHandler{
 		FeedbagService: svc,
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
@@ -2315,7 +2315,7 @@ func TestHandler_FeedbagRespondAuthorizeToHost(t *testing.T) {
 	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, instance, input.Frame, buf, responseWriter, config.Endpoint{}))
 }
 
-func TestHandler_FeedbagPreAuthorizeBuddy(t *testing.T) {
+func TestSNACHandler_FeedbagPreAuthorizeBuddy(t *testing.T) {
 	input := wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Feedbag,
@@ -2332,7 +2332,7 @@ func TestHandler_FeedbagPreAuthorizeBuddy(t *testing.T) {
 		PreAuthorizeBuddy(mock.Anything, mock.Anything, input.Frame, input.Body).
 		Return(nil, nil)
 
-	h := Handler{
+	h := SNACHandler{
 		FeedbagService: svc,
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
@@ -2346,7 +2346,7 @@ func TestHandler_FeedbagPreAuthorizeBuddy(t *testing.T) {
 	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, nil, input.Frame, buf, responseWriter, config.Endpoint{}))
 }
 
-func TestHandler_FeedbagRemoveMe(t *testing.T) {
+func TestSNACHandler_FeedbagRemoveMe(t *testing.T) {
 	input := wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Feedbag,
@@ -2362,7 +2362,7 @@ func TestHandler_FeedbagRemoveMe(t *testing.T) {
 		RemoveMe(mock.Anything, mock.Anything, input.Frame, input.Body).
 		Return(nil)
 
-	h := Handler{
+	h := SNACHandler{
 		FeedbagService: svc,
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
@@ -2376,7 +2376,7 @@ func TestHandler_FeedbagRemoveMe(t *testing.T) {
 	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, nil, input.Frame, buf, responseWriter, config.Endpoint{}))
 }
 
-func TestHandler_ICBMAddParameters(t *testing.T) {
+func TestSNACHandler_ICBMAddParameters(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x04_0x02_ICBMAddParameters
@@ -2401,7 +2401,7 @@ func TestHandler_ICBMAddParameters(t *testing.T) {
 			}
 
 			svc := newMockICBMService(t)
-			h := Handler{
+			h := SNACHandler{
 				ICBMService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -2422,7 +2422,7 @@ func TestHandler_ICBMAddParameters(t *testing.T) {
 	}
 }
 
-func TestHandler_ICBMChannelMsgToHost(t *testing.T) {
+func TestSNACHandler_ICBMChannelMsgToHost(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x04_0x06_ICBMChannelMsgToHost
@@ -2478,7 +2478,7 @@ func TestHandler_ICBMChannelMsgToHost(t *testing.T) {
 				ChannelMsgToHost(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(&output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				ICBMService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -2505,7 +2505,7 @@ func TestHandler_ICBMChannelMsgToHost(t *testing.T) {
 	}
 }
 
-func TestHandler_ICBMClientErr(t *testing.T) {
+func TestSNACHandler_ICBMClientErr(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x04_0x0B_ICBMClientErr
@@ -2543,7 +2543,7 @@ func TestHandler_ICBMClientErr(t *testing.T) {
 				ClientErr(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				ICBMService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -2565,7 +2565,7 @@ func TestHandler_ICBMClientErr(t *testing.T) {
 	}
 }
 
-func TestHandler_ICBMClientEvent(t *testing.T) {
+func TestSNACHandler_ICBMClientEvent(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x04_0x14_ICBMClientEvent
@@ -2603,7 +2603,7 @@ func TestHandler_ICBMClientEvent(t *testing.T) {
 				ClientEvent(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				ICBMService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -2625,7 +2625,7 @@ func TestHandler_ICBMClientEvent(t *testing.T) {
 	}
 }
 
-func TestHandler_ICBMEvilRequest(t *testing.T) {
+func TestSNACHandler_ICBMEvilRequest(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x04_0x08_ICBMEvilRequest
@@ -2681,7 +2681,7 @@ func TestHandler_ICBMEvilRequest(t *testing.T) {
 				EvilRequest(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				ICBMService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -2708,7 +2708,7 @@ func TestHandler_ICBMEvilRequest(t *testing.T) {
 	}
 }
 
-func TestHandler_ICBMOfflineRetrieve(t *testing.T) {
+func TestSNACHandler_ICBMOfflineRetrieve(t *testing.T) {
 	tests := []struct {
 		name          string
 		serviceError  error
@@ -2752,7 +2752,7 @@ func TestHandler_ICBMOfflineRetrieve(t *testing.T) {
 				OfflineRetrieve(mock.Anything, mock.Anything, input.Frame).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				ICBMService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -2778,7 +2778,7 @@ func TestHandler_ICBMOfflineRetrieve(t *testing.T) {
 	}
 }
 
-func TestHandler_ICBMParameterQuery(t *testing.T) {
+func TestSNACHandler_ICBMParameterQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     struct{}
@@ -2821,7 +2821,7 @@ func TestHandler_ICBMParameterQuery(t *testing.T) {
 				ParameterQuery(mock.Anything, input.Frame).
 				Return(output)
 
-			h := Handler{
+			h := SNACHandler{
 				ICBMService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -2846,7 +2846,7 @@ func TestHandler_ICBMParameterQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_ICQDBQuery(t *testing.T) {
+func TestSNACHandler_ICQDBQuery(t *testing.T) {
 	frame := wire.SNACFrame{
 		FoodGroup: wire.ICQ,
 		SubGroup:  wire.ICQDBQuery,
@@ -3880,7 +3880,7 @@ func TestHandler_ICQDBQuery(t *testing.T) {
 					Return(tt.allMockParams.deleteMsgReq.wantErr)
 			}
 
-			h := Handler{
+			h := SNACHandler{
 				ICQService: icqService,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -3897,7 +3897,7 @@ func TestHandler_ICQDBQuery(t *testing.T) {
 }
 
 // Test workaround for QIP 2005 bug where TLV length is incorrect.
-func TestHandler_ICQDBQuery_QIP2005UINSearchBug(t *testing.T) {
+func TestSNACHandler_ICQDBQuery_QIP2005UINSearchBug(t *testing.T) {
 	icqService := newMockICQService(t)
 
 	type ICQMetaRequest struct {
@@ -3919,7 +3919,7 @@ func TestHandler_ICQDBQuery_QIP2005UINSearchBug(t *testing.T) {
 		FindByUIN2(mock.Anything, instance, wire.SNACFrame{}, expect, uint16(1)).
 		Return(nil)
 
-	h := Handler{
+	h := SNACHandler{
 		ICQService: icqService,
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
@@ -3959,7 +3959,7 @@ func TestHandler_ICQDBQuery_QIP2005UINSearchBug(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestHandler_InviteRequest(t *testing.T) {
+func TestSNACHandler_InviteRequest(t *testing.T) {
 	input := wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Invite,
@@ -3978,7 +3978,7 @@ func TestHandler_InviteRequest(t *testing.T) {
 		},
 	}
 
-	h := Handler{
+	h := SNACHandler{
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
 		},
@@ -3991,7 +3991,7 @@ func TestHandler_InviteRequest(t *testing.T) {
 	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, nil, input.Frame, &bytes.Buffer{}, responseWriter, config.Endpoint{}))
 }
 
-func TestHandler_ODirInfoQuery(t *testing.T) {
+func TestSNACHandler_ODirInfoQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x0F_0x02_InfoQuery
@@ -4059,7 +4059,7 @@ func TestHandler_ODirInfoQuery(t *testing.T) {
 				InfoQuery(mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				ODirService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4086,7 +4086,7 @@ func TestHandler_ODirInfoQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_ODirKeywordListQuery(t *testing.T) {
+func TestSNACHandler_ODirKeywordListQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x0F_0x02_InfoQuery
@@ -4154,7 +4154,7 @@ func TestHandler_ODirKeywordListQuery(t *testing.T) {
 				KeywordListQuery(mock.Anything, input.Frame).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				ODirService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4181,7 +4181,7 @@ func TestHandler_ODirKeywordListQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_OServiceServiceClientOnline(t *testing.T) {
+func TestSNACHandler_OServiceServiceClientOnline(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x01_0x02_OServiceClientOnline
@@ -4237,7 +4237,7 @@ func TestHandler_OServiceServiceClientOnline(t *testing.T) {
 				ClientOnline(mock.Anything, wire.BOS, input.Body, mock.Anything).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				OServiceService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4257,7 +4257,7 @@ func TestHandler_OServiceServiceClientOnline(t *testing.T) {
 	}
 }
 
-func TestHandler_OServiceServiceServiceRequest(t *testing.T) {
+func TestSNACHandler_OServiceServiceServiceRequest(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x01_0x04_OServiceServiceRequest
@@ -4317,7 +4317,7 @@ func TestHandler_OServiceServiceServiceRequest(t *testing.T) {
 				ServiceRequest(mock.Anything, wire.BOS, mock.Anything, input.Frame, input.Body, config.ListenerGroup{BOSAdvertisedHostPlain: "127.0.0.1:1234"}).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				OServiceService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4344,7 +4344,7 @@ func TestHandler_OServiceServiceServiceRequest(t *testing.T) {
 	}
 }
 
-func TestHandler_OServiceServiceIdleNotification(t *testing.T) {
+func TestSNACHandler_OServiceServiceIdleNotification(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x01_0x11_OServiceIdleNotification
@@ -4382,7 +4382,7 @@ func TestHandler_OServiceServiceIdleNotification(t *testing.T) {
 				IdleNotification(mock.Anything, mock.Anything, input.Body).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				OServiceService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4404,7 +4404,7 @@ func TestHandler_OServiceServiceIdleNotification(t *testing.T) {
 	}
 }
 
-func TestHandler_OServiceServiceClientVersions(t *testing.T) {
+func TestSNACHandler_OServiceServiceClientVersions(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x01_0x17_OServiceClientVersions
@@ -4475,7 +4475,7 @@ func TestHandler_OServiceServiceClientVersions(t *testing.T) {
 				ClientVersions(mock.Anything, instance, input.Frame, input.Body).
 				Return(output)
 
-			h := Handler{
+			h := SNACHandler{
 				OServiceService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4508,7 +4508,7 @@ func TestHandler_OServiceServiceClientVersions(t *testing.T) {
 	}
 }
 
-func TestHandler_OServiceServiceRateParamsQuery(t *testing.T) {
+func TestSNACHandler_OServiceServiceRateParamsQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     struct{}
@@ -4561,7 +4561,7 @@ func TestHandler_OServiceServiceRateParamsQuery(t *testing.T) {
 				RateParamsQuery(mock.Anything, mock.Anything, input.Frame).
 				Return(output)
 
-			h := Handler{
+			h := SNACHandler{
 				OServiceService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4586,7 +4586,7 @@ func TestHandler_OServiceServiceRateParamsQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_OServiceServiceRateParamsSubAdd(t *testing.T) {
+func TestSNACHandler_OServiceServiceRateParamsSubAdd(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x01_0x08_OServiceRateParamsSubAdd
@@ -4616,7 +4616,7 @@ func TestHandler_OServiceServiceRateParamsSubAdd(t *testing.T) {
 			svc.EXPECT().
 				RateParamsSubAdd(mock.Anything, instance, input.Body)
 
-			h := Handler{
+			h := SNACHandler{
 				OServiceService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4636,7 +4636,7 @@ func TestHandler_OServiceServiceRateParamsSubAdd(t *testing.T) {
 	}
 }
 
-func TestHandler_OServiceServiceSetUserInfoFields(t *testing.T) {
+func TestSNACHandler_OServiceServiceSetUserInfoFields(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x01_0x1E_OServiceSetUserInfoFields
@@ -4682,7 +4682,7 @@ func TestHandler_OServiceServiceSetUserInfoFields(t *testing.T) {
 				SetUserInfoFields(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				OServiceService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4702,7 +4702,7 @@ func TestHandler_OServiceServiceSetUserInfoFields(t *testing.T) {
 	}
 }
 
-func TestHandler_OServiceServiceUserInfoQuery(t *testing.T) {
+func TestSNACHandler_OServiceServiceUserInfoQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     struct{}
@@ -4748,7 +4748,7 @@ func TestHandler_OServiceServiceUserInfoQuery(t *testing.T) {
 				UserInfoQuery(mock.Anything, mock.Anything, input.Frame).
 				Return(output)
 
-			h := Handler{
+			h := SNACHandler{
 				OServiceService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4773,7 +4773,7 @@ func TestHandler_OServiceServiceUserInfoQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_OServiceServiceNoop(t *testing.T) {
+func TestSNACHandler_OServiceServiceNoop(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     struct{}
@@ -4795,7 +4795,7 @@ func TestHandler_OServiceServiceNoop(t *testing.T) {
 				Body: tt.inputBody,
 			}
 
-			h := Handler{
+			h := SNACHandler{
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
 				},
@@ -4815,7 +4815,7 @@ func TestHandler_OServiceServiceNoop(t *testing.T) {
 	}
 }
 
-func TestHandler_OServiceServiceSetPrivacyFlags(t *testing.T) {
+func TestSNACHandler_OServiceServiceSetPrivacyFlags(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x01_0x14_OServiceSetPrivacyFlags
@@ -4843,7 +4843,7 @@ func TestHandler_OServiceServiceSetPrivacyFlags(t *testing.T) {
 			svc.EXPECT().
 				SetPrivacyFlags(mock.Anything, input.Body)
 
-			h := Handler{
+			h := SNACHandler{
 				OServiceService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4865,7 +4865,7 @@ func TestHandler_OServiceServiceSetPrivacyFlags(t *testing.T) {
 	}
 }
 
-func TestHandler_PermitDenyRightsQuery(t *testing.T) {
+func TestSNACHandler_PermitDenyRightsQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     struct{}
@@ -4912,7 +4912,7 @@ func TestHandler_PermitDenyRightsQuery(t *testing.T) {
 				RightsQuery(mock.Anything, input.Frame).
 				Return(output)
 
-			h := Handler{
+			h := SNACHandler{
 				PermitDenyService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -4937,7 +4937,7 @@ func TestHandler_PermitDenyRightsQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_PermitDenyAddDenyListEntries(t *testing.T) {
+func TestSNACHandler_PermitDenyAddDenyListEntries(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x09_0x07_PermitDenyAddDenyListEntries
@@ -4994,7 +4994,7 @@ func TestHandler_PermitDenyAddDenyListEntries(t *testing.T) {
 				AddDenyListEntries(mock.Anything, instance, input.Body).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				PermitDenyService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -5014,7 +5014,7 @@ func TestHandler_PermitDenyAddDenyListEntries(t *testing.T) {
 	}
 }
 
-func TestHandler_PermitDenyDelDenyListEntries(t *testing.T) {
+func TestSNACHandler_PermitDenyDelDenyListEntries(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x09_0x08_PermitDenyDelDenyListEntries
@@ -5071,7 +5071,7 @@ func TestHandler_PermitDenyDelDenyListEntries(t *testing.T) {
 				DelDenyListEntries(mock.Anything, instance, input.Body).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				PermitDenyService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -5091,7 +5091,7 @@ func TestHandler_PermitDenyDelDenyListEntries(t *testing.T) {
 	}
 }
 
-func TestHandler_PermitDenyAddPermListEntries(t *testing.T) {
+func TestSNACHandler_PermitDenyAddPermListEntries(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x09_0x05_PermitDenyAddPermListEntries
@@ -5148,7 +5148,7 @@ func TestHandler_PermitDenyAddPermListEntries(t *testing.T) {
 				AddPermListEntries(mock.Anything, instance, input.Body).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				PermitDenyService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -5168,7 +5168,7 @@ func TestHandler_PermitDenyAddPermListEntries(t *testing.T) {
 	}
 }
 
-func TestHandler_PermitDenyDelPermListEntries(t *testing.T) {
+func TestSNACHandler_PermitDenyDelPermListEntries(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x09_0x06_PermitDenyDelPermListEntries
@@ -5225,7 +5225,7 @@ func TestHandler_PermitDenyDelPermListEntries(t *testing.T) {
 				DelPermListEntries(mock.Anything, instance, input.Body).
 				Return(tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				PermitDenyService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -5245,7 +5245,7 @@ func TestHandler_PermitDenyDelPermListEntries(t *testing.T) {
 	}
 }
 
-func TestHandler_PermitDenySetGroupPermitMask(t *testing.T) {
+func TestSNACHandler_PermitDenySetGroupPermitMask(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x09_0x06_PermitDenyDelPermListEntries
@@ -5278,7 +5278,7 @@ func TestHandler_PermitDenySetGroupPermitMask(t *testing.T) {
 
 			svc := newMockPermitDenyService(t)
 
-			h := Handler{
+			h := SNACHandler{
 				PermitDenyService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -5358,7 +5358,7 @@ func TestUserLookupHandler_FindByEmail(t *testing.T) {
 				FindByEmail(mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				UserLookupService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -5385,7 +5385,7 @@ func TestUserLookupHandler_FindByEmail(t *testing.T) {
 	}
 }
 
-func TestHandler_LocateGetDirInfo(t *testing.T) {
+func TestSNACHandler_LocateGetDirInfo(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x02_0x0B_LocateGetDirInfo
@@ -5441,7 +5441,7 @@ func TestHandler_LocateGetDirInfo(t *testing.T) {
 				DirInfo(mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				LocateService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -5468,7 +5468,7 @@ func TestHandler_LocateGetDirInfo(t *testing.T) {
 	}
 }
 
-func TestHandler_LocateRightsQuery(t *testing.T) {
+func TestSNACHandler_LocateRightsQuery(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     struct{}
@@ -5515,7 +5515,7 @@ func TestHandler_LocateRightsQuery(t *testing.T) {
 				RightsQuery(mock.Anything, input.Frame).
 				Return(output)
 
-			h := Handler{
+			h := SNACHandler{
 				LocateService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -5540,7 +5540,7 @@ func TestHandler_LocateRightsQuery(t *testing.T) {
 	}
 }
 
-func TestHandler_LocateSetDirInfo(t *testing.T) {
+func TestSNACHandler_LocateSetDirInfo(t *testing.T) {
 	tests := []struct {
 		name          string
 		inputBody     wire.SNAC_0x02_0x09_LocateSetDirInfo
@@ -5617,7 +5617,7 @@ func TestHandler_LocateSetDirInfo(t *testing.T) {
 				SetDirInfo(mock.Anything, mock.Anything, input.Frame, input.Body).
 				Return(output, tt.serviceError)
 
-			h := Handler{
+			h := SNACHandler{
 				LocateService: svc,
 				RouteLogger: middleware.RouteLogger{
 					Logger: slog.Default(),
@@ -5644,7 +5644,7 @@ func TestHandler_LocateSetDirInfo(t *testing.T) {
 	}
 }
 
-func TestHandler_LocateSetInfo(t *testing.T) {
+func TestSNACHandler_LocateSetInfo(t *testing.T) {
 	input := wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Locate,
@@ -5667,7 +5667,7 @@ func TestHandler_LocateSetInfo(t *testing.T) {
 		SetInfo(mock.Anything, mock.Anything, input.Body).
 		Return(nil)
 
-	h := Handler{
+	h := SNACHandler{
 		LocateService: svc,
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
@@ -5682,7 +5682,7 @@ func TestHandler_LocateSetInfo(t *testing.T) {
 	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, nil, input.Frame, buf, responseWriter, config.Endpoint{}))
 }
 
-func TestHandler_LocateSetKeywordInfo(t *testing.T) {
+func TestSNACHandler_LocateSetKeywordInfo(t *testing.T) {
 	input := wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Locate,
@@ -5714,7 +5714,7 @@ func TestHandler_LocateSetKeywordInfo(t *testing.T) {
 		SetKeywordInfo(mock.Anything, mock.Anything, input.Frame, input.Body).
 		Return(output, nil)
 
-	h := Handler{
+	h := SNACHandler{
 		LocateService: svc,
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
@@ -5732,7 +5732,7 @@ func TestHandler_LocateSetKeywordInfo(t *testing.T) {
 	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, nil, input.Frame, buf, responseWriter, config.Endpoint{}))
 }
 
-func TestHandler_LocateUserInfoQuery(t *testing.T) {
+func TestSNACHandler_LocateUserInfoQuery(t *testing.T) {
 	input := wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Locate,
@@ -5767,7 +5767,7 @@ func TestHandler_LocateUserInfoQuery(t *testing.T) {
 		UserInfoQuery(mock.Anything, mock.Anything, input.Frame, input.Body).
 		Return(output, nil)
 
-	h := Handler{
+	h := SNACHandler{
 		LocateService: svc,
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
@@ -5785,7 +5785,7 @@ func TestHandler_LocateUserInfoQuery(t *testing.T) {
 	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, nil, input.Frame, buf, responseWriter, config.Endpoint{}))
 }
 
-func TestHandler_LocateUserInfoQuery2(t *testing.T) {
+func TestSNACHandler_LocateUserInfoQuery2(t *testing.T) {
 	input := wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Locate,
@@ -5820,7 +5820,7 @@ func TestHandler_LocateUserInfoQuery2(t *testing.T) {
 		UserInfoQuery(mock.Anything, mock.Anything, input.Frame, wire.SNAC_0x02_0x05_LocateUserInfoQuery{Type: 1}).
 		Return(output, nil)
 
-	h := Handler{
+	h := SNACHandler{
 		LocateService: svc,
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
@@ -5838,7 +5838,7 @@ func TestHandler_LocateUserInfoQuery2(t *testing.T) {
 	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, nil, input.Frame, buf, responseWriter, config.Endpoint{}))
 }
 
-func TestHandler_StatsReportEvents(t *testing.T) {
+func TestSNACHandler_StatsReportEvents(t *testing.T) {
 	input := wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Stats,
@@ -5859,7 +5859,7 @@ func TestHandler_StatsReportEvents(t *testing.T) {
 		ReportEvents(mock.Anything, input.Frame, input.Body).
 		Return(output)
 
-	h := Handler{
+	h := SNACHandler{
 		StatsService: svc,
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
@@ -5877,7 +5877,7 @@ func TestHandler_StatsReportEvents(t *testing.T) {
 	assert.NoError(t, h.Handle(context.TODO(), wire.BOS, nil, input.Frame, buf, ss, config.Endpoint{}))
 }
 
-func TestHandler_RouteNotFound(t *testing.T) {
+func TestSNACHandler_RouteNotFound(t *testing.T) {
 	input := wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.Stats,
@@ -5886,7 +5886,7 @@ func TestHandler_RouteNotFound(t *testing.T) {
 		Body: wire.SNAC_0x0B_0x03_StatsReportEvents{},
 	}
 
-	h := Handler{
+	h := SNACHandler{
 		RouteLogger: middleware.RouteLogger{
 			Logger: slog.Default(),
 		},
