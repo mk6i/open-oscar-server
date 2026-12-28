@@ -240,11 +240,9 @@ func TestKerberosLoginHandler(t *testing.T) {
 			}
 
 			wg := sync.WaitGroup{}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				assert.NoError(t, srv.ListenAndServe())
-			}()
+			})
 
 			// Wait for server to be ready by checking if ports are listening
 			for i := 0; i < len(tt.listeners); i++ {
@@ -254,7 +252,7 @@ func TestKerberosLoginHandler(t *testing.T) {
 				maxRetries := 10
 				backoff := 5 * time.Millisecond
 
-				for attempt := 0; attempt < maxRetries; attempt++ {
+				for attempt := range maxRetries {
 					conn, err := net.Dial("tcp", "localhost"+tt.listeners[i].KerberosListenAddress)
 					if err == nil {
 						_ = conn.Close()

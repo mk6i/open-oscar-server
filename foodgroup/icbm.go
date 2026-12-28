@@ -919,9 +919,7 @@ func (s *ICBMService) UpdateWarnLevel(ctx context.Context, instance *state.Sessi
 	warnCh := make(chan struct{}, 1)
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		defer close(warnCh)
 		for {
 			select {
@@ -949,7 +947,7 @@ func (s *ICBMService) UpdateWarnLevel(ctx context.Context, instance *state.Sessi
 				}
 			}
 		}
-	}()
+	})
 
 	defer wg.Wait()
 

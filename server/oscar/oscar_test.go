@@ -867,9 +867,7 @@ func Test_oscarHandler_dispatchIncomingMessages_shutdownSignoff(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		srv := oscarHandler{
 			rateLimitUpdater: noopRateLimitUpdater{},
 			logger:           slog.Default(),
@@ -879,7 +877,7 @@ func Test_oscarHandler_dispatchIncomingMessages_shutdownSignoff(t *testing.T) {
 		flapc := wire.NewFlapClient(0, serverConn, serverConn)
 		err := srv.dispatchIncomingMessages(ctx, wire.BOS, instance, flapc, config.Endpoint{})
 		assert.NoError(t, err)
-	}()
+	})
 
 	cancel()
 	flapc := wire.NewFlapClient(0, clientConn, clientConn)
@@ -899,9 +897,7 @@ func Test_oscarHandler_dispatchIncomingMessages_disconnect_old_client(t *testing
 	instance.SetMultiConnFlag(wire.MultiConnFlagsOldClient)
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		srv := oscarHandler{
 			rateLimitUpdater: noopRateLimitUpdater{},
 			logger:           slog.Default(),
@@ -909,7 +905,7 @@ func Test_oscarHandler_dispatchIncomingMessages_disconnect_old_client(t *testing
 		flapc := wire.NewFlapClient(0, serverConn, serverConn)
 		err := srv.dispatchIncomingMessages(ctx, wire.BOS, instance, flapc, config.Endpoint{})
 		assert.NoError(t, err)
-	}()
+	})
 
 	instance.CloseInstance()
 
@@ -929,9 +925,7 @@ func Test_oscarHandler_dispatchIncomingMessages_disconnect_new_client(t *testing
 	instance.SetMultiConnFlag(wire.MultiConnFlagsRecentClient)
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		srv := oscarHandler{
 			rateLimitUpdater: noopRateLimitUpdater{},
 			logger:           slog.Default(),
@@ -939,7 +933,7 @@ func Test_oscarHandler_dispatchIncomingMessages_disconnect_new_client(t *testing
 		flapc := wire.NewFlapClient(0, serverConn, serverConn)
 		err := srv.dispatchIncomingMessages(ctx, wire.BOS, instance, flapc, config.Endpoint{})
 		assert.NoError(t, err)
-	}()
+	})
 
 	instance.CloseInstance()
 
@@ -1367,15 +1361,13 @@ func TestIPRateLimiter_entryLifetime(t *testing.T) {
 func TestIPRateLimiter_concurrentUse(t *testing.T) {
 	l := NewIPRateLimiter(rate.Every(time.Hour), 2)
 	wg := sync.WaitGroup{}
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 100; j++ {
+	for range 2 {
+		wg.Go(func() {
+			for range 100 {
 				l.Allow("203.0.113.7")
 				l.SetBUCP("203.0.113.7")
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

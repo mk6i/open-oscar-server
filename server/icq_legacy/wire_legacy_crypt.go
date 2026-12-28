@@ -188,10 +188,7 @@ func EncryptV5Packet(packet []byte, sessionID uint32) {
 	// Encrypt from offset 0x0A
 	// SLAB(LEN, POS) = LEN - POS >= 4 ? 4 : LEN - POS
 	for pos := 0x0A; pos < packetLen; {
-		slab := packetLen - pos
-		if slab > 4 {
-			slab = 4
-		}
+		slab := min(packetLen-pos, 4)
 		if slab <= 0 {
 			break
 		}
@@ -209,7 +206,7 @@ func EncryptV5Packet(packet []byte, sessionID uint32) {
 		tmpUint ^= key + uint32(v5Table[pos&0xFF])
 
 		// Write back
-		for rightI := 0; rightI < slab; rightI++ {
+		for rightI := range slab {
 			if pos < len(packet) {
 				packet[pos] = byte(tmpUint >> (rightI * 8))
 				pos++
@@ -249,7 +246,7 @@ func UnscramblePassword(scrambled []byte) string {
 	}
 
 	password := make([]byte, len(scrambled))
-	for i := 0; i < len(scrambled); i++ {
+	for i := range scrambled {
 		password[i] = scrambled[i] ^ v5Table[i%256]
 	}
 	return string(password)
@@ -343,15 +340,12 @@ func EncryptV4Packet(packet []byte, key uint32) {
 	// Encryption starts at offset 4 (after version and random)
 	encryptStart := 4
 	// Encrypt only first quarter of remaining data
-	encryptLen := (len(packet) - encryptStart) / 4
-	if encryptLen < 1 {
-		encryptLen = 1
-	}
+	encryptLen := max((len(packet)-encryptStart)/4, 1)
 
 	keyBytes := make([]byte, 4)
 	binary.LittleEndian.PutUint32(keyBytes, key)
 
-	for i := 0; i < encryptLen; i++ {
+	for i := range encryptLen {
 		idx := encryptStart + i
 		if idx >= len(packet) {
 			break

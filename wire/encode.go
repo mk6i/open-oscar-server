@@ -263,7 +263,7 @@ func parseOSCARTag(tag reflect.StructTag) (oscarTag, error) {
 		return oscTag, nil
 	}
 
-	for _, kv := range strings.Split(val, ",") {
+	for kv := range strings.SplitSeq(val, ",") {
 		kv = strings.TrimSpace(kv)
 		if kv == "" {
 			continue

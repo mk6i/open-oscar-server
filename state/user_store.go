@@ -1694,7 +1694,7 @@ func (f SQLiteUserStore) DeleteChatRooms(ctx context.Context, exchange uint16, n
 
 	// Build the query with placeholders for each name
 	placeholders := make([]string, len(names))
-	args := make([]interface{}, 0, len(names)+1)
+	args := make([]any, 0, len(names)+1)
 	args = append(args, exchange)
 
 	for i, name := range names {
@@ -2639,7 +2639,7 @@ func (f SQLiteUserStore) CreateKeyword(ctx context.Context, name string, categor
 	defer tx.Rollback()
 
 	q := `INSERT INTO aimKeyword (name, parent) VALUES (?, ?)`
-	var parent interface{} = nil
+	var parent any = nil
 	if categoryID != 0 {
 		parent = categoryID
 	}

@@ -1657,7 +1657,7 @@ func (s OSCARProxy) SetCaps(ctx context.Context, me *tocConn, args []byte) []str
 	// expanded to 0946XXYY-4C7F-11D1-8222-444553540000); ignore unknown tokens.
 	caps := make([]uuid.UUID, 0, 16)
 	for _, param := range params {
-		for _, token := range strings.Split(param, ",") {
+		for token := range strings.SplitSeq(param, ",") {
 			token = strings.TrimSpace(token)
 			if token == "" {
 				continue
@@ -2272,9 +2272,9 @@ func parseTOC2Config(config string) (map[string][]string, error) {
 			continue
 		}
 
-		if strings.HasPrefix(line, "g:") {
+		if after, ok := strings.CutPrefix(line, "g:"); ok {
 			// Group line: g:groupname
-			currentGroup = strings.TrimPrefix(line, "g:")
+			currentGroup = after
 			if currentGroup == "" {
 				return nil, fmt.Errorf("empty group name")
 			}

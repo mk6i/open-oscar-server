@@ -756,7 +756,7 @@ func TestAdminService_InfoChangeRequest_ScreenName(t *testing.T) {
 func TestAdminService_InfoChangeRequest_EmailAddress(t *testing.T) {
 	// One case needs a 320 character long email address
 	longEmailAddress := "longemailaddress@"
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		longEmailAddress += "domain"
 	}
 	longEmailAddress += ".com"

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -269,22 +270,12 @@ func DefaultICQLegacyConfig() ICQLegacyConfig {
 
 // SupportsVersion checks if a specific protocol version is enabled
 func (c *ICQLegacyConfig) SupportsVersion(version int) bool {
-	for _, v := range c.SupportedVersions {
-		if v == version {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.SupportedVersions, version)
 }
 
 // DirectConnectionEnabled checks if direct connections are enabled for a specific protocol version
 func (c *ICQLegacyConfig) DirectConnectionEnabled(version int) bool {
-	for _, v := range c.DirectConnections {
-		if v == version {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.DirectConnections, version)
 }
 
 // WebAPIListener is a Web API socket. ForwardedFor means the client address

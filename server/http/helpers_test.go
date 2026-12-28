@@ -399,7 +399,7 @@ type setUserPasswordParams []struct {
 }
 
 // matchContext matches any instance of Context interface.
-func matchContext() interface{} {
+func matchContext() any {
 	return mock.MatchedBy(func(ctx any) bool {
 		_, ok := ctx.(context.Context)
 		return ok

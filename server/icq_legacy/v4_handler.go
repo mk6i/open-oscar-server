@@ -230,7 +230,7 @@ func (h *V4Handler) decryptV4Packet(packet []byte) error {
 	count := ((packetLen+3)/4 + 3) / 4
 
 	// Decrypt each DWORD, but skip DWORD 4 (checkcode at offset 16)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		pos := i * 4
 
 		// Skip checkcode DWORD (position 16-19, i.e., DWORD 4)

@@ -178,7 +178,7 @@ func (s ChatService) rollDice(instance *state.SessionInstance, dice int, sides i
 	sb := strings.Builder{}
 	sb.WriteString("<HTML><BODY BGCOLOR=\"#ffffff\"><FONT LANG=\"0\">")
 	fmt.Fprintf(&sb, "%s rolled %d %d-sided dice:", instance.DisplayScreenName().String(), dice, sides)
-	for i := 0; i < dice; i++ {
+	for range dice {
 		fmt.Fprintf(&sb, " %d", s.randRollDie(sides))
 	}
 	sb.WriteString("</FONT></BODY></HTML>")

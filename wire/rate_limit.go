@@ -500,13 +500,8 @@ func CheckRateLimit(
 	// calculate the time elapsed in milliseconds since the last event
 	elapsedMs := int32(currentTime.Sub(lastTime).Milliseconds())
 
-	// update the moving average
-	newAvg := (currentAvg*(rateClass.WindowSize-1) + elapsedMs) / rateClass.WindowSize
-
-	// clamp the moving average to the maximum allowable level
-	if newAvg > rateClass.MaxLevel {
-		newAvg = rateClass.MaxLevel
-	}
+	// update the moving average, clamped to the maximum allowable level
+	newAvg := min((currentAvg*(rateClass.WindowSize-1)+elapsedMs)/rateClass.WindowSize, rateClass.MaxLevel)
 
 	var status RateLimitStatus
 

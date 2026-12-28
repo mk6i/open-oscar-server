@@ -3579,7 +3579,7 @@ func TestSQLiteUserStore_CreateKeyword(t *testing.T) {
 		assert.NoError(t, err)
 
 		// Simulate ID overflow by inserting max number of entries
-		for i := 0; i < math.MaxUint8; i++ {
+		for i := range math.MaxUint8 {
 			_, err := f.CreateKeyword(context.Background(), fmt.Sprintf("Keyword_%d", i), category.ID)
 			assert.NoError(t, err)
 		}

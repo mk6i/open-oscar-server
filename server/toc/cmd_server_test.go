@@ -84,12 +84,10 @@ func TestOSCARProxy_RecvBOS_ChatIn(t *testing.T) {
 			tc.me.toCh = ch
 			chatConn := newFakeOSCARConn()
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
 
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				svc.RecvChat(ctx, tc.me, chatConn, tc.chatID)
-			}()
+			})
 
 			chatConn.msgs <- tc.givenMsg
 
@@ -142,12 +140,10 @@ func TestOSCARProxy_RecvBOS_ChatUpdateBuddyArrived(t *testing.T) {
 			tc.me.toCh = ch
 			chatConn := newFakeOSCARConn()
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
 
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				svc.RecvChat(ctx, tc.me, chatConn, tc.chatID)
-			}()
+			})
 
 			chatConn.msgs <- tc.givenMsg
 
@@ -200,12 +196,10 @@ func TestOSCARProxy_RecvBOS_ChatUpdateBuddyLeft(t *testing.T) {
 			tc.me.toCh = ch
 			chatConn := newFakeOSCARConn()
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
 
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				svc.RecvChat(ctx, tc.me, chatConn, tc.chatID)
-			}()
+			})
 
 			chatConn.msgs <- tc.givenMsg
 
@@ -269,13 +263,11 @@ func TestOSCARProxy_RecvBOS_Eviled(t *testing.T) {
 			ch := make(chan []string)
 			tc.me.toCh = ch
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
 
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				err := svc.RecvBOS(ctx, tc.me)
 				assert.NoError(t, err)
-			}()
+			})
 
 			tc.me.bos.(*fakeOSCARConn).msgs <- tc.givenMsg
 
@@ -507,13 +499,11 @@ func TestOSCARProxy_RecvBOS_IMIn(t *testing.T) {
 			ch := make(chan []string)
 			tc.me.toCh = ch
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
 
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				err := svc.RecvBOS(ctx, tc.me)
 				assert.NoError(t, err)
-			}()
+			})
 
 			tc.me.bos.(*fakeOSCARConn).msgs <- tc.givenMsg
 
@@ -780,13 +770,11 @@ func TestOSCARProxy_RecvBOS_UpdateBuddyArrival(t *testing.T) {
 			ch := make(chan []string)
 			tc.me.toCh = ch
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
 
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				err := svc.RecvBOS(ctx, tc.me)
 				assert.NoError(t, err)
-			}()
+			})
 
 			tc.me.bos.(*fakeOSCARConn).msgs <- tc.givenMsg
 
@@ -848,13 +836,11 @@ func TestOSCARProxy_RecvBOS_UpdateBuddyDeparted(t *testing.T) {
 			ch := make(chan []string)
 			tc.me.toCh = ch
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
 
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				err := svc.RecvBOS(ctx, tc.me)
 				assert.NoError(t, err)
-			}()
+			})
 
 			tc.me.bos.(*fakeOSCARConn).msgs <- tc.givenMsg
 
@@ -918,13 +904,11 @@ func TestOSCARProxy_RecvBOS_ClientEvent(t *testing.T) {
 			ch := make(chan []string)
 			tc.me.toCh = ch
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
 
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				err := svc.RecvBOS(ctx, tc.me)
 				assert.NoError(t, err)
-			}()
+			})
 
 			tc.me.bos.(*fakeOSCARConn).msgs <- tc.givenMsg
 
@@ -1085,13 +1069,11 @@ func TestOSCARProxy_RecvBOS_Inserted2(t *testing.T) {
 			ch := make(chan []string)
 			me.toCh = ch
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
 
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				err := svc.RecvBOS(ctx, me)
 				assert.NoError(t, err)
-			}()
+			})
 
 			me.bos.(*fakeOSCARConn).msgs <- wire.SNACMessage{Body: tc.snac}
 
@@ -1239,13 +1221,11 @@ func TestOSCARProxy_RecvBOS_Deleted2(t *testing.T) {
 			ch := make(chan []string)
 			me.toCh = ch
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
 
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				err := svc.RecvBOS(ctx, me)
 				assert.NoError(t, err)
-			}()
+			})
 
 			me.bos.(*fakeOSCARConn).msgs <- wire.SNACMessage{Body: tc.snac}
 
@@ -1566,11 +1546,9 @@ func TestOSCARProxy_RecvBOS_Replies(t *testing.T) {
 			ch := make(chan []string)
 			me.toCh = ch
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				assert.NoError(t, testOSCARProxy(t).RecvBOS(ctx, me))
-			}()
+			})
 
 			bos := me.bos.(*fakeOSCARConn)
 			bos.msgs <- tc.givenMsg
@@ -1621,22 +1599,18 @@ func TestOSCARProxy_RecvBOS_ChatServiceResponse(t *testing.T) {
 	me := testConn()
 	// the chat room's message loop gets ctx and must stop when it's cancelled
 	me.goAsync = func(f func(ctx context.Context) error) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			assert.NoError(t, f(ctx))
-		}()
+		})
 	}
 	me.requests.Track(wire.SNACFrame{FoodGroup: wire.OService, SubGroup: wire.OServiceServiceRequest},
 		chatServiceReqCtx{chatID: 0, roomName: "My Room"})
 	ch := make(chan []string)
 	me.toCh = ch
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		assert.NoError(t, svc.RecvBOS(ctx, me))
-	}()
+	})
 
 	me.bos.(*fakeOSCARConn).msgs <- newSNAC(wire.OService, wire.OServiceServiceResponse, 1,
 		wire.SNAC_0x01_0x05_OServiceServiceResponse{
@@ -1691,11 +1665,9 @@ func TestOSCARProxy_RecvBOS_RateParamsChange(t *testing.T) {
 			ch := make(chan []string)
 			me.toCh = ch
 			wg := &sync.WaitGroup{}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				assert.NoError(t, testOSCARProxy(t).RecvBOS(ctx, me))
-			}()
+			})
 
 			me.bos.(*fakeOSCARConn).msgs <- newSNAC(wire.OService, wire.OServiceRateParamChange, wire.ReqIDFromServer,
 				wire.SNAC_0x01_0x0A_OServiceRateParamsChange{Code: tc.code})
@@ -1715,11 +1687,9 @@ func TestOSCARProxy_RecvChat_RateParamsChange(t *testing.T) {
 	me.toCh = ch
 	chatConn := newFakeOSCARConn()
 	wg := &sync.WaitGroup{}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		testOSCARProxy(t).RecvChat(ctx, me, chatConn, 0)
-	}()
+	})
 
 	chatConn.msgs <- newSNAC(wire.OService, wire.OServiceRateParamChange, wire.ReqIDFromServer,
 		wire.SNAC_0x01_0x0A_OServiceRateParamsChange{Code: rateParamsChangeLimited})
@@ -1747,11 +1717,9 @@ func TestOSCARProxy_RecvBOS_Backlog(t *testing.T) {
 	ch := make(chan []string)
 	me.toCh = ch
 	wg := &sync.WaitGroup{}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		assert.NoError(t, testOSCARProxy(t).RecvBOS(ctx, me))
-	}()
+	})
 
 	// SNACs received during signon come before anything newer
 	assert.Equal(t, []string{"UPDATE_BUDDY:them:F:0:0:0:   "}, <-ch)
@@ -1778,11 +1746,9 @@ func TestOSCARProxy_RecvBOS_FeedbagMirror(t *testing.T) {
 	ch := make(chan []string)
 	me.toCh = ch
 	wg := &sync.WaitGroup{}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		assert.NoError(t, svc.RecvBOS(ctx, me))
-	}()
+	})
 	bos := me.bos.(*fakeOSCARConn)
 
 	// the server confirms the items of a change it accepted

@@ -107,18 +107,14 @@ func (s *LegacyServer) Start(ctx context.Context) error {
 	)
 
 	// Start session cleanup routine
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.wg.Go(func() {
 		s.sessions.StartCleanupRoutine(s.config.SessionTimeout/2, s.stopChan)
-	}()
+	})
 
 	// Start packet receive loop
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.wg.Go(func() {
 		s.receiveLoop(ctx)
-	}()
+	})
 
 	return nil
 }

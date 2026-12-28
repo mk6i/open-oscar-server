@@ -99,7 +99,7 @@ func TestServer_ListenAndServeAndShutdown(t *testing.T) {
 		maxRetries := 10
 		backoff := 5 * time.Millisecond
 
-		for attempt := 0; attempt < maxRetries; attempt++ {
+		for attempt := range maxRetries {
 			conn, err := net.Dial("tcp", "localhost"+endpoints[i].ListenAddress)
 			if err == nil {
 				_ = conn.Close()
