@@ -336,7 +336,12 @@ func (h *V5Handler) storePage(session *LegacySession, req *v5Request) error {
 	switch req.number {
 	case v5ReqSetHome:
 		basic := req.homePage(user.ICQInfo.Basic)
-		store = func() error { return h.service.UpdateBasicInfo(ctx, session.UIN, basic) }
+		store = func() error {
+			return errors.Join(
+				h.service.UpdateOtherEmails(ctx, session.UIN, basic.SecondEmail, basic.OldEmail),
+				h.service.UpdateBasicInfo(ctx, session.UIN, basic),
+			)
+		}
 	case v5ReqSetWork:
 		work := req.workPage(user.ICQInfo.Work)
 		store = func() error { return h.service.UpdateWorkInfo(ctx, session.UIN, work) }
@@ -392,8 +397,7 @@ func (r *v5Request) country() uint16 {
 // homePage reads the names and the home address.
 func (r *v5Request) homePage(basic state.ICQBasicInfo) state.ICQBasicInfo {
 	basic.Nickname, basic.FirstName, basic.LastName, basic.EmailAddress = r.text(), r.text(), r.text(), r.text()
-	r.text() // second email address
-	r.text() // old email address
+	basic.SecondEmail, basic.OldEmail = r.text(), r.text()
 	basic.City, basic.State, basic.Phone, basic.Fax = r.text(), r.text(), r.text(), r.text()
 	basic.Address, basic.CellPhone = r.text(), r.text()
 	basic.ZIPCode = r.zip(basic.ZIPCode)
@@ -593,8 +597,8 @@ func (h *V5Handler) fillHomePage(page *v5Page, session *LegacySession, user *sta
 		page.text(name, v5MaxName)
 	}
 	page.text(basic.EmailAddress, v5MaxEmail)
-	page.text("", v5MaxEmail) // second email address
-	page.text("", v5MaxEmail) // old email address
+	page.text(basic.SecondEmail, v5MaxEmail)
+	page.text(basic.OldEmail, v5MaxEmail)
 	page.text(basic.City, v5MaxField)
 	page.text(basic.State, v5MaxState)
 	for _, field := range []string{basic.Phone, basic.Fax, basic.Address, basic.CellPhone} {

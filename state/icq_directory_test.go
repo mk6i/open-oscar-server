@@ -32,6 +32,9 @@ func TestSQLiteUserStore_SearchICQDirectory(t *testing.T) {
 		Nickname: "Oleh_B", City: "Kyiv", CountryCode: 380, EmailAddress: "oleh@corp.lan", PublishEmail: true,
 	}))
 	require.NoError(t, f.SetBasicInfo(ctx, iryna, ICQBasicInfo{Nickname: "Iryna", City: "Lviv", EmailAddress: "iryna@corp.lan"}))
+	require.NoError(t, f.SetICQOtherEmails(ctx, oleh, "oleh@home.lan", "oleh@old.lan"))
+	require.NoError(t, f.SetICQOtherEmails(ctx, iryna, "iryna@home.lan", ""))
+	assert.ErrorIs(t, f.SetICQOtherEmails(ctx, NewIdentScreenName("1099"), "", ""), ErrNoUser)
 	require.NoError(t, f.SetWorkInfo(ctx, iryna, ICQWorkInfo{Company: "Kyiv Systems", Department: "R_D", OccupationCode: 2}))
 	require.NoError(t, f.SetMoreInfo(ctx, oleh, ICQMoreInfo{
 		BirthYear: uint16(time.Now().UTC().Year()) - 40, Gender: 2, Lang2: 58,
@@ -64,6 +67,9 @@ func TestSQLiteUserStore_SearchICQDirectory(t *testing.T) {
 		{"country", one(ICQDirectoryCountry, ICQDirectoryIs, "380"), []string{"1001"}},
 		{"age", one(ICQDirectoryAge, ICQDirectoryIs, "40"), []string{"1001"}},
 		{"only published email", one(ICQDirectoryEmail, ICQDirectoryEndsWith, "corp.lan"), []string{"1001"}},
+		{"second email", one(ICQDirectoryEmail, ICQDirectoryPattern, "*@home.lan"), []string{"1001"}},
+		{"old email", one(ICQDirectoryEmail, ICQDirectoryIs, "OLEH@old.lan"), []string{"1001"}},
+		{"lacks compares all emails", one(ICQDirectoryEmail, ICQDirectoryLacks, "old.lan"), []string{"1002", "1003"}},
 		{"pattern", one(ICQDirectoryNickname, ICQDirectoryPattern, "ol*_b"), []string{"1001"}},
 		{"pattern covers the whole text", one(ICQDirectoryNickname, ICQDirectoryPattern, "oleh"), nil},
 		{"other wildcards in a pattern", one(ICQDirectoryNickname, ICQDirectoryPattern, "Ir_n%"), nil},

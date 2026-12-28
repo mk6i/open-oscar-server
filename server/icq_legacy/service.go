@@ -870,7 +870,9 @@ func (s *ICQLegacyService) GetFullUserInfo(ctx context.Context, viewerUIN uint32
 	if user == nil {
 		return nil, nil
 	}
-	user.ICQInfo.Basic.EmailAddress = user.ICQEmailFor(s.nameOf(viewerUIN))
+	if user.ICQInfo.Basic.EmailAddress = user.ICQEmailFor(s.nameOf(viewerUIN)); !user.ICQInfo.Basic.PublishEmail && viewerUIN != uin {
+		user.ICQInfo.Basic.SecondEmail, user.ICQInfo.Basic.OldEmail = "", ""
+	}
 	shown := s.shownUser(uin, *user)
 	return &shown, nil
 }
@@ -1105,6 +1107,11 @@ func (s *ICQLegacyService) UpdateBasicInfo(ctx context.Context, uin uint32, info
 		s.deliverSignupNotices(ctx, uin, false)
 	}
 	return nil
+}
+
+// UpdateOtherEmails updates the second and the old email address of a user.
+func (s *ICQLegacyService) UpdateOtherEmails(ctx context.Context, uin uint32, second, old string) error {
+	return s.userUpdater.SetICQOtherEmails(ctx, s.nameOf(uin), second, old)
 }
 
 // UpdateWorkInfo updates a user's work information (company, department, position, etc.).

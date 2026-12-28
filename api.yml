@@ -263,6 +263,10 @@ paths:
                         type: string
                       email:
                         type: string
+                      second_email:
+                        type: string
+                      old_email:
+                        type: string
                       city:
                         type: string
                       state:
@@ -433,6 +437,10 @@ paths:
                     last_name:
                       type: string
                     email:
+                      type: string
+                    second_email:
+                      type: string
+                    old_email:
                       type: string
                     city:
                       type: string

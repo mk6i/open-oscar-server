@@ -4728,7 +4728,7 @@ func TestSQLiteUserStore_SetICQInfo_charset(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Empty(t, user.ICQInfo.Charset)
 
-	want := ICQInfo{Charset: "Windows1253", HomepageCategory: ICQHomepageCategory{Description: "a page"}}
+	want := ICQInfo{Basic: ICQBasicInfo{SecondEmail: "b@test.lan", OldEmail: "c@test.lan"}, Charset: "Windows1253", HomepageCategory: ICQHomepageCategory{Description: "a page"}}
 	assert.NoError(t, store.SetICQInfo(t.Context(), name, want))
 	user, err = store.User(t.Context(), name)
 	assert.NoError(t, err)

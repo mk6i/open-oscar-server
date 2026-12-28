@@ -85,12 +85,12 @@ var icqDirectoryNumbers = map[ICQDirectoryField]string{
 }
 
 // icqDirectoryTexts are the SQL expressions of the text fields. An email address
-// is searched only when its user publishes it.
+// is searched only when its user publishes it; %s stands for its column.
 var icqDirectoryTexts = map[ICQDirectoryField]string{
 	ICQDirectoryNickname:   `icq_basicInfo_nickName`,
 	ICQDirectoryFirstName:  `icq_basicInfo_firstName`,
 	ICQDirectoryLastName:   `icq_basicInfo_lastName`,
-	ICQDirectoryEmail:      `CASE WHEN icq_basicInfo_publishEmail = 1 THEN icq_basicInfo_emailAddress ELSE '' END`,
+	ICQDirectoryEmail:      `CASE WHEN icq_basicInfo_publishEmail = 1 THEN %s ELSE '' END`,
 	ICQDirectoryCity:       `icq_basicInfo_city`,
 	ICQDirectoryState:      `icq_basicInfo_state`,
 	ICQDirectoryCompany:    `icq_workInfo_company`,
@@ -98,6 +98,11 @@ var icqDirectoryTexts = map[ICQDirectoryField]string{
 	ICQDirectoryWorkCity:   `icq_workInfo_city`,
 	ICQDirectoryWorkState:  `icq_workInfo_state`,
 	ICQDirectoryDepartment: `icq_workInfo_department`,
+}
+
+// icqDirectoryEmails are the columns that a search for an email address compares.
+var icqDirectoryEmails = []string{
+	`icq_basicInfo_emailAddress`, `icq_basicInfo_secondEmail`, `icq_basicInfo_oldEmail`,
 }
 
 // icqDirectoryCategories are the pairs of a category and a text of the fields
@@ -173,6 +178,30 @@ func (c ICQDirectoryCriterion) where() (string, []any, error) {
 	if !ok {
 		return "", nil, fmt.Errorf("unknown directory field %d", c.Field)
 	}
+	if c.Field != ICQDirectoryEmail {
+		return c.whereText(expr)
+	}
+
+	var args []any
+	var clauses []string
+	for _, column := range icqDirectoryEmails {
+		clause, clauseArgs, err := c.whereText(fmt.Sprintf(expr, column))
+		if err != nil {
+			return "", nil, err
+		}
+		clauses = append(clauses, clause)
+		args = append(args, clauseArgs...)
+	}
+	operator := " OR "
+	if c.Match == ICQDirectoryLacks || c.Match == ICQDirectoryIsNot {
+		operator = " AND "
+	}
+	return "(" + strings.Join(clauses, operator) + ")", args, nil
+}
+
+// whereText returns the SQL condition that the text of an expression matches the
+// value of the criterion.
+func (c ICQDirectoryCriterion) whereText(expr string) (string, []any, error) {
 	expr = fmt.Sprintf("LOWER(IFNULL(%s, ''))", expr)
 	value := []any{c.Value}
 	switch c.Match {

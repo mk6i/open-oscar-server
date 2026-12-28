@@ -1552,6 +1552,8 @@ func getICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 			FirstName:         user.ICQInfo.Basic.FirstName,
 			LastName:          user.ICQInfo.Basic.LastName,
 			EmailAddress:      user.ICQInfo.Basic.EmailAddress,
+			SecondEmail:       &user.ICQInfo.Basic.SecondEmail,
+			OldEmail:          &user.ICQInfo.Basic.OldEmail,
 			City:              user.ICQInfo.Basic.City,
 			State:             user.ICQInfo.Basic.State,
 			Phone:             user.ICQInfo.Basic.Phone,
@@ -1680,6 +1682,8 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 		{"basic_info.first_name", input.BasicInfo.FirstName, 64},
 		{"basic_info.last_name", input.BasicInfo.LastName, 64},
 		{"basic_info.email", input.BasicInfo.EmailAddress, 64},
+		{"basic_info.second_email", stringValue(input.BasicInfo.SecondEmail), 64},
+		{"basic_info.old_email", stringValue(input.BasicInfo.OldEmail), 64},
 		{"basic_info.city", input.BasicInfo.City, 64},
 		{"basic_info.state", input.BasicInfo.State, 64},
 		{"basic_info.phone", input.BasicInfo.Phone, 30},
@@ -1883,6 +1887,12 @@ func putICQProfileHandler(w http.ResponseWriter, r *http.Request, mgr ICQProfile
 	merged.ICQInfo.Basic.OriginallyFromCity = input.BasicInfo.OriginCity
 	merged.ICQInfo.Basic.OriginallyFromState = input.BasicInfo.OriginState
 	merged.ICQInfo.Basic.OriginallyFromCountryCode = input.BasicInfo.OriginCountryCode
+	if input.BasicInfo.SecondEmail != nil {
+		merged.ICQInfo.Basic.SecondEmail = *input.BasicInfo.SecondEmail
+	}
+	if input.BasicInfo.OldEmail != nil {
+		merged.ICQInfo.Basic.OldEmail = *input.BasicInfo.OldEmail
+	}
 	merged.ICQInfo.Charset = charset
 	if err := mgr.SetICQInfo(r.Context(), sn, merged.ICQInfo); err != nil {
 		logger.Error("error setting ICQ info (origin fields)", "err", err.Error())
@@ -2891,4 +2901,12 @@ func deleteFeedbagBuddyHandler(w http.ResponseWriter, r *http.Request, buddyBroa
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// stringValue returns the text of an optional field, or "" without one.
+func stringValue(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

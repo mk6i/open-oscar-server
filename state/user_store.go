@@ -792,6 +792,8 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			icq_basicInfo_city,
 			icq_basicInfo_countryCode,
 			icq_basicInfo_emailAddress,
+			icq_basicInfo_secondEmail,
+			icq_basicInfo_oldEmail,
 			icq_basicInfo_fax,
 			icq_basicInfo_firstName,
 			icq_basicInfo_gmtOffset,
@@ -900,6 +902,8 @@ func (f SQLiteUserStore) queryUsers(ctx context.Context, whereClause string, que
 			&u.ICQInfo.Basic.City,
 			&u.ICQInfo.Basic.CountryCode,
 			&u.ICQInfo.Basic.EmailAddress,
+			&u.ICQInfo.Basic.SecondEmail,
+			&u.ICQInfo.Basic.OldEmail,
 			&u.ICQInfo.Basic.Fax,
 			&u.ICQInfo.Basic.FirstName,
 			&u.ICQInfo.Basic.GMTOffset,
@@ -2154,16 +2158,38 @@ func (f SQLiteUserStore) SetBasicInfo(ctx context.Context, name IdentScreenName,
 	return nil
 }
 
+// SetICQOtherEmails sets the second and the old email address of a user.
+func (f SQLiteUserStore) SetICQOtherEmails(ctx context.Context, name IdentScreenName, second, old string) error {
+	res, err := f.db.ExecContext(ctx, `
+		UPDATE users SET icq_basicInfo_secondEmail = ?, icq_basicInfo_oldEmail = ?
+		WHERE identScreenName = ?
+	`, second, old, name.String())
+	if err != nil {
+		return fmt.Errorf("exec: %w", err)
+	}
+	c, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("rows affected: %w", err)
+	}
+	if c == 0 {
+		return ErrNoUser
+	}
+	return nil
+}
+
 // SetICQInfo updates all ICQ profile columns on the user row in one UPDATE.
 // Keep this column list aligned with SetMoreInfo, SetWorkInfo, SetPermissions,
 // SetUserNotes, SetInterests, SetAffiliations, and SetHomepageCategory. Basic-info
-// columns that are not on SetBasicInfo (e.g. originally-from) live only here.
+// columns that are not on SetBasicInfo are the originally-from ones and those of
+// SetICQOtherEmails.
 func (f SQLiteUserStore) SetICQInfo(ctx context.Context, name IdentScreenName, info ICQInfo) error {
 	q := `
 		UPDATE users SET
 			icq_basicInfo_cellPhone = ?,
 			icq_basicInfo_countryCode = ?,
 			icq_basicInfo_emailAddress = ?,
+			icq_basicInfo_secondEmail = ?,
+			icq_basicInfo_oldEmail = ?,
 			icq_basicInfo_firstName = ?,
 			icq_basicInfo_gmtOffset = ?,
 			icq_basicInfo_address = ?,
@@ -2232,6 +2258,8 @@ func (f SQLiteUserStore) SetICQInfo(ctx context.Context, name IdentScreenName, i
 		info.Basic.CellPhone,
 		info.Basic.CountryCode,
 		info.Basic.EmailAddress,
+		info.Basic.SecondEmail,
+		info.Basic.OldEmail,
 		info.Basic.FirstName,
 		info.Basic.GMTOffset,
 		info.Basic.Address,

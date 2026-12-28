@@ -753,6 +753,8 @@ func TestICQLegacyService_GetFullUserInfo(t *testing.T) {
 					ICQInfo: state.ICQInfo{
 						Basic: state.ICQBasicInfo{
 							EmailAddress: "john@example.com",
+							SecondEmail:  "john@example.com",
+							OldEmail:     "john@example.com",
 							PublishEmail: tc.publishEmail,
 						},
 					},
@@ -796,6 +798,8 @@ func TestICQLegacyService_GetFullUserInfo(t *testing.T) {
 				return
 			}
 			assert.Equal(t, tc.wantEmail, got.ICQInfo.Basic.EmailAddress)
+			assert.Equal(t, tc.wantEmail, got.ICQInfo.Basic.SecondEmail)
+			assert.Equal(t, tc.wantEmail, got.ICQInfo.Basic.OldEmail)
 		})
 	}
 }

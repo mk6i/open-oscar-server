@@ -1,6 +1,8 @@
 package icq_legacy
 
 import (
+	"encoding/hex"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +101,22 @@ func TestV5Handler_UserInfo(t *testing.T) {
 	})
 }
 
+// withOtherEmails returns a home page with a second and an old email address.
+func withOtherEmails(page string) string {
+	primary := hex.EncodeToString([]byte("olena@example.com\x00"))
+	return strings.Replace(page, primary+"010000"+"010000", primary+"0400"+"62406300"+"0400"+"64406500", 1)
+}
+
+func TestV5Handler_OtherEmailsShown(t *testing.T) {
+	e := newV5Env(t)
+	petro := e.online(testV5Petro, v5Family99b)
+	page := &v5Page{charset: petro.textCharset(e.v5.charset)}
+	user := v5TestUser()
+	user.ICQInfo.Basic.SecondEmail, user.ICQInfo.Basic.OldEmail = "b@c", "d@e"
+	e.v5.fillHomePage(page, petro, user, true)
+	assert.Contains(t, hex.EncodeToString(page.data), "0400"+"62406300"+"0400"+"64406500")
+}
+
 func TestV5Handler_StoreDetails(t *testing.T) {
 	info := v5TestInfo()
 	tests := []struct {
@@ -109,7 +127,14 @@ func TestV5Handler_StoreDetails(t *testing.T) {
 		reply  string
 	}{
 		{"home", v5Family99b, "e903" + v5HomePage + "00", func(s *mockLegacyService_Expecter) {
+			s.UpdateOtherEmails(mock.Anything, testV5Petro, "", "").Return(nil).Once()
 			s.UpdateBasicInfo(mock.Anything, testV5Petro, info.Basic).Return(nil).Once()
+		}, "64000a"},
+		{"three emails", v5Family99b, "e903" + withOtherEmails(v5HomePage) + "00", func(s *mockLegacyService_Expecter) {
+			basic := info.Basic
+			basic.SecondEmail, basic.OldEmail = "b@c", "d@e"
+			s.UpdateOtherEmails(mock.Anything, testV5Petro, "b@c", "d@e").Return(nil).Once()
+			s.UpdateBasicInfo(mock.Anything, testV5Petro, basic).Return(nil).Once()
 		}, "64000a"},
 		{"work", v5Family99b, "f303" + v5WorkPage, func(s *mockLegacyService_Expecter) {
 			s.UpdateWorkInfo(mock.Anything, testV5Petro, info.Work).Return(nil).Once()

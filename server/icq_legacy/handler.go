@@ -675,6 +675,9 @@ type LegacyService interface {
 	// Profile Update Operations
 	// UpdateBasicInfo updates a user's basic profile information.
 	UpdateBasicInfo(ctx context.Context, uin uint32, info state.ICQBasicInfo) error
+
+	// UpdateOtherEmails updates the second and the old email address of a user.
+	UpdateOtherEmails(ctx context.Context, uin uint32, second, old string) error
 	// UpdateWorkInfo updates a user's work information.
 	UpdateWorkInfo(ctx context.Context, uin uint32, info state.ICQWorkInfo) error
 	// UpdateMoreInfo updates a user's additional profile information.

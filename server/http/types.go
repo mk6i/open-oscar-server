@@ -465,18 +465,22 @@ type icqBasicInfoHandle struct {
 	FirstName    string `json:"first_name"`
 	LastName     string `json:"last_name"`
 	EmailAddress string `json:"email"`
-	City         string `json:"city"`
-	State        string `json:"state"`
-	Phone        string `json:"phone"`
-	Fax          string `json:"fax"`
-	Address      string `json:"address"`
-	CellPhone    string `json:"cell_phone"`
-	ZIPCode      string `json:"zip"`
-	CountryCode  uint16 `json:"country_code"`
-	GMTOffset    uint8  `json:"gmt_offset"`
-	PublishEmail bool   `json:"publish_email"`
-	OriginCity   string `json:"origin_city"`
-	OriginState  string `json:"origin_state"`
+	// SecondEmail and OldEmail are other addresses of the user. An update without
+	// them keeps the stored ones.
+	SecondEmail  *string `json:"second_email,omitempty"`
+	OldEmail     *string `json:"old_email,omitempty"`
+	City         string  `json:"city"`
+	State        string  `json:"state"`
+	Phone        string  `json:"phone"`
+	Fax          string  `json:"fax"`
+	Address      string  `json:"address"`
+	CellPhone    string  `json:"cell_phone"`
+	ZIPCode      string  `json:"zip"`
+	CountryCode  uint16  `json:"country_code"`
+	GMTOffset    uint8   `json:"gmt_offset"`
+	PublishEmail bool    `json:"publish_email"`
+	OriginCity   string  `json:"origin_city"`
+	OriginState  string  `json:"origin_state"`
 	// OriginCountryCode is the ICQ country code for the user's original home.
 	OriginCountryCode uint16 `json:"origin_country_code"`
 }

@@ -299,6 +299,75 @@ func (_c *mockICQUserUpdater_SetICQInfo_Call) RunAndReturn(run func(ctx context.
 	return _c
 }
 
+// SetICQOtherEmails provides a mock function for the type mockICQUserUpdater
+func (_mock *mockICQUserUpdater) SetICQOtherEmails(ctx context.Context, name state.IdentScreenName, second string, old string) error {
+	ret := _mock.Called(ctx, name, second, old)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetICQOtherEmails")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.IdentScreenName, string, string) error); ok {
+		r0 = returnFunc(ctx, name, second, old)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockICQUserUpdater_SetICQOtherEmails_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetICQOtherEmails'
+type mockICQUserUpdater_SetICQOtherEmails_Call struct {
+	*mock.Call
+}
+
+// SetICQOtherEmails is a helper method to define mock.On call
+//   - ctx context.Context
+//   - name state.IdentScreenName
+//   - second string
+//   - old string
+func (_e *mockICQUserUpdater_Expecter) SetICQOtherEmails(ctx any, name any, second any, old any) *mockICQUserUpdater_SetICQOtherEmails_Call {
+	return &mockICQUserUpdater_SetICQOtherEmails_Call{Call: _e.mock.On("SetICQOtherEmails", ctx, name, second, old)}
+}
+
+func (_c *mockICQUserUpdater_SetICQOtherEmails_Call) Run(run func(ctx context.Context, name state.IdentScreenName, second string, old string)) *mockICQUserUpdater_SetICQOtherEmails_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.IdentScreenName
+		if args[1] != nil {
+			arg1 = args[1].(state.IdentScreenName)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *mockICQUserUpdater_SetICQOtherEmails_Call) Return(err error) *mockICQUserUpdater_SetICQOtherEmails_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockICQUserUpdater_SetICQOtherEmails_Call) RunAndReturn(run func(ctx context.Context, name state.IdentScreenName, second string, old string) error) *mockICQUserUpdater_SetICQOtherEmails_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // SetInterests provides a mock function for the type mockICQUserUpdater
 func (_mock *mockICQUserUpdater) SetInterests(ctx context.Context, name state.IdentScreenName, data state.ICQInterests) error {
 	ret := _mock.Called(ctx, name, data)

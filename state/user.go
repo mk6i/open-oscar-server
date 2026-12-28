@@ -193,6 +193,8 @@ func (i *ICQInfo) ToUTF8(enc encoding.Encoding) {
 	i.Basic.CellPhone = wire.LegacyTextToUTF8(enc, i.Basic.CellPhone)
 	i.Basic.City = wire.LegacyTextToUTF8(enc, i.Basic.City)
 	i.Basic.EmailAddress = wire.LegacyTextToUTF8(enc, i.Basic.EmailAddress)
+	i.Basic.SecondEmail = wire.LegacyTextToUTF8(enc, i.Basic.SecondEmail)
+	i.Basic.OldEmail = wire.LegacyTextToUTF8(enc, i.Basic.OldEmail)
 	i.Basic.Fax = wire.LegacyTextToUTF8(enc, i.Basic.Fax)
 	i.Basic.FirstName = wire.LegacyTextToUTF8(enc, i.Basic.FirstName)
 	i.Basic.LastName = wire.LegacyTextToUTF8(enc, i.Basic.LastName)
@@ -318,6 +320,12 @@ type ICQBasicInfo struct {
 	CountryCode uint16
 	// EmailAddress is the user's primary email address.
 	EmailAddress string
+	// SecondEmail is another email address of the user. PublishEmail holds for it
+	// too.
+	SecondEmail string
+	// OldEmail is a former email address of the user. PublishEmail holds for it
+	// too.
+	OldEmail string
 	// Fax is the user's fax number.
 	Fax string
 	// FirstName is the user's first name.

@@ -527,6 +527,8 @@ type ICQUserFinder interface {
 // ICQUserUpdater provides profile update capabilities for legacy ICQ operations.
 type ICQUserUpdater interface {
 	SetBasicInfo(ctx context.Context, name state.IdentScreenName, data state.ICQBasicInfo) error
+	// SetICQOtherEmails sets the second and the old email address of a user.
+	SetICQOtherEmails(ctx context.Context, name state.IdentScreenName, second, old string) error
 	SetWorkInfo(ctx context.Context, name state.IdentScreenName, data state.ICQWorkInfo) error
 	SetMoreInfo(ctx context.Context, name state.IdentScreenName, data state.ICQMoreInfo) error
 	SetInterests(ctx context.Context, name state.IdentScreenName, data state.ICQInterests) error
