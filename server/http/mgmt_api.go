@@ -2078,6 +2078,16 @@ func putFeedbagBuddyHandler(w http.ResponseWriter, r *http.Request, buddyBroadca
 		}
 	}
 
+	// The body is optional: callers that send none, or send only the buddy's
+	// name, get a buddy without a display name.
+	var body struct {
+		Alias string `json:"alias"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		errorMsg(w, "malformed input", http.StatusBadRequest)
+		return
+	}
+
 	items, err := feedbagManager.Feedbag(r.Context(), me)
 	if err != nil {
 		logger.Error("error retrieving feedbag", "err", err.Error())
@@ -2133,6 +2143,12 @@ func putFeedbagBuddyHandler(w http.ResponseWriter, r *http.Request, buddyBroadca
 	if buddyItem.ItemID == 0 {
 		errorMsg(w, "maximum items reached", http.StatusConflict)
 		return
+	}
+
+	// Clients show the alias on the buddy item as the buddy's display name,
+	// and the bare screen name without it.
+	if alias := strings.TrimSpace(body.Alias); alias != "" {
+		buddyItem.Append(wire.NewTLVBE(wire.FeedbagAttributesAlias, alias))
 	}
 
 	group.AppendOrderMembers(buddyItem.ItemID)
