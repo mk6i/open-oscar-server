@@ -75,7 +75,7 @@ func TestServer_ListenAndServeAndShutdown(t *testing.T) {
 		groups,
 		func(ctx context.Context, instance *state.SessionInstance) error { return nil },
 		func(ctx context.Context, instance *state.SessionInstance) {},
-		NewARSServer(slog.Default(), false, testARSDetectTimeout, 0, nil),
+		NewARSServer(slog.Default(), false, testARSDetectTimeout, unlimitedQuota(), nil),
 	)
 
 	server.handler = func(ctx context.Context, conn bufferedConn, endpointCfg config.Endpoint) error {
@@ -306,7 +306,7 @@ func TestServer_handleConnection_ProxyHeader(t *testing.T) {
 				wire.DefaultSNACRateLimits(), nil, nil,
 				func(ctx context.Context, instance *state.SessionInstance) error { return nil },
 				func(ctx context.Context, instance *state.SessionInstance) {},
-				NewARSServer(slog.Default(), false, testARSDetectTimeout, 0, nil),
+				NewARSServer(slog.Default(), false, testARSDetectTimeout, unlimitedQuota(), nil),
 			)
 
 			handled := false
@@ -440,7 +440,7 @@ func TestServer_handleConnection_silentProxyProtocolClient(t *testing.T) {
 		wire.DefaultSNACRateLimits(), nil, nil,
 		func(ctx context.Context, instance *state.SessionInstance) error { return nil },
 		func(ctx context.Context, instance *state.SessionInstance) {},
-		NewARSServer(slog.Default(), false, testARSDetectTimeout, 0, nil),
+		NewARSServer(slog.Default(), false, testARSDetectTimeout, unlimitedQuota(), nil),
 	)
 	handled := false
 	server.handler = func(context.Context, bufferedConn, config.Endpoint) error {
@@ -575,7 +575,7 @@ func TestServer_handleConnection_ProxyHeaderSessionAddr(t *testing.T) {
 			}
 
 			server := NewServer(nil, nil, nil, nil, slog.Default(), nil, nil, nil,
-				wire.DefaultSNACRateLimits(), nil, nil, nil, nil, NewARSServer(slog.Default(), false, testARSDetectTimeout, 0, nil))
+				wire.DefaultSNACRateLimits(), nil, nil, nil, nil, NewARSServer(slog.Default(), false, testARSDetectTimeout, unlimitedQuota(), nil))
 			server.handler = rt.handle
 
 			sslEndpoint, _ := config.ListenerGroup{
@@ -611,7 +611,7 @@ func newServeConnTestServer(group config.ListenerGroup) *Server {
 		[]config.ListenerGroup{group},
 		func(ctx context.Context, instance *state.SessionInstance) error { return nil },
 		func(ctx context.Context, instance *state.SessionInstance) {},
-		NewARSServer(slog.Default(), false, testARSDetectTimeout, 0, nil),
+		NewARSServer(slog.Default(), false, testARSDetectTimeout, unlimitedQuota(), nil),
 	)
 }
 

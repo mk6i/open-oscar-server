@@ -3,6 +3,7 @@ package oscar
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -34,12 +35,17 @@ const (
 	arsMaxFrameLength = 512
 	// arsCopyBufferLen is the most a splice reads from a connection at once.
 	arsCopyBufferLen = 32 * 1024
+	// arsCancelWait is how long a splice that a limit cuts short stays open
+	// after both clients are sent a cancel, so each reads the cancel before
+	// its connection drops.
+	arsCancelWait = 2 * time.Second
 )
 
 var (
 	errARSNoProposal    = errors.New("the creator never proposed the session to its peer")
 	errARSJoinTimeout   = errors.New("the peer never joined")
 	errARSIdle          = errors.New("the splice carried nothing for its idle timeout")
+	errARSStalled       = errors.New("a client stopped reading for the idle timeout")
 	errARSNotRendezvous = errors.New("a client sent something other than Direct IM or file transfer frames")
 	errARSDailyLimit    = errors.New("a user has reached the daily limit")
 )
@@ -65,11 +71,8 @@ type arsLimits struct {
 	directIMIdleTimeout time.Duration
 	// bytesPerSecond caps a splice's throughput, both directions together.
 	bytesPerSecond int
-	// dailyBytesPerUser caps the bytes a user sends through splices in a UTC
-	// day. 0 means no limit.
-	dailyBytesPerUser int64
 	// uncountedBytes is how many bytes each side of a splice sends before
-	// its bytes count against dailyBytesPerUser. It covers the frames the
+	// its bytes count against the daily quota. It covers the frames the
 	// receiver of a file sends.
 	uncountedBytes int64
 }
@@ -103,12 +106,17 @@ type ARSServer struct {
 	detectTimeout    time.Duration
 	sessionRetriever SessionRetriever
 	limits           arsLimits
+	// cancelWait is how long a splice that a limit cuts short stays open
+	// after both clients are sent a cancel.
+	cancelWait time.Duration
 
 	mu       sync.Mutex
 	sessions map[uint16]*arsSession
 	// splicesPerUser counts the splices each user is part of.
 	splicesPerUser map[state.IdentScreenName]int
-	usage          *arsUsage
+	// quota counts the bytes each user sends through splices against the
+	// daily limit.
+	quota *state.TransferQuota
 }
 
 // arsSession is a proxy session opened by CREATE and waiting for its JOIN.
@@ -135,20 +143,19 @@ type arsSession struct {
 
 // NewARSServer returns the AOL proxy server (ARS). With enabled false it
 // serves no connections and links no recipients. detectTimeout bounds the
-// wait for a connection's first bytes. dailyBytesPerUser caps the bytes a user
-// sends through the proxy in a UTC day; 0 means no limit.
-func NewARSServer(logger *slog.Logger, enabled bool, detectTimeout time.Duration, dailyBytesPerUser int64, sessionRetriever SessionRetriever) *ARSServer {
-	limits := defaultARSLimits
-	limits.dailyBytesPerUser = dailyBytesPerUser
+// wait for a connection's first bytes. quota counts the bytes each user sends
+// through the proxy against the daily limit.
+func NewARSServer(logger *slog.Logger, enabled bool, detectTimeout time.Duration, quota *state.TransferQuota, sessionRetriever SessionRetriever) *ARSServer {
 	return &ARSServer{
 		logger:           logger,
 		enabled:          enabled,
 		detectTimeout:    detectTimeout,
 		sessionRetriever: sessionRetriever,
-		limits:           limits,
+		limits:           defaultARSLimits,
+		cancelWait:       arsCancelWait,
 		sessions:         make(map[uint16]*arsSession),
 		splicesPerUser:   make(map[state.IdentScreenName]int),
-		usage:            &arsUsage{now: time.Now, bytes: make(map[state.IdentScreenName]int64)},
+		quota:            quota,
 	}
 }
 
@@ -320,6 +327,8 @@ func (s *ARSServer) serveCreator(ctx context.Context, conn bufferedConn, endpoin
 		uncounted:   s.limits.uncountedBytes,
 		chargeA:     func(n int) error { return s.charge(sess.creator, n) },
 		chargeB:     func(n int) error { return s.charge(recipient, n) },
+		cancel:      func() { s.cancelRendezvous(sess.cookie, capability, sess.creator, recipient) },
+		cancelWait:  s.cancelWait,
 	}
 	fromSender, fromRecipient, ended := pipe.splice(ctx, conn, joiner)
 	attrs := []any{
@@ -573,11 +582,60 @@ func (s *ARSServer) signedOnAt(screenName state.IdentScreenName, ip netip.Addr) 
 // charge counts n bytes user is about to send through a splice against the
 // user's daily limit. It fails if the limit has no room for them.
 func (s *ARSServer) charge(user state.IdentScreenName, n int) error {
-	limit := s.limits.dailyBytesPerUser
-	if limit > 0 && !s.usage.add(user, int64(n), limit) {
+	if !s.quota.Charge(user, int64(n)) {
 		return fmt.Errorf("%w: %s", errARSDailyLimit, user)
 	}
 	return nil
+}
+
+// cancelRendezvous tells the sender and recipient of a splice that it is
+// over. To each it reads as the other cancelling.
+func (s *ARSServer) cancelRendezvous(cookie [8]byte, capability uuid.UUID, sender, recipient state.IdentScreenName) {
+	frag := wire.ICBMCh2Fragment{
+		Type:       wire.ICBMRdvMessageCancel,
+		Cookie:     cookie,
+		Capability: capability,
+	}
+	frag.Append(wire.NewTLVBE(wire.ICBMRdvTLVTagsCancelReason, wire.ICBMRdvCancelReasonsUnknown))
+
+	senderSess := s.sessionRetriever.RetrieveSession(sender)
+	recipientSess := s.sessionRetriever.RetrieveSession(recipient)
+	arsSendRendezvous(recipientSess, arsUserInfo(senderSess, sender), frag)
+	arsSendRendezvous(senderSess, arsUserInfo(recipientSess, recipient), frag)
+}
+
+// arsUserInfo returns the user info of sess, screenName's session, or only
+// the screen name if the user has signed off.
+func arsUserInfo(sess *state.Session, screenName state.IdentScreenName) wire.TLVUserInfo {
+	if sess == nil {
+		return wire.TLVUserInfo{ScreenName: screenName.String()}
+	}
+	return sess.TLVUserInfo()
+}
+
+// arsSendRendezvous delivers frag to each of sess's instances as a rendezvous
+// message from the user from describes. A nil sess is a user who has signed
+// off.
+func arsSendRendezvous(sess *state.Session, from wire.TLVUserInfo, frag wire.ICBMCh2Fragment) {
+	if sess == nil {
+		return
+	}
+	msg := wire.SNAC_0x04_0x07_ICBMChannelMsgToClient{
+		Cookie:      binary.BigEndian.Uint64(frag.Cookie[:]),
+		ChannelID:   wire.ICBMChannelRendezvous,
+		TLVUserInfo: from,
+	}
+	msg.Append(wire.NewTLVBE(wire.ICBMTLVData, frag))
+	for _, instance := range sess.Instances() {
+		instance.RelayMessageToInstance(wire.SNACMessage{
+			Frame: wire.SNACFrame{
+				FoodGroup: wire.ICBM,
+				SubGroup:  wire.ICBMChannelMsgToClient,
+				RequestID: wire.ReqIDFromServer,
+			},
+			Body: msg,
+		})
+	}
 }
 
 // reject answers a request the proxy won't serve with a bad-request ERROR.
@@ -586,34 +644,6 @@ func (s *ARSServer) reject(ctx context.Context, conn bufferedConn, logger *slog.
 	if err := writeARSFrame(conn, wire.ARSError, wire.ARSEventError{Code: wire.ARSErrBadRequest}); err != nil {
 		logger.DebugContext(ctx, "failed to send ARS ERROR", "err", err.Error())
 	}
-}
-
-// arsUsage counts the bytes each user has sent through the proxy in the
-// current UTC day.
-type arsUsage struct {
-	now func() time.Time
-
-	mu sync.Mutex
-	// day is the day bytes counts, in days since the Unix epoch.
-	day   int64
-	bytes map[state.IdentScreenName]int64
-}
-
-// add counts n more bytes for user, unless that takes the user's total for
-// today over limit.
-func (u *arsUsage) add(user state.IdentScreenName, n, limit int64) bool {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	day := u.now().Unix() / (24 * 60 * 60)
-	if day != u.day {
-		u.day = day
-		clear(u.bytes)
-	}
-	if u.bytes[user]+n > limit {
-		return false
-	}
-	u.bytes[user] += n
-	return true
 }
 
 // arsPipe carries a splice's bytes within its limits.
@@ -626,14 +656,19 @@ type arsPipe struct {
 	// The first uncounted bytes each connection sends aren't charged.
 	chargeA, chargeB func(n int) error
 	uncounted        int64
+	// cancel tells both clients the splice is over when a limit cuts it
+	// short. The connections close cancelWait later.
+	cancel     func()
+	cancelWait time.Duration
 	// active is when either connection last sent a byte, in Unix nanoseconds.
 	active atomic.Int64
 }
 
 // splice copies between two connections until either side closes, the splice
-// goes idle, a limit ends it or ctx ends, then closes both. It carries only
-// Direct IM and file transfer streams. It returns the bytes copied each way
-// and what ended it.
+// goes idle, a limit ends it or ctx ends, then closes both. A client can take
+// a closed connection for a finished transfer, so the splice ending because
+// of a limit cancels the rendezvous first. It carries only Direct IM and file
+// transfer streams. It returns the bytes copied each way and what ended it.
 func (p *arsPipe) splice(ctx context.Context, a, b net.Conn) (ab, ba int64, ended error) {
 	p.active.Store(time.Now().UnixNano())
 
@@ -644,7 +679,18 @@ func (p *arsPipe) splice(ctx context.Context, a, b net.Conn) (ab, ba int64, ende
 	defer stop()
 	var once sync.Once
 	end := func(err error) {
-		once.Do(func() { ended = err })
+		once.Do(func() {
+			ended = err
+			if errors.Is(err, errARSDailyLimit) || errors.Is(err, errARSIdle) || errors.Is(err, errARSStalled) {
+				p.cancel()
+				wait := time.NewTimer(p.cancelWait)
+				defer wait.Stop()
+				select {
+				case <-wait.C:
+				case <-ctx.Done():
+				}
+			}
+		})
 		_ = a.Close()
 		_ = b.Close()
 	}
@@ -743,14 +789,19 @@ func (p *arsPipe) read(src net.Conn, buf []byte) (int, error) {
 }
 
 // write sends b to dst once the splice's throughput limit allows it. dst has
-// the idle timeout to take it.
+// the idle timeout to take it, or the write fails with errARSStalled.
 func (p *arsPipe) write(ctx context.Context, dst net.Conn, b []byte) error {
 	if err := p.limiter.WaitN(ctx, len(b)); err != nil {
 		return err
 	}
 	_ = dst.SetWriteDeadline(time.Now().Add(p.idleTimeout))
-	_, err := dst.Write(b)
-	return err
+	if _, err := dst.Write(b); err != nil {
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return errARSStalled
+		}
+		return err
+	}
+	return nil
 }
 
 // arsRemoteIP returns the IP address conn's client connects from.

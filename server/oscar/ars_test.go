@@ -26,6 +26,11 @@ import (
 // testARSDetectTimeout is the ARS detection wait the server tests run with.
 const testARSDetectTimeout = 500 * time.Millisecond
 
+// unlimitedQuota returns a transfer quota with no daily limit.
+func unlimitedQuota() *state.TransferQuota {
+	return state.NewTransferQuota(0, time.Now)
+}
+
 func TestARSServer_routeConnection_detectTimeout(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -71,7 +76,7 @@ func TestARSServer_routeConnection_detectTimeout(t *testing.T) {
 				reached <- time.Since(start)
 				return nil
 			}
-			h := NewARSServer(slog.Default(), true, tt.detectTimeout, 0, nil).handler(next)
+			h := NewARSServer(slog.Default(), true, tt.detectTimeout, unlimitedQuota(), nil).handler(next)
 			done := make(chan error, 1)
 			go func() { done <- h(context.Background(), newBufferedConn(server), config.Endpoint{}) }()
 			if tt.send != nil {
@@ -113,7 +118,7 @@ func TestARSServer_serve_requestTimeout(t *testing.T) {
 				t.Error("an ARS connection reached the OSCAR handler")
 				return nil
 			}
-			s := NewARSServer(slog.Default(), true, testARSDetectTimeout, 0, nil)
+			s := NewARSServer(slog.Default(), true, testARSDetectTimeout, unlimitedQuota(), nil)
 			s.limits.requestTimeout = 50 * time.Millisecond
 			h := s.handler(next)
 			done := make(chan error, 1)
@@ -225,7 +230,7 @@ func TestNewServer_arsEnabled(t *testing.T) {
 				wire.DefaultSNACRateLimits(), nil, nil,
 				func(ctx context.Context, instance *state.SessionInstance) error { return nil },
 				func(ctx context.Context, instance *state.SessionInstance) {},
-				NewARSServer(slog.Default(), tt.arsEnabled, testARSDetectTimeout, 0, nil),
+				NewARSServer(slog.Default(), tt.arsEnabled, testARSDetectTimeout, unlimitedQuota(), nil),
 			)
 			conn := fakeConn{Conn: serverConn, remote: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 40000}}
 			done := make(chan struct{})
@@ -261,11 +266,35 @@ func arsSignIn(sessionRetriever *mockSessionRetriever, name, ip string) *state.S
 	sess := state.NewSession()
 	ident := state.NewIdentScreenName(name)
 	sess.SetIdentScreenName(ident)
+	sess.SetDisplayScreenName(state.DisplayScreenName(name))
 	instance := sess.AddInstance()
 	addr := netip.AddrPortFrom(netip.MustParseAddr(ip), 5190)
 	instance.SetRemoteAddr(&addr)
 	sessionRetriever.EXPECT().RetrieveSession(ident).Return(sess).Maybe()
 	return instance
+}
+
+// arsRendezvousCancel reads the cancel for the rendezvous under cookie that
+// the proxy sends instance, as from the user named from.
+func arsRendezvousCancel(t *testing.T, instance *state.SessionInstance, from string, cookie [8]byte) {
+	t.Helper()
+	select {
+	case msg := <-instance.ReceiveMessage():
+		body := msg.Body.(wire.SNAC_0x04_0x07_ICBMChannelMsgToClient)
+		assert.Equal(t, wire.ICBMChannelRendezvous, body.ChannelID)
+		assert.Equal(t, from, body.ScreenName)
+		data, _ := body.Bytes(wire.ICBMTLVData)
+		frag := wire.ICBMCh2Fragment{}
+		require.NoError(t, wire.UnmarshalBE(&frag, bytes.NewReader(data)))
+		assert.Equal(t, wire.ICBMRdvMessageCancel, frag.Type)
+		assert.Equal(t, cookie, frag.Cookie)
+		assert.Equal(t, [16]byte(wire.CapFileTransfer), frag.Capability)
+		reason, ok := frag.Uint16BE(wire.ICBMRdvTLVTagsCancelReason)
+		assert.True(t, ok)
+		assert.Equal(t, wire.ICBMRdvCancelReasonsUnknown, reason)
+	case <-time.After(time.Second):
+		t.Fatal("no cancel")
+	}
 }
 
 // arsTestEndpoint is the listener the test server's connections arrive on.
@@ -410,7 +439,7 @@ func TestARSServer_create(t *testing.T) {
 			sessionRetriever := newMockSessionRetriever(t)
 			arsSignIn(sessionRetriever, "alice", "198.51.100.1")
 			sessionRetriever.EXPECT().RetrieveSession(state.NewIdentScreenName("ghost")).Return(nil).Maybe()
-			s := NewARSServer(slog.Default(), true, testARSDetectTimeout, 0, sessionRetriever)
+			s := NewARSServer(slog.Default(), true, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
 
 			conn := arsDial(t, s, tt.from)
 			cookie := [8]byte{1, 2, 3, 4, 5, 6, 7, 8}
@@ -554,7 +583,7 @@ func TestARSServer_LinkARSRecipient(t *testing.T) {
 				"alice": arsSignIn(sessionRetriever, "alice", "198.51.100.1"),
 				"carol": arsSignIn(sessionRetriever, "carol", "198.51.100.3"),
 			}
-			s := NewARSServer(slog.Default(), true, testARSDetectTimeout, 0, sessionRetriever)
+			s := NewARSServer(slog.Default(), true, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
 			pin := arsCreate(t, arsDial(t, s, "198.51.100.1:40000"), "alice", cookie)
 
 			got := s.LinkARSRecipient(senders[tt.sender], state.NewIdentScreenName("bob"), tt.proposal(pin))
@@ -565,7 +594,7 @@ func TestARSServer_LinkARSRecipient(t *testing.T) {
 	t.Run("disabled proxy links no recipient", func(t *testing.T) {
 		sessionRetriever := newMockSessionRetriever(t)
 		alice := arsSignIn(sessionRetriever, "alice", "198.51.100.1")
-		s := NewARSServer(slog.Default(), false, testARSDetectTimeout, 0, sessionRetriever)
+		s := NewARSServer(slog.Default(), false, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
 
 		assert.False(t, s.LinkARSRecipient(alice, state.NewIdentScreenName("bob"), arsProposal(cookie, arsTestIP, 4321)))
 	})
@@ -573,7 +602,7 @@ func TestARSServer_LinkARSRecipient(t *testing.T) {
 	t.Run("session stays with the first user it was proposed to", func(t *testing.T) {
 		sessionRetriever := newMockSessionRetriever(t)
 		alice := arsSignIn(sessionRetriever, "alice", "198.51.100.1")
-		s := NewARSServer(slog.Default(), true, testARSDetectTimeout, 0, sessionRetriever)
+		s := NewARSServer(slog.Default(), true, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
 		pin := arsCreate(t, arsDial(t, s, "198.51.100.1:40000"), "alice", cookie)
 		frag := arsProposal(cookie, arsTestIP, pin)
 
@@ -637,7 +666,7 @@ func TestARSServer_join(t *testing.T) {
 			alice := arsSignIn(sessionRetriever, "alice", "198.51.100.1")
 			arsSignIn(sessionRetriever, "bob", "198.51.100.2")
 			arsSignIn(sessionRetriever, "carol", "198.51.100.3")
-			s := NewARSServer(slog.Default(), true, testARSDetectTimeout, 0, sessionRetriever)
+			s := NewARSServer(slog.Default(), true, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
 
 			creator := arsDial(t, s, "198.51.100.1:40000")
 			pin := arsCreate(t, creator, "alice", cookie)
@@ -679,7 +708,7 @@ func TestARSServer_proposalTimeout(t *testing.T) {
 	t.Run("session without a proposal ends", func(t *testing.T) {
 		sessionRetriever := newMockSessionRetriever(t)
 		arsSignIn(sessionRetriever, "alice", "198.51.100.1")
-		s := NewARSServer(slog.Default(), true, testARSDetectTimeout, 0, sessionRetriever)
+		s := NewARSServer(slog.Default(), true, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
 		s.limits.proposalTimeout = proposalTimeout
 
 		creator := arsDial(t, s, "198.51.100.1:40000")
@@ -694,7 +723,7 @@ func TestARSServer_proposalTimeout(t *testing.T) {
 	t.Run("proposed session waits for its joiner", func(t *testing.T) {
 		sessionRetriever := newMockSessionRetriever(t)
 		alice := arsSignIn(sessionRetriever, "alice", "198.51.100.1")
-		s := NewARSServer(slog.Default(), true, testARSDetectTimeout, 0, sessionRetriever)
+		s := NewARSServer(slog.Default(), true, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
 		s.limits.proposalTimeout = proposalTimeout
 
 		creator := arsDial(t, s, "198.51.100.1:40000")
@@ -711,7 +740,7 @@ func TestARSServer_proposalTimeout(t *testing.T) {
 }
 
 func TestARSServer_serve_frameTooLong(t *testing.T) {
-	s := NewARSServer(slog.Default(), true, testARSDetectTimeout, 0, nil)
+	s := NewARSServer(slog.Default(), true, testARSDetectTimeout, unlimitedQuota(), nil)
 	conn := arsDial(t, s, "198.51.100.1:40000")
 
 	require.NoError(t, wire.MarshalBE(wire.ARSFrameHeader{
@@ -767,7 +796,7 @@ func TestARSServer_pendingLimits(t *testing.T) {
 			arsSignIn(sessionRetriever, "alice", "198.51.100.1")
 			arsSignIn(sessionRetriever, "bob", "198.51.100.2")
 			arsSignIn(sessionRetriever, "carol", "198.51.100.3")
-			s := NewARSServer(slog.Default(), true, testARSDetectTimeout, 0, sessionRetriever)
+			s := NewARSServer(slog.Default(), true, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
 			s.limits.maxPending = tt.maxPending
 			s.limits.maxPendingPerIP = tt.maxPendingPerIP
 
@@ -790,7 +819,7 @@ func TestARSServer_splicesPerUser(t *testing.T) {
 	alice := arsSignIn(sessionRetriever, "alice", "198.51.100.1")
 	bob := arsSignIn(sessionRetriever, "bob", "198.51.100.2")
 	carol := arsSignIn(sessionRetriever, "carol", "198.51.100.3")
-	s := NewARSServer(slog.Default(), true, testARSDetectTimeout, 0, sessionRetriever)
+	s := NewARSServer(slog.Default(), true, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
 	s.limits.maxSplicesPerUser = 1
 
 	creator, _ := arsOpenSplice(t, s, alice, bob, [8]byte{1})
@@ -829,6 +858,8 @@ func TestSplice_limits(t *testing.T) {
 		// drive plays the two clients. done closes when the splice ends.
 		drive     func(t *testing.T, peerA, peerB net.Conn, done <-chan struct{})
 		wantEnded error
+		// wantCancel is whether the clients are sent a cancel.
+		wantCancel bool
 	}{
 		{
 			name:           "stream that isn't Direct IM or a file transfer",
@@ -849,6 +880,7 @@ func TestSplice_limits(t *testing.T) {
 			bytesPerSecond: 1 << 20,
 			drive:          func(t *testing.T, peerA, peerB net.Conn, done <-chan struct{}) {},
 			wantEnded:      errARSIdle,
+			wantCancel:     true,
 		},
 		{
 			name:           "one client sending keeps the splice open",
@@ -868,7 +900,8 @@ func TestSplice_limits(t *testing.T) {
 				default:
 				}
 			},
-			wantEnded: errARSIdle,
+			wantEnded:  errARSIdle,
+			wantCancel: true,
 		},
 		{
 			name:           "throughput stays at the limit",
@@ -890,6 +923,24 @@ func TestSplice_limits(t *testing.T) {
 			},
 			wantEnded: io.EOF,
 		},
+		{
+			name:           "a client stops reading while the other sends",
+			idleTimeout:    200 * time.Millisecond,
+			bytesPerSecond: 1 << 20,
+			drive: func(t *testing.T, peerA, peerB net.Conn, done <-chan struct{}) {
+				go func() { _, _ = io.Copy(io.Discard, peerA) }()
+				go func() { _, _ = peerA.Write([]byte("OFT2")) }()
+				// peerB keeps sending, but never reads what peerA sent
+				for {
+					if _, err := peerB.Write([]byte("ODC2")); err != nil {
+						return
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
+			},
+			wantEnded:  errARSStalled,
+			wantCancel: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -899,9 +950,12 @@ func TestSplice_limits(t *testing.T) {
 			defer func() { _ = peerB.Close() }()
 
 			var ended error
+			var cancelled atomic.Bool
+			p := testARSPipe(tt.idleTimeout, tt.bytesPerSecond)
+			p.cancel = func() { cancelled.Store(true) }
 			done := make(chan struct{})
 			go func() {
-				_, _, ended = testARSPipe(tt.idleTimeout, tt.bytesPerSecond).splice(context.Background(), a, b)
+				_, _, ended = p.splice(context.Background(), a, b)
 				close(done)
 			}()
 
@@ -909,6 +963,7 @@ func TestSplice_limits(t *testing.T) {
 			select {
 			case <-done:
 				assert.ErrorIs(t, ended, tt.wantEnded)
+				assert.Equal(t, tt.wantCancel, cancelled.Load())
 			case <-time.After(2 * time.Second):
 				t.Fatal("splice kept running")
 			}
@@ -923,24 +978,8 @@ func testARSPipe(idleTimeout time.Duration, bytesPerSecond int) *arsPipe {
 		limiter:     rate.NewLimiter(rate.Limit(bytesPerSecond), arsCopyBufferLen),
 		chargeA:     func(int) error { return nil },
 		chargeB:     func(int) error { return nil },
+		cancel:      func() {},
 	}
-}
-
-func TestARSUsage_add(t *testing.T) {
-	now := time.Date(2026, 12, 26, 23, 59, 0, 0, time.UTC)
-	usage := &arsUsage{now: func() time.Time { return now }, bytes: make(map[state.IdentScreenName]int64)}
-	alice, bob := state.NewIdentScreenName("alice"), state.NewIdentScreenName("bob")
-
-	assert.True(t, usage.add(alice, 100, 150))
-	assert.True(t, usage.add(alice, 50, 150))
-	assert.False(t, usage.add(alice, 1, 150))
-	assert.True(t, usage.add(bob, 150, 150))
-	assert.Equal(t, int64(150), usage.bytes[alice], "bytes over the limit aren't counted")
-
-	// the counts start over at midnight UTC
-	now = now.Add(2 * time.Minute)
-	assert.True(t, usage.add(alice, 150, 150))
-	assert.False(t, usage.add(alice, 1, 150))
 }
 
 func TestARSServer_dailyLimit(t *testing.T) {
@@ -955,22 +994,22 @@ func TestARSServer_dailyLimit(t *testing.T) {
 		_, err := io.ReadFull(to, make([]byte, size))
 		return err == nil
 	}
-	// newServer returns a proxy with four users signed on and the daily
-	// limit set.
-	newServer := func(t *testing.T, limit, uncounted int64) (s *ARSServer, alice, bob, carol, dave *state.SessionInstance) {
+	// newServer returns a proxy with four users signed on and a daily limit
+	// of limit bytes, with days read from now.
+	newServer := func(t *testing.T, limit, uncounted int64, now func() time.Time) (s *ARSServer, alice, bob, carol, dave *state.SessionInstance) {
 		sessionRetriever := newMockSessionRetriever(t)
 		alice = arsSignIn(sessionRetriever, "alice", "198.51.100.1")
 		bob = arsSignIn(sessionRetriever, "bob", "198.51.100.2")
 		carol = arsSignIn(sessionRetriever, "carol", "198.51.100.3")
 		dave = arsSignIn(sessionRetriever, "dave", "198.51.100.4")
-		s = NewARSServer(slog.Default(), true, testARSDetectTimeout, 0, sessionRetriever)
-		s.limits.dailyBytesPerUser = limit
+		s = NewARSServer(slog.Default(), true, testARSDetectTimeout, state.NewTransferQuota(limit, now), sessionRetriever)
 		s.limits.uncountedBytes = uncounted
+		s.cancelWait = 0
 		return s, alice, bob, carol, dave
 	}
 
 	t.Run("a splice ends when its bytes take the sender over the limit", func(t *testing.T) {
-		s, alice, bob, _, _ := newServer(t, limit, 0)
+		s, alice, bob, _, _ := newServer(t, limit, 0, time.Now)
 
 		creator, joiner := arsOpenSplice(t, s, alice, bob, [8]byte{1})
 		assert.True(t, send(creator, joiner, 60*1024))
@@ -979,7 +1018,7 @@ func TestARSServer_dailyLimit(t *testing.T) {
 	})
 
 	t.Run("bytes count across the sender's splices", func(t *testing.T) {
-		s, alice, bob, carol, _ := newServer(t, limit, 0)
+		s, alice, bob, carol, _ := newServer(t, limit, 0, time.Now)
 
 		// alice sends 60 KB to bob, then can't send 60 KB more to carol,
 		// whichever of them opened the session
@@ -994,8 +1033,8 @@ func TestARSServer_dailyLimit(t *testing.T) {
 	})
 
 	t.Run("a user at the limit receives, and sends the uncounted bytes of each splice", func(t *testing.T) {
-		s, alice, _, _, dave := newServer(t, limit, 1024)
-		s.usage.add(alice.IdentScreenName(), limit, limit)
+		s, alice, _, _, dave := newServer(t, limit, 1024, time.Now)
+		require.True(t, s.quota.Charge(alice.IdentScreenName(), limit))
 
 		// alice joins a session and opens one
 		for i, users := range [][2]*state.SessionInstance{{dave, alice}, {alice, dave}} {
@@ -1012,11 +1051,10 @@ func TestARSServer_dailyLimit(t *testing.T) {
 	})
 
 	t.Run("the limit starts over the next day", func(t *testing.T) {
-		s, alice, bob, _, _ := newServer(t, limit, 0)
 		var day atomic.Int64
-		s.usage.now = func() time.Time {
+		s, alice, bob, _, _ := newServer(t, limit, 0, func() time.Time {
 			return time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC).AddDate(0, 0, int(day.Load()))
-		}
+		})
 
 		creator, joiner := arsOpenSplice(t, s, alice, bob, [8]byte{1})
 		assert.True(t, send(creator, joiner, 60*1024))
@@ -1028,13 +1066,63 @@ func TestARSServer_dailyLimit(t *testing.T) {
 	})
 
 	t.Run("0 means no limit", func(t *testing.T) {
-		s, alice, bob, _, _ := newServer(t, 0, 0)
+		s, alice, bob, _, _ := newServer(t, 0, 0, time.Now)
 
 		creator, joiner := arsOpenSplice(t, s, alice, bob, [8]byte{1})
 		for range 4 {
 			assert.True(t, send(creator, joiner, 60*1024))
 		}
 	})
+}
+
+// A splice that a limit cuts short sends both clients a cancel, and stays
+// open until the cancel has had cancelWait to arrive.
+func TestARSServer_cancelOnLimit(t *testing.T) {
+	tests := []struct {
+		name  string
+		tweak func(s *ARSServer)
+		// send has the creator send on its connection.
+		send func(creator net.Conn)
+	}{
+		{
+			name: "daily limit",
+			tweak: func(s *ARSServer) {
+				s.quota = state.NewTransferQuota(16*1024, time.Now)
+				s.limits.uncountedBytes = 0
+			},
+			send: func(creator net.Conn) {
+				go func() { _, _ = creator.Write(append([]byte("OFT2"), make([]byte, 64*1024)...)) }()
+			},
+		},
+		{
+			name:  "idle",
+			tweak: func(s *ARSServer) { s.limits.fileIdleTimeout = 50 * time.Millisecond },
+			send:  func(creator net.Conn) {},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sessionRetriever := newMockSessionRetriever(t)
+			alice := arsSignIn(sessionRetriever, "alice", "198.51.100.1")
+			bob := arsSignIn(sessionRetriever, "bob", "198.51.100.2")
+			s := NewARSServer(slog.New(slog.DiscardHandler), true, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
+			s.cancelWait = 300 * time.Millisecond
+			tt.tweak(s)
+			cookie := [8]byte{1}
+			creator, joiner := arsOpenSplice(t, s, alice, bob, cookie)
+			go func() { _, _ = io.Copy(io.Discard, joiner) }()
+			tt.send(creator)
+
+			arsRendezvousCancel(t, alice, "bob", cookie)
+			arsRendezvousCancel(t, bob, "alice", cookie)
+			require.NoError(t, creator.SetReadDeadline(time.Now().Add(50*time.Millisecond)))
+			_, err := creator.Read(make([]byte, 1))
+			assert.ErrorIs(t, err, os.ErrDeadlineExceeded, "the splice stays open after the cancel")
+			require.NoError(t, creator.SetReadDeadline(time.Now().Add(2*time.Second)))
+			_, err = creator.Read(make([]byte, 1))
+			assert.ErrorIs(t, err, io.EOF, "the splice closes after the cancel")
+		})
+	}
 }
 
 // TestARSServer_sessionCleanup ends sessions every way they can end and
@@ -1051,14 +1139,13 @@ func TestARSServer_sessionCleanup(t *testing.T) {
 	}
 
 	tests := []struct {
-		name   string
-		limits func(limits *arsLimits)
+		name string
+		// tweak sets the limits s runs with.
+		tweak  func(s *ARSServer)
 		rounds int
 		// run ends sessions on s. The proxy has to clean up after it without
 		// the connections run leaves open being closed.
 		run func(t *testing.T, s *ARSServer, alice, bob *state.SessionInstance)
-		// wantUsers is the most users the usage table holds afterwards
-		wantUsers int
 	}{
 		{
 			name:   "creator hangs up before its proposal",
@@ -1088,7 +1175,7 @@ func TestARSServer_sessionCleanup(t *testing.T) {
 		},
 		{
 			name:   "no proposal arrives",
-			limits: func(limits *arsLimits) { limits.proposalTimeout = 50 * time.Millisecond },
+			tweak:  func(s *ARSServer) { s.limits.proposalTimeout = 50 * time.Millisecond },
 			rounds: 4,
 			run: func(t *testing.T, s *ARSServer, alice, bob *state.SessionInstance) {
 				conn := arsDial(t, s, aliceAddr)
@@ -1162,30 +1249,35 @@ func TestARSServer_sessionCleanup(t *testing.T) {
 		},
 		{
 			name:   "splice goes idle",
-			limits: func(limits *arsLimits) { limits.fileIdleTimeout = 50 * time.Millisecond },
+			tweak:  func(s *ARSServer) { s.limits.fileIdleTimeout = 50 * time.Millisecond },
 			rounds: 4,
 			run: func(t *testing.T, s *ARSServer, alice, bob *state.SessionInstance) {
 				arsOpenSplice(t, s, alice, bob, [8]byte{1})
+				arsRendezvousCancel(t, alice, "bob", [8]byte{1})
+				arsRendezvousCancel(t, bob, "alice", [8]byte{1})
 			},
 		},
 		{
 			name:   "joiner stops reading",
-			limits: func(limits *arsLimits) { limits.fileIdleTimeout = 100 * time.Millisecond },
+			tweak:  func(s *ARSServer) { s.limits.fileIdleTimeout = 100 * time.Millisecond },
 			rounds: 4,
 			run: func(t *testing.T, s *ARSServer, alice, bob *state.SessionInstance) {
 				creator, _ := arsOpenSplice(t, s, alice, bob, [8]byte{1})
 				go func() { _, _ = creator.Write(append([]byte("OFT2"), make([]byte, 64*1024)...)) }()
+				arsRendezvousCancel(t, alice, "bob", [8]byte{1})
+				arsRendezvousCancel(t, bob, "alice", [8]byte{1})
 			},
 		},
 		{
-			name:      "sender reaches the daily limit",
-			limits:    func(limits *arsLimits) { limits.dailyBytesPerUser = 16 * 1024 },
-			rounds:    4,
-			wantUsers: 1,
+			name:   "sender reaches the daily limit",
+			tweak:  func(s *ARSServer) { s.quota = state.NewTransferQuota(16*1024, time.Now) },
+			rounds: 4,
 			run: func(t *testing.T, s *ARSServer, alice, bob *state.SessionInstance) {
 				creator, joiner := arsOpenSplice(t, s, alice, bob, [8]byte{1})
 				go func() { _, _ = creator.Write(append([]byte("OFT2"), make([]byte, 256*1024)...)) }()
 				go func() { _, _ = io.Copy(io.Discard, joiner) }()
+				arsRendezvousCancel(t, alice, "bob", [8]byte{1})
+				arsRendezvousCancel(t, bob, "alice", [8]byte{1})
 			},
 		},
 		{
@@ -1248,9 +1340,10 @@ func TestARSServer_sessionCleanup(t *testing.T) {
 			sessionRetriever := newMockSessionRetriever(t)
 			alice := arsSignIn(sessionRetriever, "alice", "198.51.100.1")
 			bob := arsSignIn(sessionRetriever, "bob", "198.51.100.2")
-			s := NewARSServer(slog.New(slog.DiscardHandler), true, testARSDetectTimeout, 0, sessionRetriever)
-			if tt.limits != nil {
-				tt.limits(&s.limits)
+			s := NewARSServer(slog.New(slog.DiscardHandler), true, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
+			s.cancelWait = 0
+			if tt.tweak != nil {
+				tt.tweak(s)
 			}
 			for range tt.rounds {
 				tt.run(t, s, alice, bob)
@@ -1259,9 +1352,6 @@ func TestARSServer_sessionCleanup(t *testing.T) {
 					defer s.mu.Unlock()
 					return len(s.sessions) == 0 && len(s.splicesPerUser) == 0
 				}, 5*time.Second, 2*time.Millisecond, "sessions or splices left behind")
-				s.usage.mu.Lock()
-				assert.LessOrEqual(t, len(s.usage.bytes), tt.wantUsers)
-				s.usage.mu.Unlock()
 			}
 		})
 	}
@@ -1286,7 +1376,7 @@ func (arsPanicConn) Write([]byte) (int, error) {
 func TestARSServer_serveCreator_panic(t *testing.T) {
 	sessionRetriever := newMockSessionRetriever(t)
 	arsSignIn(sessionRetriever, "alice", "198.51.100.1")
-	s := NewARSServer(slog.New(slog.DiscardHandler), true, testARSDetectTimeout, 0, sessionRetriever)
+	s := NewARSServer(slog.New(slog.DiscardHandler), true, testARSDetectTimeout, unlimitedQuota(), sessionRetriever)
 
 	clientConn, serverConn := net.Pipe()
 	defer func() { _ = clientConn.Close() }()

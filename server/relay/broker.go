@@ -39,6 +39,21 @@ func (s *Server) BrokerRendezvous(instance *state.SessionInstance, recipient sta
 		return frag, false
 	}
 
+	// a refused offer goes on unchanged, for the clients to connect directly
+	refuse := func(reason string) (wire.ICBMCh2Fragment, bool) {
+		s.logger.Info("not relaying rendezvous",
+			"reason", reason,
+			"offerer", instance.IdentScreenName().String(),
+			"recipient", recipient.String(),
+			"cookie", fmt.Sprintf("%x", frag.Cookie))
+		return frag, false
+	}
+	for _, user := range senders(instance.IdentScreenName(), recipient, frag.Capability) {
+		if s.quota.Exhausted(user) {
+			return refuse(user.String() + " has reached the daily limit")
+		}
+	}
+
 	sess := &session{
 		cookie:       frag.Cookie,
 		offerer:      instance,
@@ -47,8 +62,8 @@ func (s *Server) BrokerRendezvous(instance *state.SessionInstance, recipient sta
 		recipientIPs: s.instanceIPs(recipient),
 		capability:   frag.Capability,
 	}
-	if !s.registry.reserve(sess, s.acceptTimeout) {
-		return frag, false
+	if err := s.registry.reserve(sess, s.acceptTimeout, s.limits); err != nil {
+		return refuse(err.Error())
 	}
 	tagsIn := tagList(frag)
 	s.setAddress(&frag)
@@ -93,6 +108,18 @@ func (s *Server) RefuseRendezvous(cookie uint64) {
 	}
 }
 
+// senders returns the users that send a transfer's content: the offerer for
+// Send File, the recipient for Get File, and both for Direct IM.
+func senders(offerer, recipient state.IdentScreenName, capability [16]byte) []state.IdentScreenName {
+	switch capability {
+	case wire.CapFileTransfer:
+		return []state.IdentScreenName{offerer}
+	case wire.CapFileSharing:
+		return []state.IdentScreenName{recipient}
+	}
+	return []state.IdentScreenName{offerer, recipient}
+}
+
 // setAddress writes the server's address into a rendezvous offer.
 func (s *Server) setAddress(frag *wire.ICBMCh2Fragment) {
 	ip := s.advertisedIP.As4()
@@ -121,14 +148,41 @@ func (s *Server) counterOffer(sess *session, logger *slog.Logger) {
 	frag.Append(wire.NewTLVBE(wire.ICBMRdvTLVTagsSeqNum, uint16(2)))
 	s.setAddress(&frag)
 
+	status := sendRendezvous(sess.offerer, recipient.TLVUserInfo(), frag)
+	logger.Info("sent counter-offer", "offerer", sess.offerer.IdentScreenName().String(), "status", status)
+}
+
+// cancelRendezvous tells both clients that their relay is over. To each it
+// reads as the other cancelling.
+func (s *Server) cancelRendezvous(sess *session) {
+	frag := wire.ICBMCh2Fragment{
+		Type:       wire.ICBMRdvMessageCancel,
+		Cookie:     sess.cookie,
+		Capability: sess.capability,
+	}
+	frag.Append(wire.NewTLVBE(wire.ICBMRdvTLVTagsCancelReason, wire.ICBMRdvCancelReasonsUnknown))
+
+	fromRecipient := wire.TLVUserInfo{ScreenName: sess.recipient.String()}
+	if recipient := s.sessionRetriever.RetrieveSession(sess.recipient); recipient != nil {
+		fromRecipient = recipient.TLVUserInfo()
+		fromOfferer := sess.offerer.Session().TLVUserInfo()
+		for _, instance := range recipient.Instances() {
+			sendRendezvous(instance, fromOfferer, frag)
+		}
+	}
+	sendRendezvous(sess.offerer, fromRecipient, frag)
+}
+
+// sendRendezvous delivers frag to instance as a rendezvous message from the
+// user from describes.
+func sendRendezvous(instance *state.SessionInstance, from wire.TLVUserInfo, frag wire.ICBMCh2Fragment) state.SessSendStatus {
 	msg := wire.SNAC_0x04_0x07_ICBMChannelMsgToClient{
-		Cookie:      binary.BigEndian.Uint64(sess.cookie[:]),
+		Cookie:      binary.BigEndian.Uint64(frag.Cookie[:]),
 		ChannelID:   wire.ICBMChannelRendezvous,
-		TLVUserInfo: recipient.TLVUserInfo(),
+		TLVUserInfo: from,
 	}
 	msg.Append(wire.NewTLVBE(wire.ICBMTLVData, frag))
-
-	status := sess.offerer.RelayMessageToInstance(wire.SNACMessage{
+	return instance.RelayMessageToInstance(wire.SNACMessage{
 		Frame: wire.SNACFrame{
 			FoodGroup: wire.ICBM,
 			SubGroup:  wire.ICBMChannelMsgToClient,
@@ -136,7 +190,6 @@ func (s *Server) counterOffer(sess *session, logger *slog.Logger) {
 		},
 		Body: msg,
 	})
-	logger.Info("sent counter-offer", "offerer", sess.offerer.IdentScreenName().String(), "status", status)
 }
 
 func (s *Server) instanceIPs(screenName state.IdentScreenName) []netip.Addr {

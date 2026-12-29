@@ -1423,21 +1423,32 @@ func TestConfigValidate_ARSDetectTimeout(t *testing.T) {
 	}
 }
 
-func TestConfigValidate_ARSDailyLimitMB(t *testing.T) {
+func TestConfigValidate_TransferDailyLimitMB(t *testing.T) {
 	tests := []struct {
 		name    string
-		enabled bool
+		ars     bool
+		relay   bool
 		limit   int
 		wantErr string
 	}{
-		{name: "enabled, positive", enabled: true, limit: 1024},
-		{name: "enabled, zero", enabled: true, limit: 0},
-		{name: "enabled, negative", enabled: true, limit: -1, wantErr: "invalid ARS_DAILY_LIMIT_MB -1: a number of megabytes, or 0 for no limit, is required when ARS_ENABLED is true"},
-		{name: "disabled, negative", enabled: false, limit: -1},
+		{name: "ARS enabled, positive", ars: true, limit: 1024},
+		{name: "ARS enabled, zero", ars: true, limit: 0},
+		{name: "ARS enabled, negative", ars: true, limit: -1, wantErr: "invalid TRANSFER_DAILY_LIMIT_MB -1: a number of megabytes, or 0 for no limit, is required when RELAY_ENABLED or ARS_ENABLED is true"},
+		{name: "relay enabled, positive", relay: true, limit: 1024},
+		{name: "relay enabled, negative", relay: true, limit: -1, wantErr: "invalid TRANSFER_DAILY_LIMIT_MB -1: a number of megabytes, or 0 for no limit, is required when RELAY_ENABLED or ARS_ENABLED is true"},
+		{name: "both disabled, negative", limit: -1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := Config{APIListener: "127.0.0.1:8080", ARSEnabled: tt.enabled, ARSDetectTimeout: time.Second, ARSDailyLimitMB: tt.limit}
+			cfg := Config{
+				APIListener:          "127.0.0.1:8080",
+				ARSEnabled:           tt.ars,
+				ARSDetectTimeout:     time.Second,
+				RelayEnabled:         tt.relay,
+				RelayListeners:       []string{"0.0.0.0:4443"},
+				RelayAdvertisedIP:    "127.0.0.1",
+				TransferDailyLimitMB: tt.limit,
+			}
 			err := cfg.Validate()
 			if tt.wantErr == "" {
 				assert.NoError(t, err)

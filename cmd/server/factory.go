@@ -44,6 +44,7 @@ type Container struct {
 	rateLimitClasses       wire.RateLimitClasses
 	snacRateLimits         wire.SNACRateLimits
 	sqLiteUserStore        *state.SQLiteUserStore
+	transferQuota          *state.TransferQuota
 	webAPISessionManager   *webapi.SessionManager
 	Listeners              []config.ListenerGroup
 	webAPIListeners        []config.WebAPIListener
@@ -112,11 +113,13 @@ func MakeCommonDeps() (Container, error) {
 		c.sqLiteUserStore,
 	)
 
+	c.transferQuota = state.NewTransferQuota(int64(c.cfg.TransferDailyLimitMB)<<20, time.Now)
+
 	c.arsServer = oscar.NewARSServer(
 		c.logger.With("svc", "OSCAR"),
 		c.cfg.ARSEnabled,
 		c.cfg.ARSDetectTimeout,
-		int64(c.cfg.ARSDailyLimitMB)<<20,
+		c.transferQuota,
 		c.inMemorySessionManager,
 	)
 
@@ -274,6 +277,7 @@ func Relay(deps Container) *relay.Server {
 		deps.cfg.RelayAdvertisedPort,
 		deps.logger.With("svc", "Relay"),
 		deps.inMemorySessionManager,
+		deps.transferQuota,
 	)
 	deps.icbmSvc.SetRendezvousBroker(server)
 	return server
