@@ -48,6 +48,7 @@ type Container struct {
 	webAPISessionManager   *webapi.SessionManager
 	Listeners              []config.ListenerGroup
 	webAPIListeners        []config.WebAPIListener
+	relayListeners         []config.RelayListener
 	feedbagSvc             *foodgroup.FeedbagService
 	icqService             *foodgroup.ICQService
 }
@@ -77,6 +78,13 @@ func MakeCommonDeps() (Container, error) {
 	c.webAPIListeners, err = c.cfg.ParseWebAPIListeners()
 	if err != nil {
 		return c, fmt.Errorf("unable to parse web API listener config: %s", err.Error())
+	}
+
+	if c.cfg.RelayEnabled {
+		c.relayListeners, err = c.cfg.ParseRelayListeners()
+		if err != nil {
+			return c, fmt.Errorf("unable to parse relay listener config: %s", err.Error())
+		}
 	}
 
 	c.legacyCharset, err = c.cfg.ParseICBMLegacyCharset()
@@ -272,7 +280,7 @@ func getEnvOrDefault(key, defaultValue string) string {
 // direct offers through it. Config.Validate has checked the advertised address.
 func Relay(deps Container) *relay.Server {
 	server := relay.NewServer(
-		deps.cfg.RelayListeners,
+		deps.relayListeners,
 		netip.MustParseAddr(deps.cfg.RelayAdvertisedIP),
 		deps.cfg.RelayAdvertisedPort,
 		deps.logger.With("svc", "Relay"),

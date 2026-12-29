@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pires/go-proxyproto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/time/rate"
@@ -26,6 +28,13 @@ import (
 
 func startServer(t *testing.T, sessionRetriever SessionRetriever, tweak func(*Server)) (string, *Server) {
 	t.Helper()
+	return startListener(t, sessionRetriever, false, tweak)
+}
+
+// startListener starts a server on a listener that, with proxyProtocol set,
+// expects a PROXY protocol header on each connection.
+func startListener(t *testing.T, sessionRetriever SessionRetriever, proxyProtocol bool, tweak func(*Server)) (string, *Server) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	srv := newTestServer(sessionRetriever, discardLogger())
@@ -33,7 +42,7 @@ func startServer(t *testing.T, sessionRetriever SessionRetriever, tweak func(*Se
 		tweak(srv)
 	}
 	srv.listenWg.Add(1)
-	go srv.acceptLoop(ln)
+	go srv.acceptLoop(ln, proxyProtocol)
 	t.Cleanup(func() {
 		_ = ln.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -815,6 +824,78 @@ func TestServer_serve_sharedAddress(t *testing.T) {
 		_, _ = io.Copy(io.Discard, asAttacker)
 		assert.True(t, srv.quota.Exhausted(attacker.IdentScreenName()))
 		assert.False(t, srv.quota.Exhausted(victim.IdentScreenName()))
+	})
+}
+
+// dialProxied dials addr as a proxy would for a client at clientIP, sending
+// the PROXY protocol header first.
+func dialProxied(t *testing.T, addr, clientIP string, version byte) net.Conn {
+	t.Helper()
+	conn := dial(t, addr)
+	src := &net.TCPAddr{IP: net.ParseIP(clientIP), Port: 50000}
+	dst := conn.RemoteAddr().(*net.TCPAddr)
+	_, err := proxyproto.HeaderProxyFromAddrs(version, src, dst).WriteTo(conn)
+	require.NoError(t, err)
+	return conn
+}
+
+// Behind a proxy, both sides dial from the proxy's address, and the PROXY
+// protocol headers give the addresses the sessions were signed on from.
+func TestServer_serve_proxyProtocol(t *testing.T) {
+	for _, version := range []byte{1, 2} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			sessionRetriever := newMockSessionRetriever(t)
+			offerer := signIn(sessionRetriever, "offerer", "203.0.113.1")
+			accepter := signIn(sessionRetriever, "recipient", "203.0.113.2")
+			addr, srv := startListener(t, sessionRetriever, true, nil)
+			cookie := [8]byte{1}
+			_, ok := srv.BrokerRendezvous(offerer, state.NewIdentScreenName("recipient"), directOffer(cookie, wire.CapFileTransfer))
+			require.True(t, ok)
+			hold(t, srv, accepter, offerer, cookie)
+
+			recipient := dialProxied(t, addr, "203.0.113.2", version)
+			assert.Equal(t, cookie, counterOffer(t, offerer).Cookie)
+			sender := dialProxied(t, addr, "203.0.113.1", version)
+			exchange(t, recipient, sender)
+		})
+	}
+}
+
+func TestServer_serve_proxyProtocolMismatch(t *testing.T) {
+	cookie := [8]byte{1}
+	newServer := func(t *testing.T, proxyProtocol bool) (string, *Server, *state.SessionInstance) {
+		sessionRetriever := newMockSessionRetriever(t)
+		offerer := signIn(sessionRetriever, "offerer", "203.0.113.1")
+		accepter := signIn(sessionRetriever, "recipient", "203.0.113.2")
+		addr, srv := startListener(t, sessionRetriever, proxyProtocol, nil)
+		_, ok := srv.BrokerRendezvous(offerer, state.NewIdentScreenName("recipient"), directOffer(cookie, wire.CapFileTransfer))
+		require.True(t, ok)
+		hold(t, srv, accepter, offerer, cookie)
+		return addr, srv, offerer
+	}
+
+	t.Run("a connection without a header is dropped", func(t *testing.T) {
+		addr, _, offerer := newServer(t, true)
+		conn := dial(t, addr)
+		_, err := conn.Write(oftHeader(cookie))
+		require.NoError(t, err)
+		expectClosed(t, conn)
+		assert.Empty(t, offerer.ReceiveMessage())
+
+		// the session still waits for the recipient
+		dialProxied(t, addr, "203.0.113.2", 2)
+		counterOffer(t, offerer)
+	})
+
+	t.Run("a header on a listener that doesn't expect one is refused", func(t *testing.T) {
+		_, srv, offerer := newServer(t, false)
+		conn, client := tcpPair(t)
+		_, err := proxyproto.HeaderProxyFromAddrs(1,
+			&net.TCPAddr{IP: net.ParseIP("203.0.113.2"), Port: 50000}, client.RemoteAddr()).WriteTo(client)
+		require.NoError(t, err)
+		err = srv.serve(peerConn{Conn: conn, r: bufio.NewReader(conn)}, false, discardLogger())
+		assert.ErrorIs(t, err, errUnexpectedProxyHeader)
+		assert.Empty(t, offerer.ReceiveMessage())
 	})
 }
 

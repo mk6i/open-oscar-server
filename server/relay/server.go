@@ -4,6 +4,7 @@ package relay
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,8 +17,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pires/go-proxyproto"
 	"golang.org/x/time/rate"
 
+	"github.com/mk6i/open-oscar-server/config"
 	"github.com/mk6i/open-oscar-server/state"
 	"github.com/mk6i/open-oscar-server/wire"
 )
@@ -42,6 +45,9 @@ const (
 	// headerWait bounds the wait for the frame header that carries a client's
 	// cookie.
 	headerWait = 500 * time.Millisecond
+	// proxyHeaderWait bounds the wait for the PROXY protocol header, which a
+	// proxy sends as soon as it connects.
+	proxyHeaderWait = 10 * time.Second
 	// copyBufferLen is the most a relay reads from a connection at once.
 	copyBufferLen = 32 * 1024
 )
@@ -54,6 +60,9 @@ var (
 	// errHoldExpired means the sender paused while a byte was held back for
 	// an even-sized write.
 	errHoldExpired = errors.New("the held byte waited out evenWriteWait")
+	// errUnexpectedProxyHeader names the fix for a proxy that sends PROXY
+	// protocol headers to a listener that doesn't expect them.
+	errUnexpectedProxyHeader = errors.New("the connection starts with a PROXY protocol header. Append ?client_addr=proxy_protocol to this listener's RELAY_LISTENERS entry")
 )
 
 // limits bounds what the relay does for its users.
@@ -87,11 +96,11 @@ var defaultLimits = limits{
 	uncountedBytes:      8 * 1024,    // 8 KiB
 }
 
-// NewServer creates a relay server that listens on endpointCfg and writes
+// NewServer creates a relay server that listens on listeners and writes
 // advertisedIP and advertisedPort into the offers it relays. quota counts the
 // bytes each user sends through it against the daily limit.
 func NewServer(
-	endpointCfg []string,
+	listeners []config.RelayListener,
 	advertisedIP netip.Addr,
 	advertisedPort uint16,
 	logger *slog.Logger,
@@ -107,11 +116,12 @@ func NewServer(
 		cancelWait:       cancelWait,
 		closed:           make(chan struct{}),
 		conns:            make(map[net.Conn]struct{}),
-		endpointCfg:      endpointCfg,
 		headerWait:       headerWait,
+		listenerCfg:      listeners,
 		limits:           defaultLimits,
 		logger:           logger,
 		offererTimeout:   offererTimeout,
+		proxyHeaderWait:  proxyHeaderWait,
 		quota:            quota,
 		registry:         newRegistry(),
 		sessionRetriever: sessionRetriever,
@@ -126,11 +136,13 @@ type Server struct {
 	advertisedIP   netip.Addr
 	advertisedPort uint16
 	cancelWait     time.Duration
-	endpointCfg    []string
 	headerWait     time.Duration
 	limits         limits
+	listenerCfg    []config.RelayListener
 	logger         *slog.Logger
 	offererTimeout time.Duration
+	// proxyHeaderWait bounds the wait for a PROXY protocol header.
+	proxyHeaderWait time.Duration
 	// quota counts the bytes each user sends through relays against the
 	// daily limit.
 	quota            *state.TransferQuota
@@ -151,20 +163,21 @@ type Server struct {
 }
 
 func (s *Server) ListenAndServe() error {
-	for _, addr := range s.endpointCfg {
-		ln, err := net.Listen("tcp", addr)
+	for _, listener := range s.listenerCfg {
+		ln, err := net.Listen("tcp", listener.Address)
 		if err != nil {
 			s.cleanupListeners()
 			s.shutdownCancel()
-			return fmt.Errorf("failed to listen on %s: %w", addr, err)
+			return fmt.Errorf("failed to listen on %s: %w", listener.Address, err)
 		}
 		s.logger.Info("starting server",
-			"listen_address", addr,
+			"listen_address", listener.Address,
+			"proxy_protocol", listener.ProxyProtocol,
 			"advertised_ip", s.advertisedIP.String(),
 			"advertised_port", s.advertisedPort)
 		s.listeners = append(s.listeners, ln)
 		s.listenWg.Add(1)
-		go s.acceptLoop(ln)
+		go s.acceptLoop(ln, listener.ProxyProtocol)
 	}
 
 	<-s.closed // block until Shutdown is called
@@ -213,7 +226,9 @@ func (s *Server) cleanupListeners() {
 	s.listeners = nil
 }
 
-func (s *Server) acceptLoop(ln net.Listener) {
+// acceptLoop serves the connections ln accepts. With proxyProtocol set, each
+// starts with a PROXY protocol header carrying the client address.
+func (s *Server) acceptLoop(ln net.Listener, proxyProtocol bool) {
 	defer s.listenWg.Done()
 
 	for {
@@ -229,7 +244,7 @@ func (s *Server) acceptLoop(ln net.Listener) {
 			_ = conn.Close()
 			continue
 		}
-		go s.handleConnection(conn)
+		go s.handleConnection(conn, proxyProtocol)
 	}
 }
 
@@ -244,7 +259,7 @@ func (s *Server) trackConn(conn net.Conn) bool {
 	return true
 }
 
-func (s *Server) handleConnection(conn net.Conn) {
+func (s *Server) handleConnection(conn net.Conn, proxyProtocol bool) {
 	defer func() {
 		s.connMu.Lock()
 		delete(s.conns, conn)
@@ -254,40 +269,85 @@ func (s *Server) handleConnection(conn net.Conn) {
 		s.connWg.Done()
 	}()
 
+	peer := peerConn{Conn: conn, r: bufio.NewReader(conn)}
 	logger := s.logger.With("remote", conn.RemoteAddr().String(), "local", conn.LocalAddr().String())
+	if proxyProtocol {
+		remote, err := s.readProxyHeader(peer)
+		if err != nil {
+			logger.Warn("dropped a connection without a valid PROXY protocol header. Turn on PROXY protocol in the proxy in front of this listener (proxy_protocol on in nginx), or remove ?client_addr=proxy_protocol from its RELAY_LISTENERS entry",
+				"err", err.Error())
+			return
+		}
+		peer.remote = remote
+		logger = s.logger.With("remote", remote.String(), "proxy", conn.RemoteAddr().String(), "local", conn.LocalAddr().String())
+	}
 	logger.Info("relay connection opened")
-	if err := s.serve(conn, logger); err != nil {
+	if err := s.serve(peer, proxyProtocol, logger); err != nil {
 		logger.Info("relay connection ended", "err", err.Error())
 	}
 }
 
+// readProxyHeader reads the PROXY protocol (v1 or v2) header the proxy
+// prepends to conn, and returns the client address the header carries. A
+// LOCAL header, or one without a TCP source address, gives the proxy's address.
+func (s *Server) readProxyHeader(conn peerConn) (net.Addr, error) {
+	_ = conn.SetReadDeadline(time.Now().Add(s.proxyHeaderWait))
+	header, err := proxyproto.Read(conn.r)
+	_ = conn.SetReadDeadline(time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	if src, _, ok := header.TCPAddrs(); ok && !header.Command.IsLocal() {
+		return src, nil
+	}
+	return conn.Conn.RemoteAddr(), nil
+}
+
 // peerConn is a client's connection. Bytes it sends before the other side
-// arrives stay buffered for the relay.
+// arrives stay buffered for the relay. remote, when set, is the client address
+// from a PROXY protocol header.
 type peerConn struct {
 	net.Conn
-	r *bufio.Reader
+	r      *bufio.Reader
+	remote net.Addr
 }
 
 func (c peerConn) Read(b []byte) (int, error) {
 	return c.r.Read(b)
 }
 
+func (c peerConn) RemoteAddr() net.Addr {
+	if c.remote != nil {
+		return c.remote
+	}
+	return c.Conn.RemoteAddr()
+}
+
+// isProxyHeader reports whether b starts like a PROXY protocol v1 or v2 header.
+func isProxyHeader(b []byte) bool {
+	const v1, v2 = "PROXY ", "\r\n\r\n\x00\r\nQUIT\n"
+	return bytes.HasPrefix(b, []byte(v1)) || bytes.HasPrefix(b, []byte(v2))
+}
+
 // serve pairs a connection with the session ready for its address: the
 // recipient's once its accept is held, the offerer's once the recipient has
 // connected. If no session or more than one is ready, the cookie in its first
 // frame header picks the session, and a recipient's connection waits for the
-// accept.
-func (s *Server) serve(conn net.Conn, logger *slog.Logger) error {
-	ip, ok := remoteIP(conn.RemoteAddr())
+// accept. proxied reports that the listener took a PROXY protocol header off
+// the connection already.
+func (s *Server) serve(peer peerConn, proxied bool, logger *slog.Logger) error {
+	ip, ok := remoteIP(peer.RemoteAddr())
 	if !ok {
-		return fmt.Errorf("unusable address %s", conn.RemoteAddr())
+		return fmt.Errorf("unusable address %s", peer.RemoteAddr())
 	}
-	peer := peerConn{Conn: conn, r: bufio.NewReader(conn)}
 	sess, n := s.registry.find(ip, true)
 	if n != 1 {
-		_ = conn.SetReadDeadline(time.Now().Add(s.headerWait))
+		_ = peer.SetReadDeadline(time.Now().Add(s.headerWait))
 		header, _ := peer.r.Peek(20)
-		_ = conn.SetReadDeadline(time.Time{})
+		_ = peer.SetReadDeadline(time.Time{})
+		if !proxied && isProxyHeader(header) {
+			return errUnexpectedProxyHeader
+		}
 		if cookie, ok := frameCookie(header); ok {
 			if sess, _ = s.registry.lookup(cookie); sess == nil || !sess.awaits(ip, false) {
 				return errNoSession

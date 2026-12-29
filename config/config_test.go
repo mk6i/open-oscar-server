@@ -1327,6 +1327,35 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name: "valid config with a relay listener behind a proxy",
+			config: Config{
+				APIListener:       "127.0.0.1:8080",
+				RelayEnabled:      true,
+				RelayListeners:    []string{"0.0.0.0:4444?client_addr=proxy_protocol"},
+				RelayAdvertisedIP: "192.0.2.7",
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid relay - malformed listener",
+			config: Config{
+				APIListener:       "127.0.0.1:8080",
+				RelayEnabled:      true,
+				RelayListeners:    []string{"0.0.0.0:4444?client_addr=x_forwarded_for"},
+				RelayAdvertisedIP: "192.0.2.7",
+			},
+			wantErr:     true,
+			errContains: "invalid RELAY_LISTENERS entry",
+		},
+		{
+			name: "relay listeners unchecked while the relay is off",
+			config: Config{
+				APIListener:    "127.0.0.1:8080",
+				RelayListeners: []string{"0.0.0.0"},
+			},
+			wantErr: false,
+		},
+		{
 			name: "invalid relay - nowhere to listen",
 			config: Config{
 				APIListener:       "127.0.0.1:8080",
@@ -1544,6 +1573,66 @@ func TestParseWebAPIListeners(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("ParseWebAPIListeners() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseRelayListeners(t *testing.T) {
+	tests := []struct {
+		name        string
+		listeners   []string
+		want        []RelayListener
+		errContains string
+	}{
+		{
+			name:      "plain listeners",
+			listeners: []string{"0.0.0.0:4443", " 192.168.1.10:4444 "},
+			want: []RelayListener{
+				{Address: "0.0.0.0:4443"},
+				{Address: "192.168.1.10:4444"},
+			},
+		},
+		{
+			name:      "client address from PROXY protocol",
+			listeners: []string{"0.0.0.0:4444?client_addr=proxy_protocol", "0.0.0.0:4443"},
+			want: []RelayListener{
+				{Address: "0.0.0.0:4444", ProxyProtocol: true},
+				{Address: "0.0.0.0:4443"},
+			},
+		},
+		{
+			name:        "x_forwarded_for is not supported",
+			listeners:   []string{"0.0.0.0:4443?client_addr=x_forwarded_for"},
+			errContains: `invalid RELAY_LISTENERS entry "0.0.0.0:4443?client_addr=x_forwarded_for": client_addr must be "proxy_protocol" on this listener, got "x_forwarded_for"`,
+		},
+		{
+			name:        "missing port",
+			listeners:   []string{"0.0.0.0?client_addr=proxy_protocol"},
+			errContains: `invalid RELAY_LISTENERS entry "0.0.0.0?client_addr=proxy_protocol"`,
+		},
+		{
+			name:        "empty entry",
+			listeners:   []string{"0.0.0.0:4443", ""},
+			errContains: "invalid relay listeners \"0.0.0.0:4443,\": empty entry. Remove the trailing or doubled comma from RELAY_LISTENERS",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &Config{RelayListeners: tt.listeners}
+			got, err := c.ParseRelayListeners()
+			if tt.errContains != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.errContains) {
+					t.Fatalf("ParseRelayListeners() error = %v, want error containing %q", err, tt.errContains)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseRelayListeners() unexpected error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("ParseRelayListeners() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

@@ -235,9 +235,9 @@ type Config struct {
 
 	// Rendezvous relay configuration
 	RelayEnabled         bool     `envconfig:"RELAY_ENABLED" required:"false" default:"false" basic:"false" ssl:"false" description:"Enable the rendezvous relay, which carries Direct IM and file transfers through the server so clients need no port forwarding. When enabled, the server listens on RELAY_LISTENERS."`
-	RelayListeners       []string `envconfig:"RELAY_LISTENERS" required:"false" basic:"0.0.0.0:4443" ssl:"0.0.0.0:4443" description:"Network listeners for the rendezvous relay. Clients must reach them directly, not through a proxy. AIM 5.1 dials port 4443 for Direct IM, whatever port the offer names.\n\nFormat: Comma-separated list of hostname:port pairs.\n\nExamples:\n\t// All interfaces, the port AIM 5.1 dials\n\t0.0.0.0:4443"`
-	RelayAdvertisedIP    string   `envconfig:"RELAY_ADVERTISED_IP" required:"false" basic:"127.0.0.1" ssl:"127.0.0.1" description:"IPv4 address clients dial to reach the relay. Required when RELAY_ENABLED is true."`
-	RelayAdvertisedPort  uint16   `envconfig:"RELAY_ADVERTISED_PORT" required:"false" default:"4443" basic:"4443" ssl:"4443" description:"Port clients dial to reach the relay. Use a port in RELAY_LISTENERS."`
+	RelayListeners       []string `envconfig:"RELAY_LISTENERS" required:"false" basic:"0.0.0.0:4443" ssl:"0.0.0.0:4444?client_addr=proxy_protocol" description:"Network listeners for the rendezvous relay. AIM 5.1 dials port 4443 for Direct IM, whatever port the offer names.\n\nThe relay matches each connection to a user by its address, so a listener behind a proxy needs the client's address from PROXY protocol headers. Append ?client_addr=proxy_protocol if nginx sends PROXY protocol headers to this listener (proxy_protocol on).\n\nFormat: Comma-separated list of hostname:port pairs.\n\nExamples:\n\t// All interfaces, the port AIM 5.1 dials\n\t0.0.0.0:4443\n\t// Behind the bundled nginx config, which listens on 4443\n\t0.0.0.0:4444?client_addr=proxy_protocol"`
+	RelayAdvertisedIP    string   `envconfig:"RELAY_ADVERTISED_IP" required:"false" basic:"127.0.0.1" ssl:"127.0.0.1" description:"IPv4 address clients dial to reach the relay, or the proxy in front of it. Required when RELAY_ENABLED is true."`
+	RelayAdvertisedPort  uint16   `envconfig:"RELAY_ADVERTISED_PORT" required:"false" default:"4443" basic:"4443" ssl:"4443" description:"Port clients dial to reach the relay: a port in RELAY_LISTENERS, or the port the proxy in front of it listens on, such as 4443 in the bundled nginx config."`
 	TransferDailyLimitMB int      `envconfig:"TRANSFER_DAILY_LIMIT_MB" required:"false" default:"1024" basic:"1024" ssl:"1024" description:"The most megabytes a screen name can send in a day through the rendezvous relay (RELAY_ENABLED) and the AOL proxy server (ARS_ENABLED) together, over all of its Direct IM and file transfers. What it receives doesn't count, and neither do the first 8 KB it sends in each transfer, which cover the acknowledgements a file's receiver sends. A screen name that reaches the limit can't send more through either until the next day, but can still receive; the relay stops carrying its Direct IMs and the files it would send, so they fall back to a direct connection. Days start at midnight UTC, and the counts start over when the server restarts. 0 means no limit.\n\nUsed only when RELAY_ENABLED or ARS_ENABLED is true."`
 
 	// ICQ Legacy Protocol Configuration
@@ -295,37 +295,82 @@ type WebAPIListener struct {
 // given, and an empty address binds :80 on all interfaces, so empty entries are
 // rejected.
 func (c *Config) ParseWebAPIListeners() ([]WebAPIListener, error) {
-	const validFormat = "Valid format: HOST:PORT[?client_addr=x_forwarded_for] (e.g., 0.0.0.0:8081)"
+	entries, err := parseHostPortListeners("WEBAPI_LISTENERS", "web API listeners", c.WebAPIListeners,
+		clientAddrForwardedFor, "0.0.0.0:8081")
+	if err != nil {
+		return nil, err
+	}
+	listeners := make([]WebAPIListener, 0, len(entries))
+	for _, e := range entries {
+		listeners = append(listeners, WebAPIListener{Address: e.addr, ForwardedFor: e.clientAddr})
+	}
+	return listeners, nil
+}
 
-	listeners := make([]WebAPIListener, 0, len(c.WebAPIListeners))
-	for _, entry := range c.WebAPIListeners {
+// RelayListener is a rendezvous relay socket. ProxyProtocol means each
+// connection starts with a PROXY protocol header carrying the client address.
+type RelayListener struct {
+	Address       string
+	ProxyProtocol bool
+}
+
+// ParseRelayListeners parses RELAY_LISTENERS: HOST:PORT entries, each with an
+// optional ?client_addr=proxy_protocol parameter.
+func (c *Config) ParseRelayListeners() ([]RelayListener, error) {
+	entries, err := parseHostPortListeners("RELAY_LISTENERS", "relay listeners", c.RelayListeners,
+		clientAddrProxyProtocol, "0.0.0.0:4443")
+	if err != nil {
+		return nil, err
+	}
+	listeners := make([]RelayListener, 0, len(entries))
+	for _, e := range entries {
+		listeners = append(listeners, RelayListener{Address: e.addr, ProxyProtocol: e.clientAddr})
+	}
+	return listeners, nil
+}
+
+// hostPortListener is an entry of a HOST:PORT listener variable. clientAddr
+// reports that the entry sets its client_addr parameter.
+type hostPortListener struct {
+	addr       string
+	clientAddr bool
+}
+
+// parseHostPortListeners parses the entries of the listener variable varName,
+// described as what in errors: HOST:PORT, each with an optional
+// ?client_addr=<source> parameter.
+func parseHostPortListeners(varName, what string, entries []string, source, example string) ([]hostPortListener, error) {
+	validFormat := fmt.Sprintf("Valid format: HOST:PORT[?client_addr=%s] (e.g., %s)", source, example)
+
+	listeners := make([]hostPortListener, 0, len(entries))
+	for _, entry := range entries {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
-			return nil, fmt.Errorf("invalid web API listeners %q: empty entry. Remove the trailing or doubled comma from WEBAPI_LISTENERS", strings.Join(c.WebAPIListeners, ","))
+			return nil, fmt.Errorf("invalid %s %q: empty entry. Remove the trailing or doubled comma from %s", what, strings.Join(entries, ","), varName)
 		}
 
 		addr, rawQuery, _ := strings.Cut(entry, "?")
 		addr = strings.TrimSpace(addr)
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
-			return nil, fmt.Errorf("invalid WEBAPI_LISTENERS entry %q: %v. %s", entry, err, validFormat)
+			return nil, fmt.Errorf("invalid %s entry %q: %v. %s", varName, entry, err, validFormat)
 		}
 		if host == "" {
-			return nil, fmt.Errorf("invalid WEBAPI_LISTENERS entry %q: missing host. %s", entry, validFormat)
+			return nil, fmt.Errorf("invalid %s entry %q: missing host. %s", varName, entry, validFormat)
 		}
 		if port == "" {
-			return nil, fmt.Errorf("invalid WEBAPI_LISTENERS entry %q: missing port. %s", entry, validFormat)
+			return nil, fmt.Errorf("invalid %s entry %q: missing port. %s", varName, entry, validFormat)
 		}
 		if _, err := net.LookupPort("tcp", port); err != nil {
-			return nil, fmt.Errorf("invalid WEBAPI_LISTENERS entry %q: invalid port %q. %s", entry, port, validFormat)
+			return nil, fmt.Errorf("invalid %s entry %q: invalid port %q. %s", varName, entry, port, validFormat)
 		}
 
-		forwardedFor, err := clientAddrParam(rawQuery, clientAddrForwardedFor)
+		clientAddr, err := clientAddrParam(rawQuery, source)
 		if err != nil {
-			return nil, fmt.Errorf("invalid WEBAPI_LISTENERS entry %q: %v. %s", entry, err, validFormat)
+			return nil, fmt.Errorf("invalid %s entry %q: %v. %s", varName, entry, err, validFormat)
 		}
 
-		listeners = append(listeners, WebAPIListener{Address: addr, ForwardedFor: forwardedFor})
+		listeners = append(listeners, hostPortListener{addr: addr, clientAddr: clientAddr})
 	}
 	return listeners, nil
 }
@@ -682,6 +727,9 @@ func (c *Config) Validate() error {
 	if c.RelayEnabled {
 		if len(c.RelayListeners) == 0 {
 			return errors.New("RELAY_ENABLED needs RELAY_LISTENERS")
+		}
+		if _, err := c.ParseRelayListeners(); err != nil {
+			return err
 		}
 		ip, err := netip.ParseAddr(c.RelayAdvertisedIP)
 		if err != nil || !ip.Is4() {

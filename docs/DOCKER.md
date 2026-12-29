@@ -22,7 +22,7 @@ cd open-oscar-server
 This builds Docker images for:
 
 - Certificate generation
-- SSL termination and HTTP routing (nginx, ports 80/443/5190/5193)
+- SSL termination and HTTP routing (nginx, ports 80/443/5190/5193, plus 4443 for the rendezvous relay)
 - The Open OSCAR Server runtime
 
 ```bash
