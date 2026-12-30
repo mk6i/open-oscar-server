@@ -11,12 +11,15 @@ builds:
       - linux
     goarch:
       - amd64
+      - arm64
       - arm
     goarm:
       - "7"
     main: ./cmd/server
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
   - id: macos
     binary: open_oscar_server
     goos:
@@ -27,6 +30,8 @@ builds:
     main: ./cmd/server
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
   - id: windows
     binary: open_oscar_server
     goos:
@@ -36,6 +41,8 @@ builds:
     main: ./cmd/server
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     hooks:
       post:
         - cmd: bash ./scripts/sign_windows.sh "{{ .Path }}"
@@ -56,7 +63,9 @@ archives:
         strip_parent: true
     name_template: >-
       {{ .Binary }}.{{ .Version }}.{{ .Os }}.
-      {{- if eq .Arch "amd64" }}x86_64{{ else }}arm64_arm7_raspberry_pi{{ end }}
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else if eq .Arch "arm64" }}arm64
+      {{- else }}armv7_raspberry_pi{{ end }}
   - id: macos
     ids:
       - macos
