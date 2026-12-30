@@ -1251,19 +1251,23 @@ func (s OSCARProxy) NewBuddies(ctx context.Context, me *tocConn, args []byte) []
 		fl.AddGroup(groupName)
 
 		for _, buddy := range buddies {
-			// Parse buddy entry (may contain alias/note: b:buddy:alias:::::note)
-			parts := strings.Split(buddy, ":")
-			buddyName := parts[0]
+			// Parse buddy entry (may contain alias/note: b:buddy:alias:::::note
+			// or b:buddy:::::note)
+			buddyName, rest, _ := strings.Cut(buddy, ":")
 			if buddyName == "" {
 				continue
 			}
 
 			var alias, note string
-			if len(parts) > 1 {
-				alias = parts[1]
-			}
-			if len(parts) > 6 {
-				note = parts[6]
+			if after, ok := strings.CutPrefix(rest, "::::"); ok && !strings.HasPrefix(after, ":") {
+				note = after // no alias
+			} else {
+				// the note is the last field and may contain colons
+				fields := strings.SplitN(rest, ":", 6)
+				alias = fields[0]
+				if len(fields) > 5 {
+					note = fields[5]
+				}
 			}
 			inserted, err := fl.AddBuddy(groupName, buddyName, alias, note)
 			if err != nil {
