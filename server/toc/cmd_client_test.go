@@ -2695,6 +2695,52 @@ func TestOSCARProxy_RecvClientCmd_RemoveBuddy2(t *testing.T) {
 			},
 		},
 		{
+			name:     "removes buddy from group with escaped characters in its name",
+			me:       newTestSession("me"),
+			givenCmd: []byte(`toc2_remove_buddy friend2 "Friends \(old\)"`),
+			wantMsg:  []string{},
+			mockParams: mockParams{
+				feedBagParams: feedBagParams{
+					feedbagParams: feedbagParams{
+						{
+							results: []wire.FeedbagItem{
+								{
+									Name: "Friends (old)", GroupID: 100, ItemID: 0, ClassID: wire.FeedbagClassIdGroup,
+									TLVLBlock: wire.TLVLBlock{TLVList: wire.TLVList{wire.NewTLVBE(wire.FeedbagAttributesOrder, []uint16{1, 2, 3})}},
+								},
+								{ItemID: 1, ClassID: wire.FeedbagClassIdBuddy, GroupID: 100, Name: "friend1", TLVLBlock: wire.TLVLBlock{}},
+								{ItemID: 2, ClassID: wire.FeedbagClassIdBuddy, GroupID: 100, Name: "friend2", TLVLBlock: wire.TLVLBlock{}},
+								{ItemID: 3, ClassID: wire.FeedbagClassIdBuddy, GroupID: 100, Name: "friend3", TLVLBlock: wire.TLVLBlock{}},
+							},
+						},
+					},
+					deleteFeedbagParams: deleteFeedbagParams{
+						{
+							frame: wire.SNACFrame{FoodGroup: wire.Feedbag, SubGroup: wire.FeedbagDeleteItem},
+							inBody: wire.SNAC_0x13_0x0A_FeedbagDeleteItem{
+								Items: []wire.FeedbagItem{
+									{ItemID: 2, ClassID: wire.FeedbagClassIdBuddy, GroupID: 100, Name: "friend2", TLVLBlock: wire.TLVLBlock{}},
+								},
+							},
+							err: nil,
+						},
+					},
+					upsertFeedbagParams: upsertFeedbagParams{
+						{
+							frame: wire.SNACFrame{FoodGroup: wire.Feedbag, SubGroup: wire.FeedbagUpdateItem},
+							items: []wire.FeedbagItem{
+								{
+									Name: "Friends (old)", GroupID: 100, ItemID: 0, ClassID: wire.FeedbagClassIdGroup,
+									TLVLBlock: wire.TLVLBlock{TLVList: wire.TLVList{wire.NewTLVBE(wire.FeedbagAttributesOrder, []uint16{1, 3})}},
+								},
+							},
+							err: nil,
+						},
+					},
+				},
+			},
+		},
+		{
 			name:       "parseArgs error returns internal error",
 			me:         newTestSession("me"),
 			givenCmd:   []byte("toc2_remove_buddy \"unclosed"),
