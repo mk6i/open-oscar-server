@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -109,6 +110,11 @@ func MakeCommonDeps() (Container, error) {
 	c.rateLimitClasses = wire.DefaultRateLimitClasses()
 	c.snacRateLimits = wire.DefaultSNACRateLimits()
 
+	buddyListPictureHash, err := hex.DecodeString(c.cfg.BuddyListPictureHash)
+	if err != nil {
+		return c, fmt.Errorf("unable to parse BUDDY_LIST_PICTURE_HASH: %s", err.Error())
+	}
+
 	c.feedbagSvc = foodgroup.NewFeedbagService(
 		c.logger,
 		c.inMemorySessionManager,
@@ -119,6 +125,7 @@ func MakeCommonDeps() (Container, error) {
 		c.sqLiteUserStore,
 		c.sqLiteUserStore,
 		c.sqLiteUserStore,
+		buddyListPictureHash,
 	)
 
 	c.transferQuota = state.NewTransferQuota(int64(c.cfg.TransferDailyLimitMB)<<20, time.Now)

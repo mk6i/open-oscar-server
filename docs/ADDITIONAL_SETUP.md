@@ -4,6 +4,7 @@ This guide covers some optional configuration steps to get the best experience f
 
 - [Configure User Directory Keywords](#configure-user-directory-keywords)
 - [Import AIM Smiley Packs](#import-aim-smiley-packs)
+- [Change the Buddy List Picture](#change-the-buddy-list-picture)
 
 ## Configure User Directory Keywords
 
@@ -183,3 +184,44 @@ from [The Internet Archive](https://archive.org/details/aol_instant_messenger_sm
    ```
 
    This code references the smiley pack with hash `2B000001E4` that should now be available in your server.
+
+## Change the Buddy List Picture
+
+AIM 5.9 shows a picture at the top of the Buddy List window, where AOL's ads used to be. By default, it's a small
+"Powered by Open OSCAR Server" animation. You can replace it with your own picture or turn it off.
+
+1. **Choose a Picture**
+
+   Use a GIF file, which can be animated. It can be at most 120 pixels wide and 65,000 bytes. The box takes the height
+   of the picture, so a tall picture leaves less room for the buddy list. AOL's ads were 60 to 90 pixels high.
+
+2. **Upload the Picture**
+
+   Get the MD5 hash of the file with `md5sum picture.gif`, or `md5 picture.gif` on macOS. Then upload the file under
+   that hash as BART type 257:
+
+   ```bash
+   curl --data-binary @picture.gif "http://localhost:8080/bart/<hash>?type=257"
+   ```
+
+   The server doesn't check the file against the limits above.
+
+3. **Set the Hash**
+
+   Set this line in `settings.env`:
+
+   ```bash
+   export BUDDY_LIST_PICTURE_HASH=<hash>
+   ```
+
+4. **Restart the Server**
+
+   If the picture was off before, users who have AIM open see an X until they restart AIM.
+
+To turn the picture off, leave the value blank (`export BUDDY_LIST_PICTURE_HASH=`) and restart the server. To go back to
+the default picture, set the hash to `f6038dac9cd268277191917ef73073c1`. Old pictures stay in the database until you delete
+them with `DELETE /bart/{hash}` (see the [API Spec](../api.yml)).
+
+A user who has their own Buddy List image (BART type 257) sees that one instead.
+
+While the picture is on, AIM may also request an ad from `ar.atwola.com`, an outside server.

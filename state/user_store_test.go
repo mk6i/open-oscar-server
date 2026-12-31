@@ -910,6 +910,28 @@ func TestSQLiteUserStore_SetBuddyIconAndRetrieve(t *testing.T) {
 	})
 }
 
+func TestSQLiteUserStore_BARTItemLastModified(t *testing.T) {
+	defer func() {
+		assert.NoError(t, os.Remove(testFile))
+	}()
+
+	store, err := NewSQLiteUserStore(testFile)
+	assert.NoError(t, err)
+
+	hash := []byte{0xAA, 0xBB, 0xCC}
+
+	lm, err := store.BARTItemLastModified(context.Background(), hash)
+	assert.NoError(t, err)
+	assert.Equal(t, time.Unix(0, 0), lm)
+
+	before := time.Now().Truncate(time.Second)
+	assert.NoError(t, store.InsertBARTItem(context.Background(), hash, []byte("picture"), wire.BARTTypesBuddylistImage))
+
+	lm, err = store.BARTItemLastModified(context.Background(), hash)
+	assert.NoError(t, err)
+	assert.WithinRange(t, lm, before, time.Now())
+}
+
 func TestSQLiteUserStore_ListBARTItems(t *testing.T) {
 	t.Run("empty_list", func(t *testing.T) {
 		defer func() {

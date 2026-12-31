@@ -1494,8 +1494,8 @@ func (f SQLiteUserStore) SetDirectoryInfo(ctx context.Context, screenName IdentS
 
 func (f SQLiteUserStore) InsertBARTItem(ctx context.Context, hash []byte, blob []byte, itemType uint16) error {
 	q := `
-		INSERT INTO bartItem (hash, body, type)
-		VALUES (?, ?, ?)
+		INSERT INTO bartItem (hash, body, type, lastModified)
+		VALUES (?, ?, ?, UNIXEPOCH())
 	`
 	_, err := f.db.ExecContext(ctx, q, hash, blob, itemType)
 	if err != nil {
@@ -1522,6 +1522,18 @@ func (f SQLiteUserStore) BARTItem(ctx context.Context, hash []byte) ([]byte, err
 		err = nil
 	}
 	return body, err
+}
+
+// BARTItemLastModified returns the time a BART asset was stored. It's the Unix
+// epoch if the asset doesn't exist.
+func (f SQLiteUserStore) BARTItemLastModified(ctx context.Context, hash []byte) (time.Time, error) {
+	var lastModified int64
+	q := `SELECT lastModified FROM bartItem WHERE hash = ?`
+	err := f.db.QueryRowContext(ctx, q, hash).Scan(&lastModified)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return time.Unix(lastModified, 0), err
 }
 
 // BARTItem represents a BART asset with its hash and type.

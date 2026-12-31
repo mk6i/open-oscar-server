@@ -1,0 +1,3 @@
+DELETE
+FROM bartItem
+WHERE hash = X'f6038dac9cd268277191917ef73073c1';

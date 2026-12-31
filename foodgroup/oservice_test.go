@@ -3065,6 +3065,60 @@ func TestOServiceService_ClientVersions(t *testing.T) {
 				},
 			}),
 		},
+		{
+			name: "Buddy List picture is set, client is not AIM, MOTD only",
+			cfg: config.Config{
+				BuddyListPictureHash: "d41d8cd98f00b204e9800998ecf8427e",
+			},
+			clientID:     "ICQBasic",
+			expectOutput: want,
+		},
+		{
+			name: "Buddy List picture is set, client is AIM, client settings follow the MOTD",
+			cfg: config.Config{
+				BuddyListPictureHash: "d41d8cd98f00b204e9800998ecf8427e",
+			},
+			clientID: "AOL Instant Messenger, version 5.9.3702/WIN32",
+			expectOutput: append(want, wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.OService,
+					SubGroup:  wire.OServiceMotd,
+					RequestID: wire.ReqIDFromServer,
+				},
+				Body: wire.SNAC_0x01_0x13_OServiceMOTD{
+					MessageType: 0x0005,
+					TLVRestBlock: wire.TLVRestBlock{
+						TLVList: wire.TLVList{
+							wire.NewTLVBE(0x05, uint32(4)),
+						},
+					},
+				},
+			}),
+		},
+		{
+			name: "both are set, client is AIM, one message has both settings",
+			cfg: config.Config{
+				DisableAIMToday:      true,
+				BuddyListPictureHash: "d41d8cd98f00b204e9800998ecf8427e",
+			},
+			clientID: "AOL Instant Messenger, version 5.9.3702/WIN32",
+			expectOutput: append(want, wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.OService,
+					SubGroup:  wire.OServiceMotd,
+					RequestID: wire.ReqIDFromServer,
+				},
+				Body: wire.SNAC_0x01_0x13_OServiceMOTD{
+					MessageType: 0x0005,
+					TLVRestBlock: wire.TLVRestBlock{
+						TLVList: wire.TLVList{
+							wire.NewTLVBE(0x01, []byte{}),
+							wire.NewTLVBE(0x05, uint32(4)),
+						},
+					},
+				},
+			}),
+		},
 	}
 
 	for _, tc := range cases {

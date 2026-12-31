@@ -102,6 +102,10 @@ type BARTItemManager interface {
 	// BARTItem retrieves a BART asset by its hash.
 	BARTItem(ctx context.Context, hash []byte) ([]byte, error)
 
+	// BARTItemLastModified returns the time a BART asset was stored. It's the
+	// Unix epoch if the asset doesn't exist.
+	BARTItemLastModified(ctx context.Context, hash []byte) (time.Time, error)
+
 	// FeedbagBARTIDs returns the BART items referenced by a user's feedbag, at
 	// most one per type, in ascending type order.
 	FeedbagBARTIDs(ctx context.Context, screenName state.IdentScreenName) ([]wire.BARTID, error)
