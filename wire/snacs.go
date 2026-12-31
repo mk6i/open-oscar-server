@@ -366,8 +366,9 @@ const (
 	OServiceTLVTagsMOTDMessage    uint16 = 0x0B
 	OServiceTLVTagsMOTDNoAIMToday uint16 = 0x01 // turns off AIM Today in AIM 5.9 (MOTD type 5)
 
-	OServiceDiscErrNewLogin   uint8 = 0x01
-	OServiceDiscErrAccDeleted uint8 = 0x02
+	OServiceDiscErrNoReason   uint16 = 0x00
+	OServiceDiscErrNewLogin   uint16 = 0x01
+	OServiceDiscErrAccDeleted uint16 = 0x02
 
 	OServiceServiceResponseSSLStateNotUsed uint8 = 0x00 // SSL is not supported or not requested for this connection
 	OServiceServiceResponseSSLStateUse     uint8 = 0x01 // SSL is being used

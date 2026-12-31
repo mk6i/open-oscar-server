@@ -103,7 +103,7 @@ func TestOscarHandler_Handle_Auth_BUCP(t *testing.T) {
 			name: "client sends keepalive then signoff frame",
 			afterLogin: func(t *testing.T, flapc *wire.FlapClient) {
 				assert.NoError(t, flapc.SendKeepAliveFrame())
-				assert.NoError(t, flapc.NewSignoff(wire.TLVRestBlock{}))
+				assert.NoError(t, flapc.Signoff(wire.TLVRestBlock{}))
 			},
 		},
 		{
@@ -885,33 +885,11 @@ func Test_oscarHandler_dispatchIncomingMessages_shutdownSignoff(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, wire.FLAPFrameSignoff, frame.FrameType)
 
-	wg.Wait()
-}
-
-// Make sure the client (which doesn't support multi-conn) receives
-// disconnection signoff FLAP when the session gets logged off by a new session.
-func Test_oscarHandler_dispatchIncomingMessages_disconnect_old_client(t *testing.T) {
-	clientConn, serverConn := net.Pipe()
-	ctx := context.Background()
-	instance := state.NewSession().AddInstance()
-	instance.SetMultiConnFlag(wire.MultiConnFlagsOldClient)
-
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		srv := oscarHandler{
-			rateLimitUpdater: noopRateLimitUpdater{},
-			logger:           slog.Default(),
-		}
-		flapc := wire.NewFlapClient(0, serverConn, serverConn)
-		err := srv.dispatchIncomingMessages(ctx, wire.BOS, instance, flapc, config.Endpoint{})
-		assert.NoError(t, err)
-	})
-
-	instance.CloseInstance()
-
-	frame := wire.FLAPFrameDisconnect{}
-	assert.NoError(t, wire.UnmarshalBE(&frame, clientConn))
-	assert.Equal(t, wire.FLAPFrameSignoff, frame.FrameType)
+	tlvs := wire.TLVRestBlock{}
+	assert.NoError(t, wire.UnmarshalBE(&tlvs, bytes.NewBuffer(frame.Payload)))
+	code, ok := tlvs.Bytes(0x0009)
+	assert.True(t, ok)
+	assert.Equal(t, []byte{0x00, 0x00}, code)
 
 	wg.Wait()
 }
@@ -941,6 +919,12 @@ func Test_oscarHandler_dispatchIncomingMessages_disconnect_new_client(t *testing
 	frame, err := flapc.ReceiveFLAP()
 	assert.NoError(t, err)
 	assert.Equal(t, wire.FLAPFrameSignoff, frame.FrameType)
+
+	tlvs := wire.TLVRestBlock{}
+	assert.NoError(t, wire.UnmarshalBE(&tlvs, bytes.NewBuffer(frame.Payload)))
+	code, ok := tlvs.Bytes(0x0009)
+	assert.True(t, ok)
+	assert.Equal(t, []byte{0x00, 0x01}, code)
 
 	wg.Wait()
 }

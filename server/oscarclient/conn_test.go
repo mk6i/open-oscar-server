@@ -148,7 +148,7 @@ func TestFLAPConn(t *testing.T) {
 	}
 
 	// a signoff from the server closes the connection
-	assert.NoError(t, server.NewSignoff(wire.TLVRestBlock{}))
+	assert.NoError(t, server.Signoff(wire.TLVRestBlock{}))
 	select {
 	case <-conn.Closed():
 	case <-time.After(time.Second):

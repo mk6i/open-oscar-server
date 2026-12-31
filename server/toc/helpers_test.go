@@ -366,7 +366,7 @@ func fakeAuth(got *wire.FLAPSignonFrame, replyTLVs ...wire.TLV) func(conn net.Co
 			return
 		}
 		*got = frame
-		_ = flapc.NewSignoff(wire.TLVRestBlock{TLVList: replyTLVs})
+		_ = flapc.Signoff(wire.TLVRestBlock{TLVList: replyTLVs})
 	}
 }
 
@@ -425,7 +425,7 @@ func (f *fakeService) handle(conn net.Conn) {
 	f.mu.Unlock()
 
 	if f.refuse {
-		_ = flapc.NewSignoff(wire.TLVRestBlock{})
+		_ = flapc.Signoff(wire.TLVRestBlock{})
 		return
 	}
 	if err := flapc.SendSNAC(wire.SNACFrame{FoodGroup: wire.OService, SubGroup: wire.OServiceHostOnline},

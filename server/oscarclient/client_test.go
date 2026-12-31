@@ -130,7 +130,7 @@ func TestClient_Login(t *testing.T) {
 		{
 			name: "signoff with a login cookie",
 			reply: func(t *testing.T, flapc *wire.FlapClient) {
-				assert.NoError(t, flapc.NewSignoff(wire.TLVRestBlock{TLVList: wire.TLVList{
+				assert.NoError(t, flapc.Signoff(wire.TLVRestBlock{TLVList: wire.TLVList{
 					wire.NewTLVBE(wire.LoginTLVTagsAuthorizationCookie, []byte("cookie")),
 				}}))
 			},
@@ -141,7 +141,7 @@ func TestClient_Login(t *testing.T) {
 		{
 			name: "signoff with an error code",
 			reply: func(t *testing.T, flapc *wire.FlapClient) {
-				assert.NoError(t, flapc.NewSignoff(wire.TLVRestBlock{TLVList: wire.TLVList{
+				assert.NoError(t, flapc.Signoff(wire.TLVRestBlock{TLVList: wire.TLVList{
 					wire.NewTLVBE(wire.LoginTLVTagsErrorSubcode, wire.LoginErrInvalidPassword),
 				}}))
 			},

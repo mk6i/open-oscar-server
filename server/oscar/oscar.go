@@ -109,7 +109,7 @@ func (s oscarHandler) authenticate(ctx context.Context, flap wire.FLAPSignonFram
 				},
 			)
 		} else {
-			return flapc.NewSignoff(tlv)
+			return flapc.Signoff(tlv)
 		}
 	}
 
@@ -137,7 +137,7 @@ func (s oscarHandler) processFLAPAuth(ctx context.Context, signonFrame wire.FLAP
 	if err != nil {
 		return err
 	}
-	return flapc.NewSignoff(tlv)
+	return flapc.Signoff(tlv)
 }
 
 func (s oscarHandler) processBUCPAuth(ctx context.Context, flapc *wire.FlapClient, endpointCfg config.Endpoint) error {
@@ -212,7 +212,7 @@ func (s oscarHandler) processBUCPAuth(ctx context.Context, flapc *wire.FlapClien
 				if err := flapc.SendSNAC(outSNAC.Frame, outSNAC.Body); err != nil {
 					return err
 				}
-				if err := flapc.NewSignoff(wire.TLVRestBlock{}); err != nil {
+				if err := flapc.Signoff(wire.TLVRestBlock{}); err != nil {
 					return fmt.Errorf("failed to send signoff frame: %w", err)
 				}
 				awaitSignoff = true
@@ -278,7 +278,7 @@ func (s oscarHandler) connectToOSCARService(
 				// error code indicating the signon is blocked. i can't find a
 				// more appropriate error code to indicate the maximum session limit is reached
 				block.Append(wire.NewTLVBE(0x0008, uint8(0x18)))
-				if err := flapc.NewSignoff(block); err != nil {
+				if err := flapc.Signoff(block); err != nil {
 					return fmt.Errorf("unable to gracefully disconnect user. %w", err)
 				}
 				return nil
@@ -505,31 +505,20 @@ func (s oscarHandler) dispatchIncomingMessages(
 				return fmt.Errorf("got unknown FLAP frame type. flap: %v", flap)
 			}
 		case <-instance.Closed():
-			// add logoff reason to clients that support multi-conn
-			if instance.MultiConnFlag() == wire.MultiConnFlagsOldClient {
-				if err := flapc.OldSignoff(); err != nil {
-					return fmt.Errorf("unable to gracefully disconnect user. %w", err)
-				}
-			} else {
-				block := wire.TLVRestBlock{}
-				// error code indicating user signed in a different location
-				block.Append(wire.NewTLVBE(0x0009, wire.OServiceDiscErrNewLogin))
-				// "more info" button
-				block.Append(wire.NewTLVBE(0x000b, "https://github.com/mk6i/open-oscar-server"))
-				if err := flapc.NewSignoff(block); err != nil {
-					return fmt.Errorf("unable to gracefully disconnect user. %w", err)
-				}
+			block := wire.TLVRestBlock{}
+			// error code indicating user signed in a different location
+			block.Append(wire.NewTLVBE(0x0009, wire.OServiceDiscErrNewLogin))
+			// "more info" button
+			block.Append(wire.NewTLVBE(0x000b, "https://github.com/mk6i/open-oscar-server"))
+			if err := flapc.Signoff(block); err != nil {
+				return fmt.Errorf("unable to gracefully disconnect user. %w", err)
 			}
 			return nil
 		case <-ctx.Done():
-			if instance.MultiConnFlag() == wire.MultiConnFlagsOldClient {
-				if err := flapc.OldSignoff(); err != nil {
-					return fmt.Errorf("unable to gracefully disconnect user. %w", err)
-				}
-			} else {
-				if err := flapc.NewSignoff(wire.TLVRestBlock{}); err != nil {
-					return fmt.Errorf("unable to gracefully disconnect user. %w", err)
-				}
+			block := wire.TLVRestBlock{}
+			block.Append(wire.NewTLVBE(0x0009, wire.OServiceDiscErrNoReason))
+			if err := flapc.Signoff(block); err != nil {
+				return fmt.Errorf("unable to gracefully disconnect user. %w", err)
 			}
 			return nil
 		case err := <-errCh:
