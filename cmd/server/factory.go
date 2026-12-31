@@ -100,6 +100,11 @@ func MakeCommonDeps() (Container, error) {
 	c.rateLimitClasses = wire.DefaultRateLimitClasses()
 	c.snacRateLimits = wire.DefaultSNACRateLimits()
 
+	buddyListPictureHash, err := hex.DecodeString(c.cfg.BuddyListPictureHash)
+	if err != nil {
+		return c, fmt.Errorf("unable to parse BUDDY_LIST_PICTURE_HASH: %s", err.Error())
+	}
+
 	c.feedbagSvc = foodgroup.NewFeedbagService(
 		c.logger,
 		c.inMemorySessionManager,
@@ -110,6 +115,7 @@ func MakeCommonDeps() (Container, error) {
 		c.sqLiteUserStore,
 		c.sqLiteUserStore,
 		c.sqLiteUserStore,
+		buddyListPictureHash,
 	)
 
 	c.icbmSvc = foodgroup.NewICBMService(
@@ -139,14 +145,6 @@ func MakeCommonDeps() (Container, error) {
 	c.feedbagSvc.BridgeICBMService(c.icbmSvc)
 	c.icbmSvc.BridgeFeedbagService(c.feedbagSvc)
 	c.icqService.BridgeFeedbagService(c.feedbagSvc)
-
-	if c.cfg.BuddyListPictureHash != "" {
-		hash, err := hex.DecodeString(c.cfg.BuddyListPictureHash)
-		if err != nil {
-			return c, fmt.Errorf("unable to parse BUDDY_LIST_PICTURE_HASH: %s", err.Error())
-		}
-		c.feedbagSvc.SetBuddyListPicture(hash)
-	}
 
 	return c, nil
 }

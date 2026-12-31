@@ -300,6 +300,7 @@ type bartItemManagerParams struct {
 	bartItemManagerRetrieveParams
 	bartItemManagerUpsertParams
 	feedbagBARTIDsParams
+	bartItemLastModifiedParams
 }
 
 // bartItemManagerRetrieveParams is the list of parameters passed at the mock
@@ -317,6 +318,13 @@ type bartItemManagerUpsertParams []struct {
 	payload  []byte
 	bartType uint16
 	err      error
+}
+
+// bartItemLastModifiedParams is the list of parameters passed at the mock
+// BARTItemManager.BARTItemLastModified call site
+type bartItemLastModifiedParams []struct {
+	hash   []byte
+	result time.Time
 }
 
 // feedbagBARTIDsParams is the list of parameters passed at the mock

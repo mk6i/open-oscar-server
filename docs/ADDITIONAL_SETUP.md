@@ -4,7 +4,7 @@ This guide covers some optional configuration steps to get the best experience f
 
 - [Configure User Directory Keywords](#configure-user-directory-keywords)
 - [Import AIM Smiley Packs](#import-aim-smiley-packs)
-- [Show a Picture on the Buddy List](#show-a-picture-on-the-buddy-list)
+- [Change the Buddy List Picture](#change-the-buddy-list-picture)
 
 ## Configure User Directory Keywords
 
@@ -185,9 +185,10 @@ from [The Internet Archive](https://archive.org/details/aol_instant_messenger_sm
 
    This code references the smiley pack with hash `2B000001E4` that should now be available in your server.
 
-## Show a Picture on the Buddy List
+## Change the Buddy List Picture
 
-AIM 5.9 can show a picture at the top of the Buddy List window, where AOL's ads used to be.
+AIM 5.9 shows a picture at the top of the Buddy List window, where AOL's ads used to be. By default, it's a small
+"Powered by Open OSCAR Server" animation. You can replace it with your own picture or turn it off.
 
 1. **Choose a Picture**
 
@@ -203,11 +204,11 @@ AIM 5.9 can show a picture at the top of the Buddy List window, where AOL's ads 
    curl --data-binary @picture.gif "http://localhost:8080/bart/<hash>?type=257"
    ```
 
-   The server doesn't check the file, so make sure that it is within the limits above.
+   The server doesn't check the file against the limits above.
 
 3. **Set the Hash**
 
-   Add this line to `settings.env`:
+   Set this line in `settings.env`:
 
    ```bash
    export BUDDY_LIST_PICTURE_HASH=<hash>
@@ -215,12 +216,12 @@ AIM 5.9 can show a picture at the top of the Buddy List window, where AOL's ads 
 
 4. **Restart the Server**
 
-   Users who had AIM open when you first set a picture must exit AIM and start it again.
+   If the picture was off before, users who have AIM open see an X until they restart AIM.
 
-To remove the picture, delete the line and restart the server. Old pictures stay in the database until you delete them
-with `DELETE /bart/{hash}` (see the [API Spec](../api.yml)).
+To turn the picture off, leave the value blank (`export BUDDY_LIST_PICTURE_HASH=`) and restart the server. To go back to
+the default picture, set the hash to `f6038dac9cd268277191917ef73073c1`. Old pictures stay in the database until you delete
+them with `DELETE /bart/{hash}` (see the [API Spec](../api.yml)).
 
 A user who has their own Buddy List image (BART type 257) sees that one instead.
 
-While a picture is set, AIM may also request an ad from `ar.atwola.com`, an outside server, when the Buddy List window
-opens. Open OSCAR Server can't prevent this.
+While the picture is on, AIM may also request an ad from `ar.atwola.com`, an outside server.

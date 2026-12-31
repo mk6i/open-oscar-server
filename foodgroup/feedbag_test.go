@@ -441,7 +441,7 @@ func TestFeedbagService_QueryIfModified(t *testing.T) {
 			},
 		},
 		{
-			name:                 "send items with Buddy List picture even if they are not modified",
+			name:                 "send unmodified items if Buddy List picture is newer",
 			instance:             newTestInstance("me", sessClientID("AOL Instant Messenger, version 5.9.3702/WIN32")),
 			buddyListPictureHash: []byte{0xAA, 0xBB, 0xCC},
 			inputSNAC: wire.SNACMessage{
@@ -471,6 +471,14 @@ func TestFeedbagService_QueryIfModified(t *testing.T) {
 						},
 					},
 				},
+				bartItemManagerParams: bartItemManagerParams{
+					bartItemLastModifiedParams: bartItemLastModifiedParams{
+						{
+							hash:   []byte{0xAA, 0xBB, 0xCC},
+							result: time.UnixMilli(300000),
+						},
+					},
+				},
 			},
 			expectOutput: &wire.SNACMessage{
 				Frame: wire.SNACFrame{
@@ -493,6 +501,58 @@ func TestFeedbagService_QueryIfModified(t *testing.T) {
 						},
 					},
 					LastUpdate: uint32(time.UnixMilli(100000).Unix()),
+				},
+			},
+		},
+		{
+			name:                 "don't send unmodified items if Buddy List picture is older",
+			instance:             newTestInstance("me", sessClientID("AOL Instant Messenger, version 5.9.3702/WIN32")),
+			buddyListPictureHash: []byte{0xAA, 0xBB, 0xCC},
+			inputSNAC: wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagQueryIfModified,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x05_FeedbagQueryIfModified{
+					LastUpdate: uint32(time.UnixMilli(200000).Unix()),
+				},
+			},
+			mockParams: mockParams{
+				feedbagManagerParams: feedbagManagerParams{
+					feedbagParams: feedbagParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							results: []wire.FeedbagItem{
+								{ItemID: 1, ClassID: wire.FeedbagClassIdBuddy, Name: "buddy1"},
+							},
+						},
+					},
+					feedbagLastModifiedParams: feedbagLastModifiedParams{
+						{
+							screenName: state.NewIdentScreenName("me"),
+							result:     time.UnixMilli(100000),
+						},
+					},
+				},
+				bartItemManagerParams: bartItemManagerParams{
+					bartItemLastModifiedParams: bartItemLastModifiedParams{
+						{
+							hash:   []byte{0xAA, 0xBB, 0xCC},
+							result: time.UnixMilli(150000),
+						},
+					},
+				},
+			},
+			expectOutput: &wire.SNACMessage{
+				Frame: wire.SNACFrame{
+					FoodGroup: wire.Feedbag,
+					SubGroup:  wire.FeedbagReplyNotModified,
+					RequestID: 1234,
+				},
+				Body: wire.SNAC_0x13_0x05_FeedbagQueryIfModified{
+					LastUpdate: uint32(time.UnixMilli(100000).Unix()),
+					Count:      2,
 				},
 			},
 		},
@@ -558,10 +618,17 @@ func TestFeedbagService_QueryIfModified(t *testing.T) {
 					FeedbagLastModified(matchContext(), params.screenName).
 					Return(params.result, nil)
 			}
+			bartItemManager := newMockBARTItemManager(t)
+			for _, params := range tc.mockParams.bartItemLastModifiedParams {
+				bartItemManager.EXPECT().
+					BARTItemLastModified(matchContext(), params.hash).
+					Return(params.result, nil)
+			}
 			//
 			// send input SNAC
 			//
 			svc := FeedbagService{
+				bartItemManager:      bartItemManager,
 				feedbagManager:       feedbagManager,
 				buddyListPictureHash: tc.buddyListPictureHash,
 			}
@@ -589,7 +656,7 @@ func TestFeedbagService_UpsertItem_AlInfoRejected(t *testing.T) {
 	// messageRelayer expects no calls — handler returns early with error response
 	messageRelayer := newMockMessageRelayer(t)
 
-	svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, nil)
+	svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, nil, nil)
 	output, err := svc.UpsertItem(context.Background(), instance, inFrame, items)
 	assert.NoError(t, err)
 	assert.Equal(t, &wire.SNACMessage{
@@ -646,7 +713,7 @@ func TestFeedbagService_DeleteItem_AlInfoIgnored(t *testing.T) {
 }
 
 func TestFeedbagService_RightsQuery(t *testing.T) {
-	svc := NewFeedbagService(nil, nil, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+	svc := NewFeedbagService(nil, nil, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), nil)
 
 	outputSNAC := svc.RightsQuery(context.Background(), wire.SNACFrame{RequestID: 1234})
 	expectSNAC := wire.SNACMessage{
@@ -3516,7 +3583,7 @@ func TestFeedbagService_UpsertItem(t *testing.T) {
 				assert.Equal(t, wantBody, haveBody)
 				return nil, nil
 			}
-			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, bartItemManager, nil, sessionRetriever, contactPreAuth, nil, buddyAddedDeduper)
+			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, bartItemManager, nil, sessionRetriever, contactPreAuth, nil, buddyAddedDeduper, nil)
 			svc.buddyBroadcaster = buddyUpdateBroadcaster
 			svc.icbmSender = icbmSender
 			output, err := svc.UpsertItem(context.Background(), tc.instance, tc.inputSNAC.Frame,
@@ -4103,7 +4170,7 @@ func TestFeedbagService_Use(t *testing.T) {
 					Return(params.err)
 			}
 
-			svc := NewFeedbagService(slog.Default(), nil, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), nil, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), nil)
 			svc.buddyBroadcaster = buddyUpdateBroadcaster
 
 			haveErr := svc.Use(context.Background(), tt.instance)
@@ -4813,7 +4880,7 @@ func TestFeedbagService_RequestAuthorizeToHost(t *testing.T) {
 					Return(params.result, params.err)
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, relationshipFetcher, sessionRetriever, contactPreAuth, userManager, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, relationshipFetcher, sessionRetriever, contactPreAuth, userManager, newMockBuddyAddedNotifierDeduper(t), nil)
 			svc.icbmSender = icbmSender
 
 			haveErr := svc.RequestAuthorizeToHost(
@@ -5373,7 +5440,7 @@ func TestFeedbagService_RespondAuthorizeToHost(t *testing.T) {
 				return nil, tt.wantErr
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t), nil)
 			svc.buddyBroadcaster = buddyBroadcaster
 			svc.icbmSender = icbmSender
 
@@ -5708,7 +5775,7 @@ func TestFeedbagService_PreAuthorizeBuddy(t *testing.T) {
 				return nil, nil
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t), nil)
 			svc.icbmSender = icbmSender
 
 			out, err := svc.PreAuthorizeBuddy(context.Background(), alice, tt.inFrame, tt.inBody)
@@ -6090,7 +6157,7 @@ func TestFeedbagService_RemoveMe(t *testing.T) {
 					Return(params.err)
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, sessionRetriever, nil, nil, nil)
+			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, sessionRetriever, nil, nil, nil, nil)
 			svc.buddyBroadcaster = buddyBroadcaster
 
 			err := svc.RemoveMe(context.Background(), tt.instance, wire.SNACFrame{FoodGroup: wire.Feedbag, SubGroup: wire.FeedbagRemoveMe}, tt.inBody)
@@ -6296,7 +6363,7 @@ func TestFeedbagService_StartCluster(t *testing.T) {
 			Body: inBody,
 		})
 
-	svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+	svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), nil)
 	svc.StartCluster(context.Background(), instance, inFrame, inBody)
 
 	assert.True(t, instance.InNotifyTxn())
@@ -6377,7 +6444,7 @@ func TestFeedbagService_EndCluster(t *testing.T) {
 					Return(params.err)
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), messageRelayer, nil, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), nil)
 			svc.buddyBroadcaster = buddyBroadcaster
 			err := svc.EndCluster(context.Background(), tc.instance, endFrame)
 			assert.NoError(t, err)
@@ -6432,7 +6499,7 @@ func TestFeedbagService_notifyTxnCluster(t *testing.T) {
 			Return(nil).
 			Once()
 
-		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), nil)
 		svc.buddyBroadcaster = buddyBroadcaster
 
 		svc.StartCluster(context.Background(), instance, startFrame, startBody)
@@ -6474,7 +6541,7 @@ func TestFeedbagService_notifyTxnCluster(t *testing.T) {
 			Return(nil).
 			Once()
 
-		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), nil)
 		svc.buddyBroadcaster = buddyBroadcaster
 
 		svc.StartCluster(context.Background(), instance, startFrame, startBody)
@@ -6513,7 +6580,7 @@ func TestFeedbagService_notifyTxnCluster(t *testing.T) {
 			Return(nil).
 			Once()
 
-		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t))
+		svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, nil, nil, nil, nil, newMockBuddyAddedNotifierDeduper(t), nil)
 		svc.buddyBroadcaster = buddyBroadcaster
 
 		svc.StartCluster(context.Background(), instance, startFrame, startBody)
@@ -6818,7 +6885,7 @@ func TestFeedbagService_ForwardICQAuthEvents(t *testing.T) {
 				return nil, tt.wantErr
 			}
 
-			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t))
+			svc := NewFeedbagService(slog.Default(), messageRelayer, feedbagManager, nil, relationshipFetcher, sessionRetriever, contactPreAuth, nil, newMockBuddyAddedNotifierDeduper(t), nil)
 			svc.icbmSender = icbmSender
 
 			err := svc.ForwardICQAuthEvents(context.Background(), sender.IdentScreenName(), recipient, tt.authMsg)
