@@ -72,7 +72,11 @@ self-signed certificate and fronting the server with the SSL proxy [nginx](https
 #### Prerequisites
 
 - Git
-- [Docker Desktop](https://docs.docker.com/get-started/get-docker/)
+- Docker with Compose v2 (the `docker compose` command):
+  - Linux: [Docker Engine](https://docs.docker.com/engine/install/), whose install steps include the Compose plugin.
+    Follow the [post-install steps](https://docs.docker.com/engine/install/linux-postinstall/) to run `docker` without
+    `sudo`, because running `make` under `sudo` creates certificate files only root can delete.
+  - macOS and Windows: [Docker Desktop](https://docs.docker.com/get-started/get-docker/), which includes Compose.
 - Unix-like terminal with Make installed (use WSL2 for Windows)
 
 #### 1. Clone the Repository

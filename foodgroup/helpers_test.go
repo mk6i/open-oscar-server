@@ -1045,21 +1045,21 @@ func newTestInstance(screenName state.DisplayScreenName, options ...func(instanc
 }
 
 // matchSession matches a mock call based session ident screen name.
-func matchSession(mustMatch state.IdentScreenName) interface{} {
+func matchSession(mustMatch state.IdentScreenName) any {
 	return mock.MatchedBy(func(s *state.SessionInstance) bool {
 		return mustMatch == s.IdentScreenName()
 	})
 }
 
 // matchUserSession matches a mock call for *state.Session by ident screen name.
-func matchUserSession(mustMatch state.IdentScreenName) interface{} {
+func matchUserSession(mustMatch state.IdentScreenName) any {
 	return mock.MatchedBy(func(s *state.Session) bool {
 		return mustMatch == s.IdentScreenName()
 	})
 }
 
 // matchContext matches any instance of Context interface.
-func matchContext() interface{} {
+func matchContext() any {
 	return mock.MatchedBy(func(ctx any) bool {
 		_, ok := ctx.(context.Context)
 		return ok

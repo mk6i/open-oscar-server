@@ -13,12 +13,24 @@ AOL/Yahoo and non-commercial.
 |---------------------|------------------------------------------------------------|
 | Build               | `go build -o open_oscar_server ./cmd/server`               |
 | Test                | `go test -race ./...`                                      |
-| Lint (matches CI)   | `gofmt -s -l . && go vet ./...`                            |
+| Lint                | `make lint`                                                |
+| Apply go fixes      | `go fix ./...`                                             |
+| Check go fixes      | `go fix -diff ./...`                                       |
 | Run (dev, plain)    | `make run`                                                 |
 | Run (dev, SSL)      | `make run-ssl` (+ `make run-nginx` in a second terminal)   |
 | Generate config     | `make config`                                              |
 | Regenerate mocks    | `mockery`                                                  |
 | Build Docker images | `make docker-images`                                       |
+
+## Before committing
+
+Run these from the repo root and make sure each one passes. CI enforces the same
+checks.
+
+1. `go fix ./...` — repeat until `go fix -diff ./...` prints nothing, since one
+   round of fixes can enable another. Review the changes it makes.
+2. `make lint`
+3. `go test -race ./...`
 
 ## Architecture
 
@@ -80,7 +92,8 @@ Configuration is env-var driven via `kelseyhightower/envconfig`. Settings files
 
 ## Code style
 
-- Standard Go conventions; CI enforces `gofmt -s` and `go vet`.
+- Standard Go conventions; CI enforces `gofmt -s`, `go fix`,
+  `golangci-lint`, and `go vet`.
 - Small, focused interfaces for dependency injection and testability (e.g.
   `SessionRetriever`, `FeedbagManager`).
 - Doc comments on all exported symbols.
@@ -115,3 +128,5 @@ other sources.
   `if dep != nil` guards around those calls; that implies an optional dependency and duplicates an invariant already
   enforced by construction. (Optional pointers, slices, maps, and values from external input still need normal nil/empty
   checks.)
+- **Always handle errors** — Check every error a call returns, and return it (wrapped with context) or log it. Do not
+  test `err == nil` to run the success path and let the failure pass in silence.

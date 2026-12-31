@@ -709,19 +709,18 @@ func (f *FeedbagList) upsertItem(item wire.FeedbagItem) (wire.FeedbagItem, bool)
 // genID generates a unique ID that does not conflict with any existing ItemID
 // or GroupID in the list.
 func (f *FeedbagList) genID() uint16 {
+	used := make(map[uint16]struct{}, len(f.items))
+	for _, item := range f.items {
+		used[item.GroupID] = struct{}{}
+		used[item.ItemID] = struct{}{}
+	}
+
 	num := uint16(f.randInt(math.MaxUint16))
 	for itemID := num; itemID != num-1; itemID++ {
 		if itemID == 0 {
 			continue
 		}
-		exists := false
-		for _, item := range f.items {
-			if item.GroupID == itemID || item.ItemID == itemID {
-				exists = true
-				break
-			}
-		}
-		if !exists {
+		if _, ok := used[itemID]; !ok {
 			return itemID
 		}
 	}

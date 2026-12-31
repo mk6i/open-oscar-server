@@ -37,17 +37,6 @@ type FLAPFrame struct {
 	Payload     []byte `oscar:"len_prefix=uint16"`
 }
 
-// FLAPFrameDisconnect is the last FLAP frame sent to a client before
-// disconnection. It differs from FLAPFrame in that there is no payload length
-// prefix at the end, which causes pre-multi-conn Windows AIM clients to
-// improperly handle server disconnections, as when the regular FLAPFrame type
-// is used.
-type FLAPFrameDisconnect struct {
-	StartMarker uint8
-	FrameType   uint8
-	Sequence    uint16
-}
-
 type SNACFrame struct {
 	FoodGroup uint16
 	SubGroup  uint16
@@ -182,32 +171,13 @@ func (f *FlapClient) ReceiveFLAP() (FLAPFrame, error) {
 	return flap, err
 }
 
-// OldSignoff sends a signoff FLAP frame for legacy clients that do not
-// support multi-connection (Windows AIM 1.x–4.1).
-//
-// When these clients receive this frame, they display a "connection lost"
-// message and close the session. Unlike normal FLAP frames, this variant
-// omits the payload size field. If the size field were present, the client
-// would hang without displaying any message upon server disconnection.
-func (f *FlapClient) OldSignoff() error {
-	f.mutex.Lock()
-	defer f.mutex.Unlock()
-
-	flap := FLAPFrameDisconnect{
-		StartMarker: 42,
-		FrameType:   FLAPFrameSignoff,
-		Sequence:    uint16(f.sequence),
-	}
-	return MarshalBE(flap, f.w)
-}
-
-// NewSignoff sends a signoff FLAP frame for multi-connection clients.
+// Signoff sends a signoff FLAP frame.
 //
 // The frame includes a TLV block with additional metadata such as error codes.
 // Client behavior depends on the version:
 //   - AIM 4.3–5.x: the client minimizes and enters a "signed off" state.
 //   - AIM 6.x–7.x: the client closes and displays a disconnection error.
-func (f *FlapClient) NewSignoff(tlvs TLVRestBlock) error {
+func (f *FlapClient) Signoff(tlvs TLVRestBlock) error {
 	tlvBuf := &bytes.Buffer{}
 	if err := MarshalBE(tlvs, tlvBuf); err != nil {
 		return err
@@ -215,7 +185,6 @@ func (f *FlapClient) NewSignoff(tlvs TLVRestBlock) error {
 
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
-
 	return f.writeFrame(FLAPFrameSignoff, tlvBuf.Bytes())
 }
 

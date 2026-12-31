@@ -508,23 +508,30 @@ func (s *Server) handleTOCRequest(
 		})
 	}
 
+	// Unblock runClientCommands when the session ends. The group cancels ctx
+	// after it records the first error, so the read failure this causes can't
+	// take that error's place.
+	stop := context.AfterFunc(ctx, closeConn)
+	defer stop()
+
 	// process TOC client requests and enqueue TOC server responses
 	me.goAsync(func(ctx context.Context) error {
 		err := s.runClientCommands(ctx, me, clientFlap)
+		if ctx.Err() != nil {
+			return nil // the session already ended for another reason
+		}
 		return errors.Join(err, errClientReq)
 	})
 
 	// translate OSCAR server responses to TOC responses and enqueue them
 	me.goAsync(func(ctx context.Context) error {
 		err := s.bosProxy.RecvBOS(ctx, me)
-		closeConn() // unblock runClientCommands
 		return errors.Join(err, errTOCProcessing)
 	})
 
 	// send TOC server responses to the client
 	me.goAsync(func(ctx context.Context) error {
 		err := s.sendToClient(ctx, msgCh, clientFlap)
-		closeConn() // unblock runClientCommands
 		return errors.Join(err, errServerWrite)
 	})
 

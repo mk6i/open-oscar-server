@@ -154,10 +154,11 @@ func (s AuthService) RegisterBOSSession(ctx context.Context, authCookie state.Se
 		return nil, fmt.Errorf("AddSession: %w", err)
 	}
 
-	// set the unconfirmed user info flag if this account is unconfirmed
+	// set the unconfirmed user info flag if this account is unconfirmed, unless
+	// Confirm Account is removed from AIM's menu
 	if confirmed, err := s.accountManager.ConfirmStatus(ctx, sess.IdentScreenName()); err != nil {
 		return nil, fmt.Errorf("error setting unconfirmed user flag: %w", err)
-	} else if !confirmed {
+	} else if !confirmed && s.config.DisabledAIMFeatureBits()&wire.OServiceClientUIHideConfirmAccount == 0 {
 		sess.SetUserInfoFlag(wire.OServiceUserFlagUnconfirmed)
 	}
 
@@ -739,6 +740,9 @@ func (s AuthService) loginSuccessResponse(ctx context.Context, props loginProper
 		wire.NewTLVBE(wire.LoginTLVTagsReconnectHere, endpointCfg.AdvertisedHost()),
 		wire.NewTLVBE(wire.LoginTLVTagsAuthorizationCookie, cookie),
 		wire.NewTLVBE(wire.OServiceTLVTagsSSLState, sslState),
+	}
+	if bits := s.config.DisabledAIMFeatureBits(); bits != 0 {
+		loginTLVTags.Append(wire.NewTLVBE(wire.OServiceTLVTagsClientUIBits, bits))
 	}
 
 	if err := s.addLinkedAccountsTLV(ctx, props.screenName, &loginTLVTags); err != nil {

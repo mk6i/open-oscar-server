@@ -176,7 +176,7 @@ func legacySessionOptContactList(contacts []uint32) func(*LegacySession) {
 }
 
 // matchContext matches any instance of context.Context interface.
-func matchContext() interface{} {
+func matchContext() any {
 	return mock.MatchedBy(func(ctx any) bool {
 		_, ok := ctx.(context.Context)
 		return ok
@@ -184,7 +184,7 @@ func matchContext() interface{} {
 }
 
 // matchSession matches a mock call based session ident screen name.
-func matchSession(mustMatch state.IdentScreenName) interface{} {
+func matchSession(mustMatch state.IdentScreenName) any {
 	return mock.MatchedBy(func(s *state.SessionInstance) bool {
 		return mustMatch == s.IdentScreenName()
 	})

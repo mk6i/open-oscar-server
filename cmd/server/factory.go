@@ -34,6 +34,7 @@ import (
 
 // Container groups common dependencies together.
 type Container struct {
+	arsServer              *oscar.ARSServer
 	cfg                    config.Config
 	chatSessionManager     *state.InMemoryChatSessionManager
 	hmacCookieBaker        state.HMACCookieBaker
@@ -44,9 +45,11 @@ type Container struct {
 	rateLimitClasses       wire.RateLimitClasses
 	snacRateLimits         wire.SNACRateLimits
 	sqLiteUserStore        *state.SQLiteUserStore
+	transferQuota          *state.TransferQuota
 	webAPISessionManager   *webapi.SessionManager
 	Listeners              []config.ListenerGroup
 	webAPIListeners        []config.WebAPIListener
+	relayListeners         []config.RelayListener
 	feedbagSvc             *foodgroup.FeedbagService
 	icqService             *foodgroup.ICQService
 }
@@ -76,6 +79,13 @@ func MakeCommonDeps() (Container, error) {
 	c.webAPIListeners, err = c.cfg.ParseWebAPIListeners()
 	if err != nil {
 		return c, fmt.Errorf("unable to parse web API listener config: %s", err.Error())
+	}
+
+	if c.cfg.RelayEnabled {
+		c.relayListeners, err = c.cfg.ParseRelayListeners()
+		if err != nil {
+			return c, fmt.Errorf("unable to parse relay listener config: %s", err.Error())
+		}
 	}
 
 	c.legacyCharset, err = c.cfg.ParseICBMLegacyCharset()
@@ -118,6 +128,16 @@ func MakeCommonDeps() (Container, error) {
 		buddyListPictureHash,
 	)
 
+	c.transferQuota = state.NewTransferQuota(int64(c.cfg.TransferDailyLimitMB)<<20, time.Now)
+
+	c.arsServer = oscar.NewARSServer(
+		c.logger.With("svc", "OSCAR"),
+		c.cfg.ARSEnabled,
+		c.cfg.ARSDetectTimeout,
+		c.transferQuota,
+		c.inMemorySessionManager,
+	)
+
 	c.icbmSvc = foodgroup.NewICBMService(
 		c.sqLiteUserStore,
 		c.inMemorySessionManager,
@@ -127,6 +147,7 @@ func MakeCommonDeps() (Container, error) {
 		c.sqLiteUserStore,
 		c.sqLiteUserStore,
 		c.sqLiteUserStore,
+		c.arsServer,
 		c.snacRateLimits,
 		c.legacyCharset,
 		c.logger,
@@ -251,12 +272,7 @@ func validateConfigMigration() error {
 
 // Helper function to check if a slice contains a string
 func contains(slice []string, item string) bool {
-	for _, s := range slice {
-		if s == item {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(slice, item)
 }
 
 // Helper function to get environment variable or return default
@@ -271,11 +287,12 @@ func getEnvOrDefault(key, defaultValue string) string {
 // direct offers through it. Config.Validate has checked the advertised address.
 func Relay(deps Container) *relay.Server {
 	server := relay.NewServer(
-		deps.cfg.RelayListeners,
+		deps.relayListeners,
 		netip.MustParseAddr(deps.cfg.RelayAdvertisedIP),
 		deps.cfg.RelayAdvertisedPort,
 		deps.logger.With("svc", "Relay"),
 		deps.inMemorySessionManager,
+		deps.transferQuota,
 	)
 	deps.icbmSvc.SetRendezvousBroker(server)
 	return server
@@ -371,7 +388,7 @@ func OSCAR(deps Container) *oscar.Server {
 		buddyService,
 		logger,
 		oServiceService,
-		oscar.Handler{
+		oscar.SNACHandler{
 			AdminService:      adminService,
 			BARTService:       bartService,
 			BuddyService:      buddyService,
@@ -396,6 +413,7 @@ func OSCAR(deps Container) *oscar.Server {
 		deps.Listeners,
 		deps.icbmSvc.RestoreWarningLevel,
 		deps.icbmSvc.UpdateWarnLevel,
+		deps.arsServer,
 	)
 }
 

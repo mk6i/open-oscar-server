@@ -813,7 +813,7 @@ func (s *Session) Caps() [][16]byte {
 
 	// Sort capabilities to ensure deterministic order
 	slices.SortFunc(ret, func(a, b [16]byte) int {
-		for i := 0; i < 16; i++ {
+		for i := range 16 {
 			if a[i] != b[i] {
 				return int(a[i]) - int(b[i])
 			}
@@ -826,12 +826,7 @@ func (s *Session) Caps() [][16]byte {
 
 // HasCap returns true if any instance in the session has the given capability UUID.
 func (s *Session) HasCap(cap [16]byte) bool {
-	for _, c := range s.Caps() {
-		if c == cap {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.Caps(), cap)
 }
 
 // MemberSince reports when the user became a member.

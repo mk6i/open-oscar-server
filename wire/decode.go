@@ -107,7 +107,7 @@ func unmarshalArray(v reflect.Value, r io.Reader, order binary.ByteOrder, active
 	arrLen := v.Len()
 	arrType := v.Type().Elem()
 
-	for i := 0; i < arrLen; i++ {
+	for i := range arrLen {
 		elem := reflect.New(arrType).Elem()
 		if err := unmarshal(arrType, elem, "", r, order, activeQuirk); err != nil {
 			return err
@@ -147,7 +147,7 @@ func unmarshalSlice(v reflect.Value, oscTag oscarTag, r io.Reader, order binary.
 			return err
 		}
 
-		for i := 0; i < count; i++ {
+		for range count {
 			elem := reflect.New(elemType).Elem()
 			if err := unmarshalSliceElement(elemType, elem, r, order, activeQuirk); err != nil {
 				return err
@@ -175,11 +175,11 @@ func unmarshalSlice(v reflect.Value, oscTag oscarTag, r io.Reader, order binary.
 func unmarshalSliceElement(elemType reflect.Type, elem reflect.Value, r io.Reader, order binary.ByteOrder, activeQuirk string) error {
 	if activeQuirk != "" {
 		switch {
-		case activeQuirk == "icq2003b_set_fullinfo" && order == binary.LittleEndian && elemType == reflect.TypeOf(TLV{}):
+		case activeQuirk == "icq2003b_set_fullinfo" && order == binary.LittleEndian && elemType == reflect.TypeFor[TLV]():
 			return unmarshalTLVICQ2003bSetFullInfo(elem, r, order)
-		case activeQuirk == "qip_2005_search_by_uin2" && order == binary.LittleEndian && elemType == reflect.TypeOf(TLV{}):
+		case activeQuirk == "qip_2005_search_by_uin2" && order == binary.LittleEndian && elemType == reflect.TypeFor[TLV]():
 			return unmarshalTLVQIP2005SearchByUIN2(elem, r, order)
-		case activeQuirk == "jimm_locate_set_info" && order == binary.BigEndian && elemType == reflect.TypeOf(TLV{}):
+		case activeQuirk == "jimm_locate_set_info" && order == binary.BigEndian && elemType == reflect.TypeFor[TLV]():
 			return unmarshalTLVJimmSetInfo(elem, r, order)
 		}
 	}

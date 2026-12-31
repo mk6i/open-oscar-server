@@ -54,7 +54,7 @@ func main() {
 	}
 	defer func() { _ = f.Close() }()
 
-	configType := reflect.TypeOf(config.Config{})
+	configType := reflect.TypeFor[config.Config]()
 	writeFields(f, configType, valueTag, keywords)
 }
 
@@ -62,9 +62,7 @@ func writeFields(f *os.File, t reflect.Type, valueTag string, keywords struct {
 	comment    string
 	assignment string
 }) {
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
-
+	for field := range t.Fields() {
 		// Recurse into nested structs
 		if field.Type.Kind() == reflect.Struct && field.Tag.Get("envconfig") == "" {
 			writeFields(f, field.Type, valueTag, keywords)

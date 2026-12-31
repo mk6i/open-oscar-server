@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"io"
 	"log/slog"
+	"net"
 	"net/netip"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ func signIn(sessionRetriever *mockSessionRetriever, name, ip string) *state.Sess
 	sess := state.NewSession()
 	ident := state.NewIdentScreenName(name)
 	sess.SetIdentScreenName(ident)
+	sess.SetDisplayScreenName(state.DisplayScreenName(name))
 	instance := sess.AddInstance()
 	addr := netip.AddrPortFrom(netip.MustParseAddr(ip), 5190)
 	instance.SetRemoteAddr(&addr)
@@ -30,8 +32,9 @@ func signIn(sessionRetriever *mockSessionRetriever, name, ip string) *state.Sess
 }
 
 func newTestServer(sessionRetriever SessionRetriever, logger *slog.Logger) *Server {
-	srv := NewServer(nil, netip.MustParseAddr("192.0.2.7"), 4443, logger, sessionRetriever)
+	srv := NewServer(nil, netip.MustParseAddr("192.0.2.7"), 4443, logger, sessionRetriever, state.NewTransferQuota(0, time.Now))
 	srv.headerWait = 100 * time.Millisecond
+	srv.cancelWait = 0
 	return srv
 }
 
@@ -276,4 +279,153 @@ func TestServer_BrokerRendezvous_expiry(t *testing.T) {
 		_, err := srv.registry.lookup([8]byte{11})
 		return err != nil
 	}, time.Second, 2*time.Millisecond)
+}
+
+// An offer over the relay's limits goes on unchanged, for the clients to
+// connect directly.
+func TestServer_BrokerRendezvous_limits(t *testing.T) {
+	recipient := state.NewIdentScreenName("recipient")
+	// offer has from offer recipient a Direct IM under cookie
+	offer := func(srv *Server, from *state.SessionInstance, cookie byte) bool {
+		_, ok := srv.BrokerRendezvous(from, recipient, directOffer([8]byte{cookie}, wire.CapDirectICBM))
+		return ok
+	}
+	tests := []struct {
+		name string
+		// setup tunes srv and makes the offers before the one under test.
+		// neighbor signs on from the offerer's address, stranger from
+		// another.
+		setup  func(t *testing.T, srv *Server, offerer, neighbor, stranger *state.SessionInstance)
+		wantOK bool
+	}{
+		{
+			name: "under the limits",
+			setup: func(t *testing.T, srv *Server, offerer, neighbor, stranger *state.SessionInstance) {
+				require.True(t, offer(srv, offerer, 1))
+			},
+			wantOK: true,
+		},
+		{
+			name: "pending offers in all",
+			setup: func(t *testing.T, srv *Server, offerer, neighbor, stranger *state.SessionInstance) {
+				srv.limits.maxPending = 2
+				require.True(t, offer(srv, offerer, 1))
+				require.True(t, offer(srv, stranger, 2))
+			},
+		},
+		{
+			name: "pending offers from the offerer's address",
+			setup: func(t *testing.T, srv *Server, offerer, neighbor, stranger *state.SessionInstance) {
+				srv.limits.maxPendingPerIP = 2
+				require.True(t, offer(srv, stranger, 1))
+				require.True(t, offer(srv, neighbor, 2))
+				require.True(t, offer(srv, stranger, 3))
+				require.True(t, offer(srv, offerer, 4))
+			},
+		},
+		{
+			name: "a cancelled offer frees its place",
+			setup: func(t *testing.T, srv *Server, offerer, neighbor, stranger *state.SessionInstance) {
+				srv.limits.maxPendingPerIP = 1
+				require.True(t, offer(srv, offerer, 1))
+				require.False(t, offer(srv, offerer, 2))
+				cancel := wire.ICBMCh2Fragment{Type: wire.ICBMRdvMessageCancel, Cookie: [8]byte{1}}
+				_, ok := srv.BrokerRendezvous(offerer, recipient, cancel)
+				require.False(t, ok)
+			},
+			wantOK: true,
+		},
+		{
+			name: "an offer whose recipient has connected isn't pending",
+			setup: func(t *testing.T, srv *Server, offerer, neighbor, stranger *state.SessionInstance) {
+				srv.limits.maxPending = 1
+				require.True(t, offer(srv, offerer, 1))
+				sess, err := srv.registry.lookup([8]byte{1})
+				require.NoError(t, err)
+				conn, _ := net.Pipe()
+				_, err = sess.claim(conn, netip.MustParseAddr("203.0.113.2"))
+				require.NoError(t, err)
+			},
+			wantOK: true,
+		},
+		{
+			name: "offerer is part of the most relays",
+			setup: func(t *testing.T, srv *Server, offerer, neighbor, stranger *state.SessionInstance) {
+				srv.limits.maxRelaysPerUser = 1
+				srv.registry.relays[offerer.IdentScreenName()] = 1
+			},
+		},
+		{
+			name: "recipient is part of the most relays",
+			setup: func(t *testing.T, srv *Server, offerer, neighbor, stranger *state.SessionInstance) {
+				srv.limits.maxRelaysPerUser = 1
+				srv.registry.relays[recipient] = 1
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sessionRetriever := newMockSessionRetriever(t)
+			offerer := signIn(sessionRetriever, "offerer", "203.0.113.1")
+			neighbor := signIn(sessionRetriever, "neighbor", "203.0.113.1")
+			stranger := signIn(sessionRetriever, "stranger", "203.0.113.3")
+			signIn(sessionRetriever, "recipient", "203.0.113.2")
+			srv := newTestServer(sessionRetriever, discardLogger())
+			tt.setup(t, srv, offerer, neighbor, stranger)
+
+			cookie := [8]byte{9}
+			sent := directOffer(cookie, wire.CapDirectICBM)
+			got, ok := srv.BrokerRendezvous(offerer, recipient, sent)
+			assert.Equal(t, tt.wantOK, ok)
+			_, err := srv.registry.lookup(cookie)
+			if tt.wantOK {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorIs(t, err, errNoSession)
+			assert.Equal(t, sent, got)
+		})
+	}
+}
+
+// An offer goes on unrelayed if a user who would send its content has reached
+// the daily limit.
+func TestServer_BrokerRendezvous_dailyLimit(t *testing.T) {
+	tests := []struct {
+		name       string
+		capability [16]byte
+		// exhausted is the user at the daily limit.
+		exhausted string
+		wantOK    bool
+	}{
+		{name: "Direct IM, offerer at the limit", capability: wire.CapDirectICBM, exhausted: "offerer"},
+		{name: "Direct IM, recipient at the limit", capability: wire.CapDirectICBM, exhausted: "recipient"},
+		{name: "Send File, offerer at the limit", capability: wire.CapFileTransfer, exhausted: "offerer"},
+		{name: "Send File, recipient at the limit", capability: wire.CapFileTransfer, exhausted: "recipient", wantOK: true},
+		{name: "Get File, offerer at the limit", capability: wire.CapFileSharing, exhausted: "offerer", wantOK: true},
+		{name: "Get File, recipient at the limit", capability: wire.CapFileSharing, exhausted: "recipient"},
+		{name: "Direct IM, another user at the limit", capability: wire.CapDirectICBM, exhausted: "neighbor", wantOK: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sessionRetriever := newMockSessionRetriever(t)
+			offerer := signIn(sessionRetriever, "offerer", "203.0.113.1")
+			signIn(sessionRetriever, "recipient", "203.0.113.2")
+			srv := newTestServer(sessionRetriever, discardLogger())
+			srv.quota = state.NewTransferQuota(100, time.Now)
+			require.False(t, srv.quota.Charge(state.NewIdentScreenName(tt.exhausted), 101))
+
+			cookie := [8]byte{9}
+			sent := directOffer(cookie, tt.capability)
+			got, ok := srv.BrokerRendezvous(offerer, state.NewIdentScreenName("recipient"), sent)
+			assert.Equal(t, tt.wantOK, ok)
+			_, err := srv.registry.lookup(cookie)
+			if tt.wantOK {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorIs(t, err, errNoSession)
+			assert.Equal(t, sent, got)
+		})
+	}
 }

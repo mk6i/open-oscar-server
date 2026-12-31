@@ -3,12 +3,12 @@ package kerberos
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 func TestKerberosLoginHandler(t *testing.T) {
@@ -37,7 +38,7 @@ func TestKerberosLoginHandler(t *testing.T) {
 			name: "successful login with single listener",
 			listeners: []config.ListenerGroup{
 				{
-					KerberosListenAddress: ":1088",
+					KerberosListenAddress: "127.0.0.1:0",
 					BOSAdvertisedHostSSL:  "localhost:5190",
 				},
 			},
@@ -67,11 +68,11 @@ func TestKerberosLoginHandler(t *testing.T) {
 			name: "successful login with multiple listeners",
 			listeners: []config.ListenerGroup{
 				{
-					KerberosListenAddress: ":1088",
+					KerberosListenAddress: "127.0.0.1:0",
 					BOSAdvertisedHostSSL:  "localhost:5190",
 				},
 				{
-					KerberosListenAddress: ":1089",
+					KerberosListenAddress: "127.0.0.1:0",
 					BOSAdvertisedHostSSL:  "localhost:5191",
 				},
 			},
@@ -101,15 +102,15 @@ func TestKerberosLoginHandler(t *testing.T) {
 			name: "successful login with three listeners",
 			listeners: []config.ListenerGroup{
 				{
-					KerberosListenAddress: ":1088",
+					KerberosListenAddress: "127.0.0.1:0",
 					BOSAdvertisedHostSSL:  "localhost:5190",
 				},
 				{
-					KerberosListenAddress: ":1089",
+					KerberosListenAddress: "127.0.0.1:0",
 					BOSAdvertisedHostSSL:  "localhost:5191",
 				},
 				{
-					KerberosListenAddress: ":1090",
+					KerberosListenAddress: "127.0.0.1:0",
 					BOSAdvertisedHostSSL:  "localhost:5192",
 				},
 			},
@@ -153,7 +154,7 @@ func TestKerberosLoginHandler(t *testing.T) {
 			name: "invalid request SNAC type",
 			listeners: []config.ListenerGroup{
 				{
-					KerberosListenAddress: ":1088",
+					KerberosListenAddress: "127.0.0.1:0",
 					BOSAdvertisedHostSSL:  "localhost:5190",
 				},
 			},
@@ -174,7 +175,7 @@ func TestKerberosLoginHandler(t *testing.T) {
 			name: "body at the size limit is read",
 			listeners: []config.ListenerGroup{
 				{
-					KerberosListenAddress: ":1088",
+					KerberosListenAddress: "127.0.0.1:0",
 					BOSAdvertisedHostSSL:  "localhost:5190",
 				},
 			},
@@ -187,7 +188,7 @@ func TestKerberosLoginHandler(t *testing.T) {
 			name: "body over the size limit is rejected",
 			listeners: []config.ListenerGroup{
 				{
-					KerberosListenAddress: ":1088",
+					KerberosListenAddress: "127.0.0.1:0",
 					BOSAdvertisedHostSSL:  "localhost:5190",
 				},
 			},
@@ -200,7 +201,7 @@ func TestKerberosLoginHandler(t *testing.T) {
 			name: "login runtime error",
 			listeners: []config.ListenerGroup{
 				{
-					KerberosListenAddress: ":1088",
+					KerberosListenAddress: "127.0.0.1:0",
 					BOSAdvertisedHostSSL:  "localhost:5190",
 				},
 			},
@@ -221,41 +222,50 @@ func TestKerberosLoginHandler(t *testing.T) {
 		},
 	}
 
+	// A case can be given a port an earlier case used, so a connection kept
+	// alive from one case could be dead in the next.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
+			listeners := slices.Clone(tt.listeners)
+			for i := range listeners {
+				if listeners[i].KerberosListenAddress == "127.0.0.1:0" {
+					listeners[i].KerberosListenAddress = freeAddr(t)
+				}
+			}
+
 			var srv *Server
-			if len(tt.listeners) > 0 {
+			if len(listeners) > 0 {
 				mockAuth := newMockAuthService(t)
 				if tt.expectLogin {
 					mockAuth.EXPECT().
 						KerberosLogin(mock.Anything, tt.request.Body, mock.Anything).
 						Return(tt.response, tt.responseErr)
 				}
-				srv = NewKerberosServer(tt.listeners, log, mockAuth)
+				srv = NewKerberosServer(listeners, log, mockAuth)
 			} else {
 				// For no listeners case, we don't need auth service or request data
-				srv = NewKerberosServer(tt.listeners, log, nil)
+				srv = NewKerberosServer(listeners, log, nil)
 			}
 
 			wg := sync.WaitGroup{}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				assert.NoError(t, srv.ListenAndServe())
-			}()
+			})
 
 			// Wait for server to be ready by checking if ports are listening
-			for i := 0; i < len(tt.listeners); i++ {
-				if tt.listeners[i].KerberosListenAddress == "" {
+			for i := range listeners {
+				if listeners[i].KerberosListenAddress == "" {
 					continue
 				}
 				maxRetries := 10
 				backoff := 5 * time.Millisecond
 
-				for attempt := 0; attempt < maxRetries; attempt++ {
-					conn, err := net.Dial("tcp", "localhost"+tt.listeners[i].KerberosListenAddress)
+				for attempt := range maxRetries {
+					conn, err := net.Dial("tcp", listeners[i].KerberosListenAddress)
 					if err == nil {
 						_ = conn.Close()
 						break
@@ -269,7 +279,7 @@ func TestKerberosLoginHandler(t *testing.T) {
 			}
 
 			// Test against all listeners
-			for i, listener := range tt.listeners {
+			for i, listener := range listeners {
 				if listener.KerberosListenAddress == "" {
 					continue
 				}
@@ -281,8 +291,8 @@ func TestKerberosLoginHandler(t *testing.T) {
 					assert.NoError(t, wire.MarshalBE(tt.request, b))
 				}
 
-				resp, err := http.Post(fmt.Sprintf("http://localhost:%s", listener.KerberosListenAddress[1:]), "application/x-snac", b)
-				assert.NoError(t, err)
+				resp, err := client.Post("http://"+listener.KerberosListenAddress, "application/x-snac", b)
+				require.NoError(t, err)
 				defer func() { _ = resp.Body.Close() }()
 
 				assert.Equal(t, tt.wantStatus, resp.StatusCode, "listener %d at %s", i, listener.KerberosListenAddress)
@@ -306,6 +316,16 @@ func TestKerberosLoginHandler(t *testing.T) {
 			wg.Wait()
 		})
 	}
+}
+
+// freeAddr returns a loopback address with a port that is free right now.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close())
+	return addr
 }
 
 func TestNewKerberosServer_ServesSSLGroupsOnly(t *testing.T) {

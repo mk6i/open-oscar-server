@@ -441,6 +441,15 @@ type UserManager interface {
 	SetWarnLevel(ctx context.Context, user state.IdentScreenName, lastWarnUpdate time.Time, lastWarnLevel uint16) error
 }
 
+// ARSRecipientLinker tells the AOL proxy server (ARS) who a client is
+// proposing a proxy session to.
+type ARSRecipientLinker interface {
+	// LinkARSRecipient links recipient to the proxy session that sender's
+	// proposal names, so that only recipient can join it. It returns false if
+	// it can't, and the proposal is then not delivered.
+	LinkARSRecipient(sender *state.SessionInstance, recipient state.IdentScreenName, frag wire.ICBMCh2Fragment) bool
+}
+
 // RendezvousBroker takes part in rendezvous between clients.
 type RendezvousBroker interface {
 	// BrokerRendezvous sees a rendezvous message before it's relayed. It

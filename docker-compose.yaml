@@ -1,12 +1,14 @@
 services:
   cert-gen:
     image: ras-certgen:latest
+    # the Makefile sets CONTAINER_USER to the invoking user
+    user: ${CONTAINER_USER:-0:0}
     volumes:
       - ./certs:/work/certs
     working_dir: /work/certs
     entrypoint: [ "/bin/sh", "-c" ]
     environment:
-      - OSCAR_HOST=${OSCAR_HOST}
+      - OSCAR_HOST=${OSCAR_HOST:-ras.dev}
     command:
       - "openssl req -x509 -newkey rsa:${CERT_KEY_BITS:-2048}
          -keyout ca-key.pem
@@ -17,11 +19,11 @@ services:
          -keyout key.pem
          -out server.csr
          -sha256 -nodes
-         -subj \"/CN=${OSCAR_HOST}\"
+         -subj \"/CN=${OSCAR_HOST:-ras.dev}\"
          && echo \"basicConstraints=critical,CA:FALSE\" > server.ext
          && echo \"keyUsage=critical,digitalSignature,keyEncipherment\" >> server.ext
          && echo \"extendedKeyUsage=serverAuth\" >> server.ext
-         && echo \"subjectAltName=DNS:${OSCAR_HOST},DNS:api.oscar.aol.com,DNS:api.screenname.aol.com,DNS:login.oscar.aol.com,DNS:my.screenname.aol.com,DNS:api.aim.net,DNS:api.icq.net,DNS:api.login.icq.net\" >> server.ext
+         && echo \"subjectAltName=DNS:${OSCAR_HOST:-ras.dev},DNS:api.oscar.aol.com,DNS:api.screenname.aol.com,DNS:login.oscar.aol.com,DNS:my.screenname.aol.com,DNS:api.aim.net,DNS:api.icq.net,DNS:api.login.icq.net\" >> server.ext
          && openssl x509 -req
          -in server.csr
          -CA ca.crt -CAkey ca-key.pem -CAcreateserial
@@ -29,10 +31,12 @@ services:
          -sha256 -days 365
          -extfile server.ext
          && cat cert.pem key.pem > server.pem
-         && rm cert.pem key.pem ca-key.pem server.csr server.ext ca.srl"
+         && rm cert.pem key.pem ca-key.pem server.csr server.ext ca.srl
+         && chmod 600 server.pem"
 
   nss-gen:
     image: ras-certgen:latest
+    user: ${CONTAINER_USER:-0:0}
     volumes:
       - ./certs:/work/certs
     working_dir: /work/certs
@@ -41,22 +45,37 @@ services:
       - "rm -rf nss
          && mkdir -p nss
          && certutil -N -d nss --empty-password
-         && certutil -A -n \"Open OSCAR Server Root CA\" -t \"CT,,C\" -i ca.crt -d nss"
+         && certutil -A -n \"Open OSCAR Server Root CA\" -t \"CT,,C\" -i ca.crt -d nss
+         && chmod 644 nss/*.db"
 
   open-oscar-server:
     image: ras:latest
+    user: ${CONTAINER_USER:-0:0}
     ports:
-      - "8080:8080"
+      # the management API has no authentication, so publish it on the host's
+      # loopback only
+      - "127.0.0.1:8080:8080"
       - "9898:9898"
       - "4000:4000/udp"
     env_file:
       - ./config/ssl/settings.env
+    # takes precedence over settings.env
+    environment:
+      - OSCAR_ADVERTISED_LISTENERS_PLAIN=LOCAL://${OSCAR_HOST:-ras.dev}:5190
+      - OSCAR_ADVERTISED_LISTENERS_SSL=LOCAL://${OSCAR_HOST:-ras.dev}:5193
+      # listen beyond the container's loopback so the published port reaches it
+      - API_LISTENER=0.0.0.0:8080
     volumes:
       - .:/project
     working_dir: /project
 
   nginx:
     image: ${NGINX_IMAGE:-ras-nginx:1.28.0-openssl-1.0.2u}
+    # runs as the same user as cert-gen so it can read server.pem (mode 600)
+    user: ${CONTAINER_USER:-0:0}
+    # temp files for buffered request and response bodies, writable by any user
+    tmpfs:
+      - /var/cache/nginx:mode=1777
     # nginx resolves the upstream hostname at startup, so the server container
     # must exist first.
     depends_on:
@@ -70,6 +89,7 @@ services:
       - "443:443"
       - "5190:5190"
       - "5193:5193"
+      - "4443:4443"
     volumes:
       - ./config/ssl/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./certs:/etc/nginx/certs:ro

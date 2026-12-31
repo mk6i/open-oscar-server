@@ -170,7 +170,8 @@ paths:
                   nullable: true
                   description: >
                     Indicates whether the account is confirmed. Unconfirmed accounts carry the unconfirmed user class
-                    flag. Takes effect the next time the user signs on.
+                    flag, unless DISABLED_AIM_FEATURES includes confirm_account. Takes effect the next time the user
+                    signs on.
                 is_admin:
                   type: boolean
                   nullable: true

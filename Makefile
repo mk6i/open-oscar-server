@@ -25,6 +25,11 @@ DOCKER_RUN_GO_RELEASER := @docker run \
 	--workdir /go/src/open-oscar-server \
 	$(DOCKER_IMAGE_TAG_GO_RELEASER)
 OSCAR_HOST ?= ras.dev
+# User the cert tools, the server and nginx run as, so the files they write to
+# the repo (./certs, oscar.sqlite) aren't owned by root on Linux and nginx can
+# read the private key. Rootless Docker already maps root to the invoking user:
+# set CONTAINER_USER=0:0 there.
+CONTAINER_USER ?= $(shell id -u):$(shell id -g)
 # Tag of the SSL terminator image. docker-compose.yaml defaults to the same
 # value, so keep the two in sync when bumping nginx.
 NGINX_IMAGE ?= ras-nginx:1.28.0-openssl-1.0.2u
@@ -108,13 +113,23 @@ docker-image-certgen: ## Build minimal helper image with openssl & nss tools
 .PHONY: docker-images
 docker-images: docker-image-ras docker-image-nginx docker-image-certgen
 
+# The server runs as CONTAINER_USER, so it can't start on a DB file that user
+# can't write.
+.PHONY: docker-check-db
+docker-check-db:
+	@[ ! -e oscar.sqlite ] || [ -w oscar.sqlite ] || { \
+		echo "oscar.sqlite isn't writable by $$(id -un), the user the server runs as. Fix it with:"; \
+		echo "  sudo chown $(CONTAINER_USER) oscar.sqlite"; \
+		exit 1; \
+	}
+
 .PHONY: docker-run
-docker-run:
-	OSCAR_HOST=$(OSCAR_HOST) NGINX_IMAGE=$(NGINX_IMAGE) CLIENT_DIR=$(CLIENT_DIR) docker compose up open-oscar-server nginx
+docker-run: docker-check-db
+	OSCAR_HOST=$(OSCAR_HOST) CONTAINER_USER=$(CONTAINER_USER) NGINX_IMAGE=$(NGINX_IMAGE) CLIENT_DIR=$(CLIENT_DIR) docker compose up open-oscar-server nginx
 
 .PHONY: docker-run-bg
-docker-run-bg: ## Run Open OSCAR Server in background with docker-compose
-	OSCAR_HOST=$(OSCAR_HOST) NGINX_IMAGE=$(NGINX_IMAGE) CLIENT_DIR=$(CLIENT_DIR) docker compose up -d open-oscar-server nginx
+docker-run-bg: docker-check-db ## Run Open OSCAR Server in background with docker-compose
+	OSCAR_HOST=$(OSCAR_HOST) CONTAINER_USER=$(CONTAINER_USER) NGINX_IMAGE=$(NGINX_IMAGE) CLIENT_DIR=$(CLIENT_DIR) docker compose up -d open-oscar-server nginx
 
 .PHONY: docker-run-stop
 docker-run-stop: ## Stop Open OSCAR Server docker-compose services
@@ -131,7 +146,7 @@ run-ssl: # run the server with ssl socket config
 .PHONY: run-nginx
 run-nginx: # run nginx for SSL termination in front of `make run-ssl`
 	@[ -f ./certs/server.pem ] || { echo "./certs/server.pem not found, run 'make docker-cert' first"; exit 1; }
-	OSCAR_HOST=$(OSCAR_HOST) NGINX_UPSTREAM_HOST=open-oscar-server NGINX_IMAGE=$(NGINX_IMAGE) CLIENT_DIR=$(CLIENT_DIR) docker compose up --no-deps nginx
+	OSCAR_HOST=$(OSCAR_HOST) CONTAINER_USER=$(CONTAINER_USER) NGINX_UPSTREAM_HOST=open-oscar-server NGINX_IMAGE=$(NGINX_IMAGE) CLIENT_DIR=$(CLIENT_DIR) docker compose up --no-deps nginx
 
 ################################################################################
 # SSL Helpers
@@ -140,11 +155,11 @@ run-nginx: # run nginx for SSL termination in front of `make run-ssl`
 .PHONY: docker-cert
 docker-cert: clean-certs ## Create SSL certificates for server
 	mkdir -p certs/
-	OSCAR_HOST=$(OSCAR_HOST) docker compose run --no-TTY --rm cert-gen
+	OSCAR_HOST=$(OSCAR_HOST) CONTAINER_USER=$(CONTAINER_USER) docker compose run --no-TTY --rm cert-gen
 
 .PHONY: docker-nss
 docker-nss: ## Create NSS certificate database for AIM 6.x clients
-	OSCAR_HOST=$(OSCAR_HOST) docker compose run --no-TTY --rm nss-gen
+	OSCAR_HOST=$(OSCAR_HOST) CONTAINER_USER=$(CONTAINER_USER) docker compose run --no-TTY --rm nss-gen
 
 .PHONY: clean-certs
 clean-certs: ## Remove all generated certificates & NSS DB

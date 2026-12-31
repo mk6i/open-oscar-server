@@ -5,7 +5,11 @@ This guide explains how to set up an SSL-enabled instance of Open OSCAR Server u
 ## Prerequisites
 
 - Git
-- [Docker Desktop](https://docs.docker.com/get-started/get-docker/)
+- Docker with Compose v2 (the `docker compose` command):
+  - Linux: [Docker Engine](https://docs.docker.com/engine/install/), whose install steps include the Compose plugin.
+    Follow the [post-install steps](https://docs.docker.com/engine/install/linux-postinstall/) to run `docker` without
+    `sudo`, because running `make` under `sudo` creates certificate files only root can delete.
+  - macOS and Windows: [Docker Desktop](https://docs.docker.com/get-started/get-docker/), which includes Compose.
 - Unix-like terminal with Make installed (use WSL2 for Windows)
 
 ## Getting Started
@@ -22,7 +26,7 @@ cd open-oscar-server
 This builds Docker images for:
 
 - Certificate generation
-- SSL termination and HTTP routing (nginx, ports 80/443/5190/5193)
+- SSL termination and HTTP routing (nginx, ports 80/443/5190/5193, plus 4443 for the rendezvous relay)
 - The Open OSCAR Server runtime
 
 ```bash
@@ -50,6 +54,12 @@ If you already have an SSL certificate, place the PEM-encoded file at:
 certs/server.pem
 ```
 
+nginx runs as your user, so the file must be readable by you. It holds the private key, so keep it private:
+
+```bash
+chmod 600 certs/server.pem
+```
+
 ### 4. Generate NSS Certificate Database
 
 This creates the [NSS certificate database](https://developer.mozilla.org/en-US/docs/Mozilla/Projects/NSS) in
@@ -65,7 +75,11 @@ make docker-nss
 make docker-run OSCAR_HOST=ras.dev
 ```
 
-Replace `ras.dev` with the hostname clients will use to connect.
+Replace `ras.dev` with the hostname clients will use to connect, the same one you gave `make docker-cert`. The server
+tells clients to connect to this hostname, overriding `OSCAR_ADVERTISED_LISTENERS_PLAIN` and
+`OSCAR_ADVERTISED_LISTENERS_SSL` in `config/ssl/settings.env`.
+
+The [Management API](../README.md#-management-api) answers at `http://localhost:8080` on the Docker host only.
 
 By default, you can enter *any* screen name and password at the AIM sign-in screen to auto-create an account.
 
@@ -73,12 +87,11 @@ By default, you can enter *any* screen name and password at the AIM sign-in scre
 should set `DISABLE_AUTH=false` in `config/ssl/settings.env` to enforce account authentication. User accounts can be
 created via the [Management API](../README.md#-management-api).
 
-> nginx limits login attempts, requests and connections per client IP, so it needs to see each client's real address.
-Docker Desktop (macOS and Windows) replaces it with an internal Docker address, so every client shares one set of limits
-and a few busy clients can lock everyone else out. That's fine for trying the server out; for production, run Docker
-Engine on a Linux host, where published ports keep the client's address. To check, sign on (or open
-`http://<OSCAR_HOST>/certs/nss/`) from another machine and run `docker compose logs nginx`: the log lines should start
-with that machine's IP, not a Docker address such as `172.18.0.1`.
+> nginx rate-limits logins, requests and connections per client IP. Docker Desktop (macOS and Windows) hides client IPs
+behind an internal address, so all clients share one set of limits and can lock each other out. That's fine for trying
+the server out; in production, run Docker Engine on Linux, which keeps client IPs. To check, open
+`http://<OSCAR_HOST>/certs/nss/` from another machine and run `docker compose logs nginx`: the lines should start with
+that machine's IP.
 
 ### 6. Client Configuration
 

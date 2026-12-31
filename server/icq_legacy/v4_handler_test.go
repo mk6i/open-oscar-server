@@ -129,7 +129,7 @@ func transformV4Packet(packet []byte) error {
 	packetLen := len(packet)
 	key := uint32(packetLen)*0x66756B65 + checkcode
 	count := ((packetLen+3)/4 + 3) / 4
-	for i := 0; i < count; i++ {
+	for i := range count {
 		pos := i * 4
 		if i == 4 {
 			continue

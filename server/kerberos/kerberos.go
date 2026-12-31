@@ -139,8 +139,7 @@ const maxLoginBodyLen = 64 << 10
 func postHandler(w http.ResponseWriter, r *http.Request, authService AuthService, logger *slog.Logger, endpointCfg config.Endpoint) {
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxLoginBodyLen))
 	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			http.Error(w, "HTTP body too large", http.StatusRequestEntityTooLarge)
 			return
 		}

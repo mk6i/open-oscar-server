@@ -234,7 +234,7 @@ func feedbagSNACs(params feedBagParams) ([]wire.SNACMessage, []error) {
 }
 
 // matchSession matches a mock call based session ident screen name.
-func matchSession(mustMatch state.IdentScreenName) interface{} {
+func matchSession(mustMatch state.IdentScreenName) any {
 	return mock.MatchedBy(func(s *state.SessionInstance) bool {
 		return mustMatch == s.IdentScreenName()
 	})
@@ -301,7 +301,7 @@ func newTestSession(screenName state.DisplayScreenName, options ...func(instance
 }
 
 // matchContext matches any instance of Context interface.
-func matchContext() interface{} {
+func matchContext() any {
 	return mock.MatchedBy(func(ctx any) bool {
 		_, ok := ctx.(context.Context)
 		return ok
@@ -366,7 +366,7 @@ func fakeAuth(got *wire.FLAPSignonFrame, replyTLVs ...wire.TLV) func(conn net.Co
 			return
 		}
 		*got = frame
-		_ = flapc.NewSignoff(wire.TLVRestBlock{TLVList: replyTLVs})
+		_ = flapc.Signoff(wire.TLVRestBlock{TLVList: replyTLVs})
 	}
 }
 
@@ -425,7 +425,7 @@ func (f *fakeService) handle(conn net.Conn) {
 	f.mu.Unlock()
 
 	if f.refuse {
-		_ = flapc.NewSignoff(wire.TLVRestBlock{})
+		_ = flapc.Signoff(wire.TLVRestBlock{})
 		return
 	}
 	if err := flapc.SendSNAC(wire.SNACFrame{FoodGroup: wire.OService, SubGroup: wire.OServiceHostOnline},

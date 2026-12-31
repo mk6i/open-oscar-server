@@ -1,11 +1,13 @@
 package config
 
 import (
+	"net/netip"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
 )
@@ -21,6 +23,8 @@ func TestParseListenersCfg(t *testing.T) {
 		wantErr                bool
 		errContains            string
 		bosListenersSSL        []string
+		arsEnabled             bool
+		arsAdvertisedIPs       []string
 	}{
 		{
 			name:                   "valid single listener with kerberos",
@@ -618,6 +622,161 @@ func TestParseListenersCfg(t *testing.T) {
 			},
 			wantErr: false,
 		},
+		{
+			name:                   "ARS advertised IP for a listener",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://aim.example.com:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10"},
+			want: []ListenerGroup{
+				{
+					Name:                   "lan",
+					BOSListenAddress:       "0.0.0.0:5190",
+					BOSAdvertisedHostPlain: "aim.example.com:5190",
+					ARSAdvertisedIP:        netip.MustParseAddr("192.168.1.10"),
+				},
+			},
+		},
+		{
+			name:                   "ARS advertised IPs for two listeners",
+			bosListeners:           []string{"WAN://0.0.0.0:5190", "LAN://0.0.0.0:5191"},
+			bosAdvertisedListeners: []string{"WAN://aim.example.com:5190", "LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{" WAN://203.0.113.5 ", "", "LAN://192.168.1.10"},
+			want: []ListenerGroup{
+				{
+					Name:                   "lan",
+					BOSListenAddress:       "0.0.0.0:5191",
+					BOSAdvertisedHostPlain: "192.168.1.10:5190",
+					ARSAdvertisedIP:        netip.MustParseAddr("192.168.1.10"),
+				},
+				{
+					Name:                   "wan",
+					BOSListenAddress:       "0.0.0.0:5190",
+					BOSAdvertisedHostPlain: "aim.example.com:5190",
+					ARSAdvertisedIP:        netip.MustParseAddr("203.0.113.5"),
+				},
+			},
+		},
+		{
+			name:                   "ARS enabled: a listener without an advertised IP",
+			bosListeners:           []string{"WAN://0.0.0.0:5190", "LAN://0.0.0.0:5191"},
+			bosAdvertisedListeners: []string{"WAN://aim.example.com:5190", "LAN://192.168.1.10:5191"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"WAN://203.0.113.5"},
+			wantErr:                true,
+			errContains:            "missing ARS_ADVERTISED_IPS entry for listener `lan://`",
+		},
+		{
+			name:                   "ARS enabled: an advertised host on another port",
+			bosListeners:           []string{"LAN://0.0.0.0:5191"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5191"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10"},
+			wantErr:                true,
+			errContains:            `OSCAR_ADVERTISED_LISTENERS_PLAIN entry for listener ` + "`lan://`" + ` is "192.168.1.10:5191": ARS clients always connect on port 5190`,
+		},
+		{
+			name:                   "ARS disabled: an advertised host on another port",
+			bosListeners:           []string{"LAN://0.0.0.0:5191"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5191"},
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10"},
+			want: []ListenerGroup{
+				{
+					Name:                   "lan",
+					BOSListenAddress:       "0.0.0.0:5191",
+					BOSAdvertisedHostPlain: "192.168.1.10:5191",
+				},
+			},
+		},
+		{
+			name:                   "ARS enabled: no advertised IPs",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			wantErr:                true,
+			errContains:            "missing ARS_ADVERTISED_IPS entry for listener `lan://`",
+		},
+		{
+			name:                   "ARS advertised IP with a port",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10:5190"},
+			wantErr:                true,
+			errContains:            `invalid ARS_ADVERTISED_IPS entry "LAN://192.168.1.10:5190": unexpected port; clients always connect on 5190`,
+		},
+		{
+			name:                   "ARS advertised hostname",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://aim.example.com"},
+			wantErr:                true,
+			errContains:            "host must be an IPv4 address",
+		},
+		{
+			name:                   "ARS advertised IPv6 address",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://[2001:db8::1]"},
+			wantErr:                true,
+			errContains:            "host must be an IPv4 address",
+		},
+		{
+			name:                   "ARS advertised IP with parameters",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10?client_addr=proxy_protocol"},
+			wantErr:                true,
+			errContains:            "only a name and an IPv4 address are allowed",
+		},
+		{
+			name:                   "ARS advertised IP for an undefined listener",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"WAN://203.0.113.5"},
+			wantErr:                true,
+			errContains:            "ARS_ADVERTISED_IPS names listener `wan://`, which OSCAR_LISTENERS doesn't define",
+		},
+		{
+			name:                   "ARS advertised IP listed twice",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsEnabled:             true,
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.10", "LAN://192.168.1.11"},
+			wantErr:                true,
+			errContains:            "duplicate listener definition",
+		},
+		{
+			name:                   "ARS disabled: advertised IPs are ignored",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsAdvertisedIPs:       []string{"LAN://192.168.1.20"},
+			want: []ListenerGroup{
+				{
+					Name:                   "lan",
+					BOSListenAddress:       "0.0.0.0:5190",
+					BOSAdvertisedHostPlain: "192.168.1.10:5190",
+				},
+			},
+		},
+		{
+			name:                   "ARS disabled: an entry for an undefined listener is not an error",
+			bosListeners:           []string{"LAN://0.0.0.0:5190"},
+			bosAdvertisedListeners: []string{"LAN://192.168.1.10:5190"},
+			arsAdvertisedIPs:       []string{"LOCAL://127.0.0.1"},
+			want: []ListenerGroup{
+				{
+					Name:                   "lan",
+					BOSListenAddress:       "0.0.0.0:5190",
+					BOSAdvertisedHostPlain: "192.168.1.10:5190",
+				},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -628,6 +787,8 @@ func TestParseListenersCfg(t *testing.T) {
 				BOSAdvertisedHostsPlain: tt.bosAdvertisedListeners,
 				BOSAdvertisedHostsSSL:   tt.bosAdvertisedHostsSSL,
 				KerberosListeners:       tt.kerberosListeners,
+				ARSEnabled:              tt.arsEnabled,
+				ARSAdvertisedIPs:        tt.arsAdvertisedIPs,
 			}
 			got, err := config.ParseListenersCfg()
 
@@ -646,11 +807,6 @@ func TestParseListenersCfg(t *testing.T) {
 				t.Errorf("ParseListenersCfg() unexpected error = %v", err)
 				return
 			}
-
-			// groups come back in map order; want is listed by name
-			slices.SortFunc(got, func(a, b ListenerGroup) int {
-				return strings.Compare(a.Name, b.Name)
-			})
 
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("ParseListenersCfg() = %+v, want %+v", got, tt.want)
@@ -1171,6 +1327,35 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name: "valid config with a relay listener behind a proxy",
+			config: Config{
+				APIListener:       "127.0.0.1:8080",
+				RelayEnabled:      true,
+				RelayListeners:    []string{"0.0.0.0:4444?client_addr=proxy_protocol"},
+				RelayAdvertisedIP: "192.0.2.7",
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid relay - malformed listener",
+			config: Config{
+				APIListener:       "127.0.0.1:8080",
+				RelayEnabled:      true,
+				RelayListeners:    []string{"0.0.0.0:4444?client_addr=x_forwarded_for"},
+				RelayAdvertisedIP: "192.0.2.7",
+			},
+			wantErr:     true,
+			errContains: "invalid RELAY_LISTENERS entry",
+		},
+		{
+			name: "relay listeners unchecked while the relay is off",
+			config: Config{
+				APIListener:    "127.0.0.1:8080",
+				RelayListeners: []string{"0.0.0.0"},
+			},
+			wantErr: false,
+		},
+		{
 			name: "invalid relay - nowhere to listen",
 			config: Config{
 				APIListener:       "127.0.0.1:8080",
@@ -1201,6 +1386,23 @@ func TestConfigValidate(t *testing.T) {
 			wantErr:     true,
 			errContains: "invalid RELAY_ADVERTISED_IP",
 		},
+		{
+			name: "valid disabled AIM features",
+			config: Config{
+				APIListener:         "127.0.0.1:8080",
+				DisabledAIMFeatures: []string{" Web_Alerts ", "none", ""},
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid disabled AIM feature",
+			config: Config{
+				APIListener:         "127.0.0.1:8080",
+				DisabledAIMFeatures: []string{"web_alerts", "confirm_acount"},
+			},
+			wantErr:     true,
+			errContains: "unsupported DISABLED_AIM_FEATURES entry \"confirm_acount\"",
+		},
 	}
 
 	for _, tt := range tests {
@@ -1221,6 +1423,67 @@ func TestConfigValidate(t *testing.T) {
 			if err != nil {
 				t.Errorf("Config.Validate() unexpected error = %v", err)
 			}
+		})
+	}
+}
+
+func TestConfigValidate_ARSDetectTimeout(t *testing.T) {
+	tests := []struct {
+		name    string
+		enabled bool
+		timeout time.Duration
+		wantErr string
+	}{
+		{name: "enabled, positive", enabled: true, timeout: 500 * time.Millisecond},
+		{name: "enabled, zero", enabled: true, timeout: 0, wantErr: "invalid ARS_DETECT_TIMEOUT 0s: a positive duration such as 500ms is required when ARS_ENABLED is true"},
+		{name: "enabled, negative", enabled: true, timeout: -time.Second, wantErr: "invalid ARS_DETECT_TIMEOUT -1s"},
+		{name: "disabled, zero", enabled: false, timeout: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{APIListener: "127.0.0.1:8080", ARSEnabled: tt.enabled, ARSDetectTimeout: tt.timeout}
+			err := cfg.Validate()
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestConfigValidate_TransferDailyLimitMB(t *testing.T) {
+	tests := []struct {
+		name    string
+		ars     bool
+		relay   bool
+		limit   int
+		wantErr string
+	}{
+		{name: "ARS enabled, positive", ars: true, limit: 1024},
+		{name: "ARS enabled, zero", ars: true, limit: 0},
+		{name: "ARS enabled, negative", ars: true, limit: -1, wantErr: "invalid TRANSFER_DAILY_LIMIT_MB -1: a number of megabytes, or 0 for no limit, is required when RELAY_ENABLED or ARS_ENABLED is true"},
+		{name: "relay enabled, positive", relay: true, limit: 1024},
+		{name: "relay enabled, negative", relay: true, limit: -1, wantErr: "invalid TRANSFER_DAILY_LIMIT_MB -1: a number of megabytes, or 0 for no limit, is required when RELAY_ENABLED or ARS_ENABLED is true"},
+		{name: "both disabled, negative", limit: -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{
+				APIListener:          "127.0.0.1:8080",
+				ARSEnabled:           tt.ars,
+				ARSDetectTimeout:     time.Second,
+				RelayEnabled:         tt.relay,
+				RelayListeners:       []string{"0.0.0.0:4443"},
+				RelayAdvertisedIP:    "127.0.0.1",
+				TransferDailyLimitMB: tt.limit,
+			}
+			err := cfg.Validate()
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
 		})
 	}
 }
@@ -1315,6 +1578,66 @@ func TestParseWebAPIListeners(t *testing.T) {
 	}
 }
 
+func TestParseRelayListeners(t *testing.T) {
+	tests := []struct {
+		name        string
+		listeners   []string
+		want        []RelayListener
+		errContains string
+	}{
+		{
+			name:      "plain listeners",
+			listeners: []string{"0.0.0.0:4443", " 192.168.1.10:4444 "},
+			want: []RelayListener{
+				{Address: "0.0.0.0:4443"},
+				{Address: "192.168.1.10:4444"},
+			},
+		},
+		{
+			name:      "client address from PROXY protocol",
+			listeners: []string{"0.0.0.0:4444?client_addr=proxy_protocol", "0.0.0.0:4443"},
+			want: []RelayListener{
+				{Address: "0.0.0.0:4444", ProxyProtocol: true},
+				{Address: "0.0.0.0:4443"},
+			},
+		},
+		{
+			name:        "x_forwarded_for is not supported",
+			listeners:   []string{"0.0.0.0:4443?client_addr=x_forwarded_for"},
+			errContains: `invalid RELAY_LISTENERS entry "0.0.0.0:4443?client_addr=x_forwarded_for": client_addr must be "proxy_protocol" on this listener, got "x_forwarded_for"`,
+		},
+		{
+			name:        "missing port",
+			listeners:   []string{"0.0.0.0?client_addr=proxy_protocol"},
+			errContains: `invalid RELAY_LISTENERS entry "0.0.0.0?client_addr=proxy_protocol"`,
+		},
+		{
+			name:        "empty entry",
+			listeners:   []string{"0.0.0.0:4443", ""},
+			errContains: "invalid relay listeners \"0.0.0.0:4443,\": empty entry. Remove the trailing or doubled comma from RELAY_LISTENERS",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &Config{RelayListeners: tt.listeners}
+			got, err := c.ParseRelayListeners()
+			if tt.errContains != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.errContains) {
+					t.Fatalf("ParseRelayListeners() error = %v, want error containing %q", err, tt.errContains)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseRelayListeners() unexpected error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("ParseRelayListeners() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseICBMLegacyCharset(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -1351,6 +1674,28 @@ func TestParseICBMLegacyCharset(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("ParseICBMLegacyCharset() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDisabledAIMFeatureBits(t *testing.T) {
+	tests := []struct {
+		name     string
+		features []string
+		want     uint32
+	}{
+		{name: "none", features: []string{"none"}, want: 0},
+		{name: "case-insensitive", features: []string{"Web_Alerts"}, want: 0x10},
+		{name: "surrounding whitespace", features: []string{" update_email "}, want: 0x01},
+		{name: "several names", features: []string{"confirm_account", "web_alerts", "update_email"}, want: 0x13},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{DisabledAIMFeatures: tt.features}
+			if got := cfg.DisabledAIMFeatureBits(); got != tt.want {
+				t.Errorf("DisabledAIMFeatureBits() = %#x, want %#x", got, tt.want)
 			}
 		})
 	}
