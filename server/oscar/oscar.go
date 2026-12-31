@@ -277,7 +277,7 @@ func (s oscarHandler) connectToOSCARService(
 				block := wire.TLVRestBlock{}
 				// error code indicating the signon is blocked. i can't find a
 				// more appropriate error code to indicate the maximum session limit is reached
-				block.Append(wire.NewTLVBE(0x0008, uint8(0x18)))
+				block.Append(wire.NewTLVBE(0x0008, uint16(0x18)))
 				if err := flapc.Signoff(block); err != nil {
 					return fmt.Errorf("unable to gracefully disconnect user. %w", err)
 				}
@@ -516,7 +516,7 @@ func (s oscarHandler) dispatchIncomingMessages(
 			return nil
 		case <-ctx.Done():
 			block := wire.TLVRestBlock{}
-			block.Append(wire.NewTLVBE(0x0009, wire.OServiceDiscErrNoReason))
+			block.Append(wire.NewTLVBE(0x0008, uint16(0x02))) // temp unavailable
 			if err := flapc.Signoff(block); err != nil {
 				return fmt.Errorf("unable to gracefully disconnect user. %w", err)
 			}

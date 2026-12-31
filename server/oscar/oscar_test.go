@@ -860,8 +860,8 @@ func TestOscarHandler_Handle_Admin(t *testing.T) {
 	wg.Wait()
 }
 
-// Make sure the client receives signoff FLAP when the server shuts down via
-// context cancellation.
+// Make sure the client receives a "service temporarily unavailable" signoff
+// FLAP when the server shuts down via context cancellation.
 func Test_oscarHandler_dispatchIncomingMessages_shutdownSignoff(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -887,9 +887,10 @@ func Test_oscarHandler_dispatchIncomingMessages_shutdownSignoff(t *testing.T) {
 
 	tlvs := wire.TLVRestBlock{}
 	assert.NoError(t, wire.UnmarshalBE(&tlvs, bytes.NewBuffer(frame.Payload)))
-	code, ok := tlvs.Bytes(0x0009)
+	code, ok := tlvs.Bytes(0x0008)
 	assert.True(t, ok)
-	assert.Equal(t, []byte{0x00, 0x00}, code)
+	assert.Equal(t, []byte{0x00, 0x02}, code)
+	assert.False(t, tlvs.HasTag(0x0009))
 
 	wg.Wait()
 }
