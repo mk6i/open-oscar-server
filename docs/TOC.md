@@ -808,8 +808,8 @@ toc2_new_buddies <config_format>
 
 Where `\n` is a literal linefeed character (ASCII 10, `0x0A`).
 
-Extended buddy format with alias and note:
-`b:<buddy>:<alias>:::::note`
+Extended buddy format with optional alias and note:
+`b:<buddy>[:<alias>][:::::note]`
 
 **Examples:**
 
