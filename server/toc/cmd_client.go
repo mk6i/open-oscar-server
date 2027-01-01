@@ -1332,7 +1332,7 @@ func (s OSCARProxy) RemoveBuddy2(ctx context.Context, me *tocConn, args []byte) 
 
 	fl := state.NewFeedbagList(me.feedbag.Snapshot(), s.RandIntn)
 
-	groupName := params[len(params)-1]
+	groupName := unescape(params[len(params)-1])
 	screenNames := params[:len(params)-1]
 	for _, buddyName := range screenNames {
 		if err := fl.DeleteBuddy(groupName, buddyName); err != nil {
